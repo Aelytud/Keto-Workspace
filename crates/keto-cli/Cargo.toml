@@ -1,0 +1,27 @@
+[package]
+name = "keto-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Unified multi-subcommand binary for Keto (operator, server, proxy, all, crds)"
+
+[[bin]]
+name = "keto"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+keto-auth.workspace = true
+keto-crds.workspace = true
+keto-operator.workspace = true
+keto-proxy.workspace = true
+keto-server.workspace = true
+kube.workspace = true
+serde.workspace = true
+serde_yaml_ng.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

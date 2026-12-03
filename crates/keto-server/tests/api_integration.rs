@@ -1,0 +1,430 @@
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{Request, StatusCode};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+use keto_auth::{AuthConfig, AuthMode, Authenticator, TrustedProxyConfig};
+use keto_crds::{
+    AccessSpec, ContainerSpec, LifecycleSpec, PersistenceMode, PersistenceSpec, QuotaLimits,
+    QuotaScope, QuotaScopeType, ResourceQuantities, WorkspaceNetworkPolicy,
+    WorkspaceNetworkPolicySpec, WorkspaceQuota, WorkspaceQuotaSpec, WorkspaceResourcesSpec,
+    WorkspaceTemplate, WorkspaceTemplateSpec,
+};
+use keto_server::{
+    ControlPlaneStore, InMemoryControlPlaneStore, ServerConfig, ServerState, build_router,
+};
+use tower::ServiceExt;
+
+async fn setup_app() -> (axum::Router, InMemoryControlPlaneStore) {
+    let auth_cfg = AuthConfig {
+        mode: AuthMode::TrustedProxy,
+        admin_groups: vec!["admins".to_string()],
+        trusted_proxy: TrustedProxyConfig {
+            trusted_cidrs: vec!["127.0.0.1/32".to_string()],
+            ..TrustedProxyConfig::default()
+        },
+        ..AuthConfig::default()
+    };
+    let authenticator = Authenticator::from_config(&auth_cfg).unwrap();
+    let cfg = ServerConfig {
+        auth: auth_cfg,
+        ..ServerConfig::default()
+    };
+
+    let store = InMemoryControlPlaneStore::new();
+
+    // Public/users template (with reset disabled)
+    let mut tpl_browser = sample_tpl("firefox-ephemeral", false, false);
+    tpl_browser.spec.access = AccessSpec {
+        allowed_groups: vec!["workspace-users".to_string()],
+        allowed_users: vec![],
+    };
+    store.upsert_template(tpl_browser).await.unwrap();
+
+    // Persistent template (allowUserReset = true)
+    let mut tpl_desktop = sample_tpl("debian-desktop", true, true);
+    tpl_desktop.spec.access = AccessSpec {
+        allowed_groups: vec!["workspace-users".to_string()],
+        allowed_users: vec![],
+    };
+    // Mark as Flux-managed to test GitOps write-protection!
+    tpl_desktop.metadata.annotations = Some(BTreeMap::from([(
+        "kustomize.toolkit.fluxcd.io/name".to_string(),
+        "keto-templates".to_string(),
+    )]));
+    store.upsert_template(tpl_desktop).await.unwrap();
+
+    // Admin-only template
+    let mut tpl_admin = sample_tpl("admin-ops", false, false);
+    tpl_admin.spec.access = AccessSpec {
+        allowed_groups: vec!["admins".to_string()],
+        allowed_users: vec![],
+    };
+    store.upsert_template(tpl_admin).await.unwrap();
+
+    // Default quota: max 1 concurrent workspace
+    store
+        .upsert_quota(WorkspaceQuota {
+            metadata: ObjectMeta {
+                name: Some("default-users".to_string()),
+                ..Default::default()
+            },
+            spec: WorkspaceQuotaSpec {
+                scope: QuotaScope {
+                    scope_type: QuotaScopeType::Default,
+                    subject: None,
+                },
+                limits: QuotaLimits {
+                    max_concurrent_workspaces: Some(1),
+                    max_persistent_workspaces: Some(1),
+                    ..Default::default()
+                },
+            },
+        })
+        .await
+        .unwrap();
+
+    store
+        .upsert_network_policy(WorkspaceNetworkPolicy {
+            metadata: ObjectMeta {
+                name: Some("internet-only".to_string()),
+                ..Default::default()
+            },
+            spec: WorkspaceNetworkPolicySpec::default(),
+        })
+        .await
+        .unwrap();
+
+    let state = ServerState::new(
+        cfg,
+        authenticator,
+        Arc::new(store.clone()),
+        keto_server::SelkiesTokenClient::new(),
+        None,
+    );
+
+    (build_router(state), store)
+}
+
+fn sample_tpl(name: &str, persistent: bool, allow_reset: bool) -> WorkspaceTemplate {
+    WorkspaceTemplate {
+        metadata: ObjectMeta {
+            name: Some(name.to_string()),
+            namespace: Some("keto-system".to_string()),
+            ..Default::default()
+        },
+        spec: WorkspaceTemplateSpec {
+            display_name: name.to_string(),
+            description: None,
+            category: "Desktop".to_string(),
+            icon: None,
+            tags: vec![],
+            sort_order: 1,
+            container: ContainerSpec {
+                image: "ghcr.io/linuxserver/webtop:latest".to_string(),
+                image_pull_policy: "IfNotPresent".to_string(),
+                shm_size: "1Gi".to_string(),
+                command: vec![],
+                args: vec![],
+                env: vec![],
+                security: Default::default(),
+            },
+            selkies: Default::default(),
+            persistence: PersistenceSpec {
+                mode: if persistent {
+                    PersistenceMode::Persistent
+                } else {
+                    PersistenceMode::Ephemeral
+                },
+                storage_class_name: None,
+                size: "10Gi".to_string(),
+                mount_path: "/config".to_string(),
+                allow_user_reset: allow_reset,
+            },
+            resources: WorkspaceResourcesSpec {
+                requests: ResourceQuantities {
+                    cpu: "500m".to_string(),
+                    memory: "1Gi".to_string(),
+                },
+                limits: ResourceQuantities {
+                    cpu: "2".to_string(),
+                    memory: "4Gi".to_string(),
+                },
+                gpu: None,
+                node_selector: BTreeMap::new(),
+                tolerations: vec![],
+            },
+            prepull: false,
+            lifecycle: LifecycleSpec::default(),
+            access: AccessSpec::default(),
+            network_policy_ref: None,
+        },
+    }
+}
+
+fn req_as(
+    user: &str,
+    groups: &str,
+    method: &str,
+    uri: &str,
+    body: Option<serde_json::Value>,
+) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("X-authentik-username", user)
+        .header("X-authentik-uid", format!("uid-{user}"))
+        .header("X-authentik-groups", groups);
+
+    let body = if let Some(json) = body {
+        builder = builder.header("Content-Type", "application/json");
+        Body::from(serde_json::to_vec(&json).unwrap())
+    } else {
+        Body::empty()
+    };
+
+    let mut req = builder.body(body).unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5555))));
+    req
+}
+
+async fn read_json(resp: axum::response::Response) -> serde_json::Value {
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[tokio::test]
+async fn catalog_quota_reset_sharing_admin_and_gitops_protection() {
+    let (app, _store) = setup_app().await;
+
+    // 1. Alice (non-admin) sees only workspace-users templates, NOT admin-ops
+    let resp = app
+        .clone()
+        .oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "GET",
+            "/api/v1/templates",
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let tpls = read_json(resp).await;
+    let names: Vec<&str> = tpls
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["debian-desktop", "firefox-ephemeral"]);
+
+    // 2. Alice launches debian-desktop -> 201 Created
+    let resp = app
+        .clone()
+        .oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "POST",
+            "/api/v1/workspaces",
+            Some(serde_json::json!({ "templateRef": "debian-desktop" })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let ws = read_json(resp).await;
+    let ws_name = ws["name"].as_str().unwrap().to_string();
+
+    // 3. Second concurrent workspace blocked by default quota (maxConcurrentWorkspaces: 1) -> 429
+    let resp_quota = app
+        .clone()
+        .oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "POST",
+            "/api/v1/workspaces",
+            Some(serde_json::json!({ "templateRef": "firefox-ephemeral" })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_quota.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // 4. Alice extends and resets PVC cleanly
+    let resp_ext = app
+        .clone()
+        .oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "POST",
+            &format!("/api/v1/workspaces/{ws_name}/extend"),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_ext.status(), StatusCode::OK);
+
+    let resp_reset = app
+        .clone()
+        .oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "POST",
+            &format!("/api/v1/workspaces/{ws_name}/reset-pvc"),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_reset.status(), StatusCode::OK);
+
+    // 5. Alice creates a Viewer share for Bob; Bob accesses it, then revocation cuts access
+    let resp_share = app
+        .clone()
+        .oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "POST",
+            &format!("/api/v1/workspaces/{ws_name}/shares"),
+            Some(serde_json::json!({
+                "role": "Viewer",
+                "expiresInMinutes": 60,
+                "allowedUsers": ["bob"]
+            })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_share.status(), StatusCode::CREATED);
+    let share_dto = read_json(resp_share).await;
+    let share_id = share_dto["grant"]["id"].as_str().unwrap().to_string();
+
+    let resp_bob = app
+        .clone()
+        .oneshot(req_as(
+            "bob",
+            "workspace-users",
+            "GET",
+            &format!("/api/v1/workspaces/{ws_name}?share={share_id}"),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_bob.status(), StatusCode::OK);
+
+    // Revoke share -> Bob immediately forbidden
+    let resp_revoke = app
+        .clone()
+        .oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "DELETE",
+            &format!("/api/v1/workspaces/{ws_name}/shares/{share_id}"),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_revoke.status(), StatusCode::NO_CONTENT);
+
+    let resp_bob_after = app
+        .clone()
+        .oneshot(req_as(
+            "bob",
+            "workspace-users",
+            "GET",
+            &format!("/api/v1/workspaces/{ws_name}?share={share_id}"),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_bob_after.status(), StatusCode::FORBIDDEN);
+
+    // 6. Non-admin gets 403 on admin routes
+    let resp_non_admin = app
+        .clone()
+        .oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "GET",
+            "/api/v1/admin/workspaces",
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_non_admin.status(), StatusCode::FORBIDDEN);
+
+    // 7. Admin cannot overwrite Flux-managed `debian-desktop` -> 409 Conflict
+    let resp_gitops = app
+        .clone()
+        .oneshot(req_as(
+            "root",
+            "admins",
+            "DELETE",
+            "/api/v1/admin/crds/templates/debian-desktop",
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_gitops.status(), StatusCode::CONFLICT);
+
+    // Admin CAN delete unmanaged `firefox-ephemeral` -> 204 No Content
+    let resp_unmanaged_del = app
+        .clone()
+        .oneshot(req_as(
+            "root",
+            "admins",
+            "DELETE",
+            "/api/v1/admin/crds/templates/firefox-ephemeral",
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_unmanaged_del.status(), StatusCode::NO_CONTENT);
+
+    // Admin can force-stop Alice's workspace
+    let resp_force = app
+        .clone()
+        .oneshot(req_as(
+            "root",
+            "admins",
+            "POST",
+            &format!("/api/v1/admin/workspaces/{ws_name}/force-stop"),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_force.status(), StatusCode::OK);
+    let stopped_ws = read_json(resp_force).await;
+    assert_eq!(stopped_ws["spec"]["desiredState"], "Stopped");
+}
+
+#[tokio::test]
+async fn token_mode_mints_owner_token_in_stream_url() {
+    let (app, store) = setup_app().await;
+
+    let mut token_tpl = sample_tpl("selkies-token-ws", false, false);
+    token_tpl.spec.selkies.token_mode = true;
+    store.upsert_template(token_tpl).await.unwrap();
+
+    let resp = app
+        .clone()
+        .oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "POST",
+            "/api/v1/workspaces",
+            Some(serde_json::json!({ "templateRef": "selkies-token-ws" })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let ws = read_json(resp).await;
+    let stream_url = ws["streamUrl"].as_str().unwrap();
+    assert!(
+        stream_url.contains("#token=own-"),
+        "expected owner token fragment in {stream_url}"
+    );
+}
