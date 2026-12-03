@@ -1,0 +1,16 @@
+apiVersion: keto.io/v1alpha1
+kind: WorkspaceQuota
+metadata:
+  name: power-users-quota
+  namespace: keto-system
+spec:
+  scope:
+    type: Group
+    subject: "admins"
+  limits:
+    maxConcurrentWorkspaces: 10
+    maxPersistentWorkspaces: 8
+    maxTotalCpu: "32"
+    maxTotalMemory: "64Gi"
+    maxTotalGpu: 4
+    maxTotalStorage: "500Gi"

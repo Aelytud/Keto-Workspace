@@ -1,0 +1,22 @@
+apiVersion: keto.io/v1alpha1
+kind: WorkspaceNetworkPolicy
+metadata:
+  name: homelab-lan
+  namespace: keto-system
+spec:
+  mode: CustomEgress
+  allowDns: true
+  allowInternetInCustomMode: true
+  blockedCidrs:
+    - "10.0.0.0/8"
+    - "172.16.0.0/12"
+    - "192.168.0.0/16"
+    - "100.64.0.0/10"
+    - "169.254.169.254/32"
+  allowedEgress:
+    - cidr: "192.168.10.20/32"
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 22

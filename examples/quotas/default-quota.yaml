@@ -1,0 +1,15 @@
+apiVersion: keto.io/v1alpha1
+kind: WorkspaceQuota
+metadata:
+  name: default-quota
+  namespace: keto-system
+spec:
+  scope:
+    type: Default
+  limits:
+    maxConcurrentWorkspaces: 3
+    maxPersistentWorkspaces: 2
+    maxTotalCpu: "8"
+    maxTotalMemory: "16Gi"
+    maxTotalGpu: 1
+    maxTotalStorage: "60Gi"

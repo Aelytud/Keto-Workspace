@@ -1,0 +1,24 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Frontend (Nuxt / Node)
+web/node_modules
+web/.nuxt
+web/.output
+web/.nitro
+web/.cache
+web/dist
+
+# Environment & local secrets
+.env
+.env.*
+!.env.example
+kubeconfig*.yaml
+
+# Editors & OS
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/

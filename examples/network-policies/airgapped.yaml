@@ -1,0 +1,8 @@
+apiVersion: keto.io/v1alpha1
+kind: WorkspaceNetworkPolicy
+metadata:
+  name: airgapped
+  namespace: keto-system
+spec:
+  mode: Airgapped
+  allowDns: false

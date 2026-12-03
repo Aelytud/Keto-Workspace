@@ -1,0 +1,15 @@
+apiVersion: keto.io/v1alpha1
+kind: Workspace
+metadata:
+  name: ws-sample-ephemeral
+  namespace: keto-system
+  labels:
+    keto.io/owner: "alice"
+    keto.io/template: "firefox-ephemeral"
+spec:
+  templateRef: "firefox-ephemeral"
+  owner:
+    uid: "alice-uid"
+    username: "alice"
+  desiredState: Running
+  ephemeral: true

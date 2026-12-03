@@ -1,0 +1,54 @@
+apiVersion: keto.io/v1alpha1
+kind: WorkspaceTemplate
+metadata:
+  name: firefox-ephemeral
+  namespace: keto-system
+spec:
+  displayName: "Firefox Browser (Disposable)"
+  description: "Isolated ephemeral Firefox browser leaving zero state after session exit"
+  category: "Browser"
+  icon: "mdi:firefox"
+  tags: ["browser", "ephemeral", "isolated"]
+  sortOrder: 20
+  container:
+    image: "lscr.io/linuxserver/firefox:latest"
+    imagePullPolicy: IfNotPresent
+    shmSize: "1Gi"
+    env:
+      - name: PUID
+        value: "1000"
+      - name: PGID
+        value: "1000"
+      - name: TZ
+        value: "UTC"
+    security:
+      allowPrivilegeEscalation: false
+      addCapabilities: ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER"]
+  selkies:
+    port: 3000
+    tokenMode: false
+    webrtcEnabled: false
+    defaultCodec: "vp8"
+    multiMonitor: false
+  persistence:
+    mode: ephemeral
+    mountPath: "/config"
+    allowUserReset: false
+  resources:
+    requests:
+      cpu: "250m"
+      memory: "512Mi"
+    limits:
+      cpu: "2"
+      memory: "4Gi"
+  prepull: true
+  lifecycle:
+    idleTimeout: "20m"
+    idleWarningBefore: "5m"
+    maxDuration: "6h"
+    startupTimeout: "3m"
+    allowMultipleInstances: true
+  access:
+    allowedGroups: ["workspace-users", "admins"]
+    allowedUsers: []
+  networkPolicyRef: "internet-only"

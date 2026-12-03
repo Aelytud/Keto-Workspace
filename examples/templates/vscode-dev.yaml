@@ -1,0 +1,53 @@
+apiVersion: keto.io/v1alpha1
+kind: WorkspaceTemplate
+metadata:
+  name: vscode-dev
+  namespace: keto-system
+spec:
+  displayName: "VS Code Workstation"
+  description: "Persistent Linux development workstation with IDE, Git, and terminal tooling"
+  category: "Development"
+  icon: "mdi:microsoft-visual-studio-code"
+  tags: ["ide", "vscode", "dev", "persistent"]
+  sortOrder: 30
+  container:
+    image: "ghcr.io/linuxserver/webtop:ubuntu-xfce"
+    imagePullPolicy: IfNotPresent
+    shmSize: "2Gi"
+    env:
+      - name: PUID
+        value: "1000"
+      - name: PGID
+        value: "1000"
+    security:
+      allowPrivilegeEscalation: false
+      addCapabilities: ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER"]
+  selkies:
+    port: 3000
+    tokenMode: false
+    webrtcEnabled: false
+    defaultCodec: "h264"
+    multiMonitor: true
+  persistence:
+    mode: persistent
+    size: "40Gi"
+    mountPath: "/config"
+    allowUserReset: true
+  resources:
+    requests:
+      cpu: "1"
+      memory: "2Gi"
+    limits:
+      cpu: "6"
+      memory: "12Gi"
+  prepull: false
+  lifecycle:
+    idleTimeout: "45m"
+    idleWarningBefore: "5m"
+    maxDuration: "16h"
+    startupTimeout: "4m"
+    allowMultipleInstances: false
+  access:
+    allowedGroups: ["developers", "admins"]
+    allowedUsers: []
+  networkPolicyRef: "homelab-lan"

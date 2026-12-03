@@ -1,0 +1,16 @@
+apiVersion: keto.io/v1alpha1
+kind: Workspace
+metadata:
+  name: ws-sample-persistent
+  namespace: keto-system
+  labels:
+    keto.io/owner: "alice"
+    keto.io/template: "debian-desktop"
+spec:
+  templateRef: "debian-desktop"
+  owner:
+    uid: "alice-uid"
+    username: "alice"
+  desiredState: Running
+  ephemeral: false
+  pvcName: "pvc-alice-debian-desktop"

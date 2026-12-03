@@ -1,0 +1,55 @@
+apiVersion: keto.io/v1alpha1
+kind: WorkspaceTemplate
+metadata:
+  name: debian-desktop
+  namespace: keto-system
+spec:
+  displayName: "Debian Desktop"
+  description: "Full Linux workstation (XFCE/Labwc) streamed via Selkies 2.x"
+  category: "Desktop"
+  icon: "mdi:desktop-classic"
+  tags: ["linux", "debian", "office", "persistent"]
+  sortOrder: 10
+  container:
+    image: "ghcr.io/linuxserver/webtop:debiantrixie"
+    imagePullPolicy: IfNotPresent
+    shmSize: "1Gi"
+    env:
+      - name: PUID
+        value: "1000"
+      - name: PGID
+        value: "1000"
+      - name: TZ
+        value: "UTC"
+    security:
+      allowPrivilegeEscalation: false
+      addCapabilities: ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER"]
+  selkies:
+    port: 3000
+    tokenMode: false
+    webrtcEnabled: false
+    defaultCodec: "h264"
+    multiMonitor: true
+  persistence:
+    mode: persistent
+    size: "20Gi"
+    mountPath: "/config"
+    allowUserReset: true
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "1Gi"
+    limits:
+      cpu: "4"
+      memory: "8Gi"
+  prepull: true
+  lifecycle:
+    idleTimeout: "30m"
+    idleWarningBefore: "5m"
+    maxDuration: "12h"
+    startupTimeout: "3m"
+    allowMultipleInstances: false
+  access:
+    allowedGroups: ["workspace-users", "admins"]
+    allowedUsers: []
+  networkPolicyRef: "internet-only"

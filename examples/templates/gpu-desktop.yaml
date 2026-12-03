@@ -1,0 +1,66 @@
+apiVersion: keto.io/v1alpha1
+kind: WorkspaceTemplate
+metadata:
+  name: gpu-desktop
+  namespace: keto-system
+spec:
+  displayName: "GPU Linux Workstation"
+  description: "Hardware-accelerated Linux desktop with dedicated GPU extended resource scheduling"
+  category: "GPU"
+  icon: "mdi:expansion-card"
+  tags: ["gpu", "nvidia", "3d", "cad"]
+  sortOrder: 40
+  container:
+    image: "ghcr.io/linuxserver/webtop:ubuntu-kde"
+    imagePullPolicy: IfNotPresent
+    shmSize: "2Gi"
+    env:
+      - name: PUID
+        value: "1000"
+      - name: PGID
+        value: "1000"
+      - name: NVIDIA_VISIBLE_DEVICES
+        value: "all"
+      - name: NVIDIA_DRIVER_CAPABILITIES
+        value: "all"
+    security:
+      allowPrivilegeEscalation: false
+      addCapabilities: ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER"]
+  selkies:
+    port: 3000
+    tokenMode: false
+    webrtcEnabled: true
+    defaultCodec: "h264"
+    multiMonitor: true
+  persistence:
+    mode: persistent
+    size: "50Gi"
+    mountPath: "/config"
+    allowUserReset: true
+  resources:
+    requests:
+      cpu: "2"
+      memory: "4Gi"
+    limits:
+      cpu: "8"
+      memory: "16Gi"
+    gpu:
+      resourceName: "nvidia.com/gpu"
+      count: 1
+    nodeSelector:
+      accelerator: "nvidia-gpu"
+    tolerations:
+      - key: "nvidia.com/gpu"
+        operator: "Exists"
+        effect: "NoSchedule"
+  prepull: false
+  lifecycle:
+    idleTimeout: "20m"
+    idleWarningBefore: "5m"
+    maxDuration: "8h"
+    startupTimeout: "5m"
+    allowMultipleInstances: false
+  access:
+    allowedGroups: ["gpu-users", "admins"]
+    allowedUsers: []
+  networkPolicyRef: "internet-only"
