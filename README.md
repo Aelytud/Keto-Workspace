@@ -1,62 +1,62 @@
 # Keto
 
-**Keto** ist eine 100 % Kubernetes-native Plattform zum Streamen von Linux-Desktops und einzelnen Anwendungen in den Browser – auf Basis von **Selkies 2.x**. Ziel ist eine saubere, kompromisslose Open-Source-Alternative zu Kasm Workspaces, gebaut für den Betrieb in Kubernetes-Clustern ohne externe Datenbank und ohne Ingress-Controller-Lock-in.
+**Keto** is a 100% Kubernetes-native platform for streaming Linux desktops and single applications into the browser—built on **Selkies 2.x**. Its goal is to provide a clean, uncompromising open-source alternative to Kasm Workspaces, designed to run on Kubernetes clusters without an external database and without ingress-controller lock-in.
 
 ---
 
-## Leitprinzipien
+## Core Principles
 
-- **100 % Kubernetes-nativ:** Der gesamte Zustand, alle Vorlagen, Quotas und Netzwerk-Profile leben als typisierte Kubernetes-CRDs (`keto.io/v1alpha1`). Perfekt kompatibel mit GitOps (Flux, ArgoCD) und gleichzeitig über die Admin-UI verwaltbar.
-- **Ingress- & Cluster-agnostisch:** Keto bringt einen eigenen HTTP/WebSocket-Stream-Proxy (`keto-proxy`) mit und funktioniert hinter jedem Ingress-Controller, jeder Gateway-API-Implementierung und jedem **Authentik Proxy Outpost**.
-- **Zero-Trust & Defense-in-Depth:** Jede Session-Anfrage wird auf vier Ebenen abgesichert – Edge/Outpost-Auth, Proxy-Ownership-Prüfung, Kubernetes-`NetworkPolicy` und Container-Hardening inkl. Per-Session-Secret.
-- **Kasm-Erlebnis ohne Kompromisse:** Ephemeral & Persistent Workspaces, parallele Sessions, hierarchische Quotas, Live-Kaltstart-Fortschritt, Multi-Monitor, Session-Sharing (`Viewer` & `Controller`), Admin-Konsole und generischer GPU-Support.
-- **Einheitliches Design (`Kronos`):** Das Nuxt-Frontend nutzt das Komponentensystem und Designkonzept von [`Aelytud/Kronos`](https://github.com/Aelytud/Kronos) als Vorlage.
+- **100% Kubernetes-Native:** All state, templates, quotas, and network profiles live as typed Kubernetes CRDs (`keto.io/v1alpha1`). Out-of-the-box compatibility with GitOps (Flux, ArgoCD) while remaining manageable through the Admin UI.
+- **Ingress- & Cluster-Agnostic:** Keto ships its own HTTP/WebSocket stream proxy (`keto-proxy`) and works behind any ingress controller, Gateway API implementation, and **Authentik Proxy Outpost**.
+- **Zero-Trust & Defense-in-Depth:** Every session request is secured across four layers—edge/outpost authentication, proxy ownership checks, Kubernetes `NetworkPolicy` isolation, and container hardening including per-session secrets.
+- **Uncompromising Kasm-Class Experience:** Ephemeral & persistent workspaces, concurrent sessions, hierarchical quotas, live cold-start progress, multi-monitor support, session sharing (`Viewer` & `Controller`), an admin console, and generic GPU scheduling.
+- **Unified Design (`Kronos`):** The Nuxt frontend uses the component system and design concept of [`Aelytud/Kronos`](https://github.com/Aelytud/Kronos) as its template.
 
 ---
 
-## Tech-Stack
+## Tech Stack
 
-| Bereich | Technologie |
+| Layer | Technology |
 |---|---|
 | **Backend & Operator** | Rust (`axum`, `kube-rs`, `tokio-tungstenite`, `tower`) |
-| **Frontend** | Nuxt + TypeScript (nach `Kronos`-Designkonzept) |
+| **Frontend** | Nuxt + TypeScript (following the `Kronos` design concept) |
 | **Streaming** | Selkies 2.x (`pixelflux` / `pcmflux`, WebSocket-first, optional WebRTC/TURN) |
 | **Deployment & Config** | Kubernetes CRDs (`keto.io/v1alpha1`), Helm Chart, YAML / GitOps |
 
 ---
 
-## Geplante Repository-Struktur
+## Planned Repository Layout
 
 ```text
 Keto/
 ├── crates/
-│   ├── keto-crds/        # Typisierte CRDs (keto.io/v1alpha1) + YAML/Schema-Generator
-│   ├── keto-auth/        # Pluggable Auth: Trusted Proxy (Authentik Outpost) + Native OIDC
-│   ├── keto-operator/    # kube-rs Controller (Pods, PVCs, Services, NetPols, Idle-GC, Prepull)
-│   ├── keto-server/      # Axum Control-Plane API, SSE, RBAC, Quotas, Sharing
-│   ├── keto-proxy/       # HTTP/WebSocket Auth-Proxy, Activity-Tracking, Metrics
-│   └── keto-cli/         # Gemeinsames Binary (operator | server | proxy | all | crds)
-├── web/                  # Nuxt + TypeScript Frontend (Kronos-Designsystem)
+│   ├── keto-crds/        # Typed CRDs (keto.io/v1alpha1) + YAML/Schema generator
+│   ├── keto-auth/        # Pluggable auth: Trusted Proxy (Authentik Outpost) + Native OIDC
+│   ├── keto-operator/    # kube-rs controller (Pods, PVCs, Services, NetPols, Idle-GC, Prepull)
+│   ├── keto-server/      # Axum control-plane API, SSE, RBAC, Quotas, Sharing
+│   ├── keto-proxy/       # HTTP/WebSocket auth proxy, activity tracking, metrics
+│   └── keto-cli/         # Unified binary (operator | server | proxy | all | crds)
+├── web/                  # Nuxt + TypeScript frontend (Kronos design system)
 ├── deploy/
-│   └── charts/keto/      # Offizielles Helm Chart (CRDs, RBAC, NetworkPolicies, Ingress/Gateway)
-├── examples/             # Beispiel-Templates (Webtop, Browser, IDE, GPU-Desktop)
-└── docs/                 # Konzept, Architektur & Umsetzungsplan
+│   └── charts/keto/      # Official Helm chart (CRDs, RBAC, NetworkPolicies, Ingress/Gateway)
+├── examples/             # Example templates (Webtop, Browser, IDE, GPU Desktop)
+└── docs/                 # Concept, architecture & implementation plan
 ```
 
 ---
 
-## Roadmap (Meilensteine)
+## Roadmap (Milestones)
 
-- **M0 – Fundament & Repo-Aufbau:** Cargo-Workspace, CRD-Typen & Schema-Generator, Helm-Chart- und Nuxt/TS-Grundgerüst, lokale Dev-Umgebung (`kind`/`k3s`) + CI.
-- **M1 – Core Engine:** `keto-operator` (Ephemeral & Persistent Pods/PVCs, NetworkPolicies, Per-Session-Secrets), `keto-proxy` (Subdomain & Pfad, Ownership-Check, Idle-Tracking), `keto-auth` (Authentik Outpost + natives OIDC).
-- **M2 – Volles User-Erlebnis:** Workspace-Katalog, Meine Workspaces, SSE-Live-Boot-Overlay, Keto Stream HUD, PVC-Reset, parallele Sessions, Idle-Warnung & Verlängern.
-- **M3 – Quotas, Sharing & Admin:** `WorkspaceQuota` & `WorkspaceNetworkPolicy`, Session-Sharing (`Viewer`/`Controller`), Admin-Dashboard (Live-Sessions, Cluster-/GPU-Kapazität, CRD-Editor mit GitOps-Erkennung), Prometheus-Metriken.
-- **M4 – Advanced & Release-Reife:** Image-Prepulling (`prepull: true`), Multi-Monitor, generischer GPU-Support (NVIDIA/Intel/AMD), optionales WebRTC/TURN, vollständige Doku & OCI-Helm-Chart-Release.
+- **M0 – Foundation & Repo Setup:** Cargo workspace, CRD types & schema generator, Helm chart and Nuxt/TS skeletons, local dev environment (`kind`/`k3s`) + CI.
+- **M1 – Core Engine:** `keto-operator` (ephemeral & persistent Pods/PVCs, NetworkPolicies, per-session secrets), `keto-proxy` (subdomain & path routing, ownership checks, idle tracking), `keto-auth` (Authentik Outpost + native OIDC).
+- **M2 – Full User Experience:** Workspace catalog, My Workspaces, SSE live boot overlay, Keto Stream HUD, PVC reset, concurrent sessions, idle warning & session extension.
+- **M3 – Quotas, Sharing & Admin:** `WorkspaceQuota` & `WorkspaceNetworkPolicy`, session sharing (`Viewer`/`Controller`), admin dashboard (live sessions, cluster/GPU capacity, CRD editor with GitOps detection), Prometheus metrics.
+- **M4 – Advanced & Release Readiness:** Image prepulling (`prepull: true`), multi-monitor support, generic GPU support (NVIDIA/Intel/AMD), optional WebRTC/TURN, full documentation & OCI Helm chart release.
 
 ---
 
-## Dokumentation
+## Documentation
 
-- [Produkt- & Fachkonzept](docs/concept.md) – Vision, Abgrenzung, Funktionsumfang, UX und Meilensteine
-- [Technische Architektur](docs/architecture.md) – Komponenten, CRD-Datenmodell (`keto.io/v1alpha1`), 4-Schichten-Security, Selkies-2.x-Integration und Deployment
-- [Umsetzungsplan](docs/plan.md) – Detaillierte Arbeitspakete, Abhängigkeiten und Abnahmekriterien für M0–M4
+- [Product & Domain Concept](docs/concept.md) – Vision, scope boundaries, feature set, UX, and milestones
+- [Technical Architecture](docs/architecture.md) – Components, CRD data model (`keto.io/v1alpha1`), 4-layer security, Selkies 2.x integration, and deployment
+- [Implementation Plan](docs/plan.md) – Detailed work packages, dependencies, and acceptance criteria for M0–M4

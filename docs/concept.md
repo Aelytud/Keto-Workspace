@@ -1,136 +1,136 @@
-# Keto – Produkt- & Fachkonzept
+# Keto – Product & Domain Concept
 
-## 1. Vision & Einordnung
+## 1. Vision & Scope
 
-**Keto** ist eine eigenständige, kompromisslose Open-Source-Alternative zu **Kasm Workspaces**, die von Grund auf **100 % Kubernetes-nativ** auf Basis von **Selkies 2.x** entwickelt wird.
+**Keto** is a standalone, uncompromising open-source alternative to **Kasm Workspaces**, built from the ground up to be **100% Kubernetes-native** on top of **Selkies 2.x**.
 
-Benutzer melden sich über ihr bestehendes Identity-Management (primär **Authentik** über einen **Authentik Proxy Outpost** oder direkt per **OIDC**) an, wählen im Web-Portal eine freigegebene Vorlage (z. B. einen vollständigen Linux-Desktop, einen isolierten Browser oder eine Entwicklungsumgebung) und erhalten innerhalb weniger Sekunden ihren eigenen Container-Workspace im Browser – wahlweise **ephemeral** (Wegwerf-Session ohne Spuren) oder **persistent** (mit eigenem Kubernetes-PVC).
+Users authenticate via their existing identity provider (primarily **Authentik** via an **Authentik Proxy Outpost** or directly via **OIDC**), pick an authorized template in the web portal (such as a full Linux desktop, an isolated browser, or a development environment), and receive their own containerized workspace in the browser within seconds—either **ephemeral** (disposable session leaving no trace) or **persistent** (backed by a dedicated Kubernetes PVC).
 
-Keto wird bewusst nicht als Sammlung loser Cluster-Skripte gebaut, sondern als sauber strukturiertes, portables Kubernetes-Produkt mit eigenem Operator, Control-Plane-API, authentifizierendem Streaming-Proxy, Helm Chart und typisierten Custom Resource Definitions (CRDs).
+Keto is intentionally designed not as a collection of ad-hoc cluster scripts, but as a cleanly structured, portable Kubernetes product with its own operator, control-plane API, authenticating streaming proxy, Helm chart, and typed Custom Resource Definitions (CRDs).
 
-### Abgrenzung (Was Keto bewusst *nicht* ist)
+### Scope Boundaries (What Keto Intentionally Excludes)
 
-Um den Kern sauber, wartbar und universell einsetzbar zu halten, grenzt sich Keto klar von folgenden Bereichen ab:
+To keep the core clean, maintainable, and universally applicable, Keto explicitly draws boundaries around the following areas:
 
-- **Kein Clientless-RDP-/SSH-Gateway zu Bestandsgeräten:** Der Zugriff auf bereits laufende Windows- oder Linux-Rechner (z. B. per `guacd` / Guacamole) ist nicht Teil von Keto. Keto orchestriert und streamt ausschließlich eigene Container-Workspaces im Cluster.
-- **Keine Verwaltung ganzer VMs:** Workspaces sind gehärtete Linux-Container im Kubernetes-Cluster (keine KubeVirt-/Proxmox-VM-Orchestrierung im Kern).
-- **Keine Gaming-/Matchmaking-Plattform im Kern:** Spezielle Turnier-, Lobby- oder Game-Launcher-Logik (z. B. für LAN-/Online-Multiplayer wie BFME) ist nicht Bestandteil von Keto und wird bei Bedarf als separate Plattform umgesetzt. Keto unterstützt jedoch **generisches GPU-Scheduling** (z. B. `nvidia.com/gpu`, `gpu.intel.com/i915`, AMD-GPUs) über Standard-Kubernetes-Ressourcen.
+- **No clientless RDP/SSH gateway to existing hosts:** Accessing pre-existing Windows or Linux machines (e.g., via `guacd` / Guacamole) is outside Keto's scope. Keto exclusively orchestrates and streams its own container workspaces inside the cluster.
+- **No full VM orchestration:** Workspaces are hardened Linux containers inside Kubernetes (no KubeVirt/Proxmox VM management in the core).
+- **No gaming/matchmaking platform in the core:** Dedicated tournament, lobby, or game-launcher orchestration (e.g., for LAN/online multiplayer titles) does not belong in Keto and will be built as a separate platform if needed. However, Keto natively supports **generic GPU scheduling** (e.g., `nvidia.com/gpu`, `gpu.intel.com/i915`, AMD GPUs) via standard Kubernetes resources.
 
 ---
 
-## 2. Leitprinzipien
+## 2. Core Principles
 
-1. **100 % Kubernetes-nativ (keine externe Datenbank):**
-   Sämtliche Vorlagen, laufenden und gestoppten Workspaces, Quotas und Netzwerk-Profile werden als typisierte Kubernetes-CRDs (`keto.io/v1alpha1`) gespeichert. Dadurch entfällt der Betrieb einer separaten Datenbank (kein Postgres-Backup, keine Migrations-Drift), der Zustand ist jederzeit über `kubectl` sichtbar, und GitOps-Workflows (Flux, ArgoCD) funktionieren out-of-the-box.
-2. **Ingress- & Cluster-agnostisch:**
-   Keine harte Kopplung an Traefik `IngressRoute`, NGINX-Annotations oder eine bestimmte CNI. Keto bringt einen eigenen HTTP/WebSocket-Reverse-Proxy (`keto-proxy`) mit und arbeitet hinter jedem beliebigen Ingress-Controller, jeder Gateway-API-Implementierung und jedem Authentik Proxy Outpost.
+1. **100% Kubernetes-Native (No External Database):**
+   All templates, running and stopped workspaces, quotas, and network profiles are stored as typed Kubernetes CRDs (`keto.io/v1alpha1`). This eliminates operating a separate database (no Postgres backups, no schema-migration drift), makes all state inspectable via `kubectl`, and enables GitOps workflows (Flux, ArgoCD) out of the box.
+2. **Ingress- & Cluster-Agnostic:**
+   No hard coupling to Traefik `IngressRoute`, NGINX annotations, or a specific CNI. Keto ships its own HTTP/WebSocket reverse proxy (`keto-proxy`) and operates cleanly behind any ingress controller, Gateway API implementation, or Authentik Proxy Outpost.
 3. **Zero-Trust & Defense-in-Depth:**
-   Kein Workspace-Pod darf direkt aus dem Netz oder von anderen Benutzern erreichbar sein. Jede HTTP- und WebSocket-Verbindung wird am Edge (Outpost/OIDC), im `keto-proxy` (Ownership- & Share-Token-Prüfung), auf Netzwerkebene (`NetworkPolicy`) und auf Container-Ebene (Per-Session-Secret, gehärteter Pod ohne `ServiceAccount`-Token) abgesichert.
-4. **Keine Kompromisse beim Funktionsumfang:**
-   Lieber sauber und vollständig konzipiert als schnelle Abkürzungen. Ephemeral & Persistent, parallele Sessions, Quotas, Live-Boot-Fortschritt, Multi-Monitor, Session-Sharing, Admin-Konsole und Observability sind feste Bestandteile des Produkts.
-5. **Einheitliches Designsystem (`Kronos`):**
-   Das Frontend (`web/` auf Basis von Nuxt + TypeScript) übernimmt das Designkonzept und die Komponentenstruktur von [`Aelytud/Kronos`](https://github.com/Aelytud/Kronos) als Schablone, damit alle eigenen Plattform-Apps ein konsistentes Look-and-Feel teilen.
+   No workspace Pod may ever be reachable directly from the network or by other users. Every HTTP and WebSocket connection is secured at the edge (Outpost/OIDC), in `keto-proxy` (ownership & share-token verification), at the network layer (`NetworkPolicy`), and at the container layer (per-session secret, hardened Pod without a `ServiceAccount` token).
+4. **No Compromises on Feature Scope:**
+   Designed cleanly and completely rather than taking shortcuts. Ephemeral & persistent sessions, concurrent workspaces, quotas, live boot progress, multi-monitor support, session sharing, an admin console, and observability are first-class parts of the product.
+5. **Unified Design System (`Kronos`):**
+   The frontend (`web/` built with Nuxt + TypeScript) adopts the design concept and component architecture of [`Aelytud/Kronos`](https://github.com/Aelytud/Kronos) as its template so all platform apps share a consistent look and feel.
 
 ---
 
-## 3. Vollständiger Funktionsumfang
+## 3. Complete Feature Set
 
-### 3.1 Workspace-Katalog
+### 3.1 Workspace Catalog
 
-- Übersichtliche Darstellung aller für den angemeldeten Benutzer freigegebenen Vorlagen (`WorkspaceTemplate`), gefiltert nach Authentik-Gruppen bzw. OIDC-Claims.
-- **Kategorien, Suche & Tags** (z. B. *Desktop*, *Browser*, *Development*, *GPU*), eigene Icons und Beschreibungen.
-- **Transparente Metadaten pro Vorlage:**
-  - Persistenz-Modus (*Ephemeral* vs. *Persistent* inkl. Speichergröße)
-  - Ressourcen-Profil (CPU, RAM, GPU)
-  - **Live-Verfügbarkeit:** Bei GPU-Vorlagen oder speziellen `nodeSelector`-Anforderungen prüft Keto den aktuellen Cluster-Zustand und zeigt in der UI klar an, ob Kapazität verfügbar ist, ob alle GPU-Slots belegt sind oder ob entsprechende Nodes aktuell offline sind.
+- Clean overview of all templates (`WorkspaceTemplate`) accessible to the signed-in user, filtered by Authentik groups or OIDC claims.
+- **Categories, Search & Tags** (e.g., *Desktop*, *Browser*, *Development*, *GPU*), custom icons, and descriptions.
+- **Transparent Metadata per Template:**
+  - Persistence mode (*Ephemeral* vs. *Persistent* including storage size)
+  - Resource profile (CPU, RAM, GPU)
+  - **Live Availability:** For GPU templates or specific `nodeSelector` constraints, Keto inspects live cluster state and clearly indicates in the UI whether capacity is available, all GPU slots are occupied, or matching nodes are currently offline.
 
 ### 3.2 Ephemeral vs. Persistent Workspaces
 
-- **Ephemeral (Wegwerf-Session):**
-  - Ideal für isoliertes Surfen, einmalige Tests oder unvertrauenswürdige Dokumente.
-  - Läuft ohne PVC (nur temporärer Pod-Speicher bzw. Memory-`emptyDir`).
-  - Beim Beenden oder nach Ablauf des Idle-Timeouts werden Pod, Service, NetworkPolicy und Secret rückstandslos gelöscht.
-- **Persistent (dauerhafter Arbeitsplatz):**
-  - Nutzt ein benutzer- und vorlagenspezifisches Kubernetes-PVC (`ws-<user>-<template>`), das beim Stoppen des Pods erhalten bleibt und beim nächsten Start wieder eingehängt wird.
-  - **Self-Service-Reset:** Sofern im Template erlaubt (`allowUserReset: true`), kann der Benutzer seinen persistenten Workspace direkt über die UI zurücksetzen (PVC sauber neu anlegen bzw. bereinigen, mit expliziter Sicherheitsabfrage).
+- **Ephemeral (Disposable Session):**
+  - Ideal for isolated browsing, one-off testing, or untrusted documents.
+  - Runs without a PVC (using only ephemeral Pod storage or a memory-backed `emptyDir`).
+  - Upon termination or idle timeout, the Pod, Service, NetworkPolicy, and Secret are deleted without a trace.
+- **Persistent (Durable Workspace):**
+  - Uses a user- and template-specific Kubernetes PVC (`ws-<user>-<template>`) that persists across Pod stops and is reattached on the next launch.
+  - **Self-Service Reset:** When enabled on the template (`allowUserReset: true`), users can reset their persistent workspace directly from the UI (cleanly recreating/wiping the PVC after an explicit confirmation prompt).
 
-### 3.3 Parallele Sessions & hierarchische Quotas
+### 3.3 Concurrent Sessions & Hierarchical Quotas
 
-- Benutzer können mehrere Workspaces parallel betreiben (z. B. `desktop` + `browser`), bei Bedarf auch mehrere Instanzen derselben Vorlage (konfigurierbar).
-- Durchsetzung von Limits über `WorkspaceQuota`-CRDs mit klarer Vererbungshierarchie (**User > Group > Default**):
-  - Maximale gleichzeitige Workspaces (`maxConcurrentWorkspaces`)
-  - Maximale persistente Workspaces (`maxPersistentWorkspaces`)
-  - Maximale Gesamt-CPU, Gesamt-RAM, GPUs und PVC-Speicher
-- In der UI sieht der Benutzer jederzeit seine aktuelle Quota-Auslastung.
+- Users can run multiple workspaces concurrently (e.g., `desktop` + `browser`), and optionally multiple instances of the same template (configurable).
+- Limits are enforced via `WorkspaceQuota` CRDs with a clear precedence hierarchy (**User > Group > Default**):
+  - Maximum concurrent workspaces (`maxConcurrentWorkspaces`)
+  - Maximum persistent workspaces (`maxPersistentWorkspaces`)
+  - Maximum total CPU, total RAM, GPUs, and PVC storage
+- Users can view their current quota usage directly in the UI.
 
-### 3.4 Echtzeit-Kaltstart-Erlebnis & Prepulling
+### 3.4 Real-Time Cold-Start Experience & Prepulling
 
-- Statt eines generischen Lade-Spinners streamt `keto-server` den exakten Pod-Lifecycle per **Server-Sent Events (SSE)** in ein dediziertes Boot-Overlay:
-  1. `Pending` – Ressourcen & Quota geprüft, Pod wird vom Scheduler einem Node zugewiesen
-  2. `PullingImage` – Container-Image wird geladen (inkl. K8s-Event-Meldungen)
-  3. `Starting` – Container startet, Selkies-Healthcheck läuft
-  4. `Ready` – Nahtlose Weiterleitung bzw. Einbettung des Streams
-- **Optionales Image-Prepulling (`prepull: true`):** Für häufig genutzte Vorlagen hält `keto-operator` ein leichtgewichtiges DaemonSet-Prepulling bereit, sodass Images bereits auf den Nodes liegen und Kaltstarts auf wenige Sekunden sinken.
+- Instead of a generic loading spinner, `keto-server` streams the exact Pod lifecycle over **Server-Sent Events (SSE)** into a dedicated boot overlay:
+  1. `Pending` – Resources and quotas validated; Pod is scheduled onto a node
+  2. `PullingImage` – Container image is being pulled (with live Kubernetes event messages)
+  3. `Starting` – Container is starting; Selkies health check is running
+  4. `Ready` – Seamless transition or embedding of the stream
+- **Optional Image Prepulling (`prepull: true`):** For frequently used templates, `keto-operator` maintains a lightweight DaemonSet prepuller so images are already cached on nodes, reducing cold starts to a few seconds.
 
-### 3.5 Keto Stream HUD (In-Session-Erlebnis)
+### 3.5 Keto Stream HUD (In-Session Experience)
 
-Über dem Vollbild-Stream liegt ein unauffälliger, einklappbarer **HUD-Pill**, der das RDP-/Kasm-Erlebnis im Browser abrundet:
+A subtle, collapsible **HUD pill** floats above the fullscreen stream to deliver a complete RDP/Kasm-like browser experience:
 
-- **Vollbild & Display-Steuerung:** Vollbild-Toggle, automatisches Fenster-Resize / HiDPI, Tastatur-Shortcuts.
-- **Multi-Monitor:** Unterstützung für sekundäre Selkies-Displays (`#display2-right` etc.) als eigenes Pop-out-Fenster.
-- **Idle-Timer & Verlängern:** Sichtbarer Countdown vor dem automatischen Idle-Shutdown (z. B. Warnung 5 Minuten vor Ablauf) mit einem **„Session verlängern“**-Button, der den Timer sofort zurücksetzt.
-- **Session-Sharing:** Schneller Zugriff auf das Share-Modal zum Erzeugen/Widerrufen von Einladungs-Links.
-- **Lifecycle-Aktionen:** Verbindung trennen (Workspace läuft bis Idle-Timeout weiter), Workspace sofort stoppen oder (bei Persistent) zurücksetzen.
+- **Fullscreen & Display Controls:** Fullscreen toggle, automatic window resize / HiDPI scaling, keyboard shortcuts.
+- **Multi-Monitor:** Support for secondary Selkies displays (`#display2-right`, etc.) as dedicated pop-out windows.
+- **Idle Timer & Extend:** Visible countdown prior to automatic idle shutdown (e.g., warning 5 minutes before expiry) with an **"Extend Session"** button that resets the timer immediately.
+- **Session Sharing:** Quick access to the share modal for generating and revoking invite links.
+- **Lifecycle Actions:** Disconnect (workspace continues running until idle timeout), stop workspace immediately, or reset (for persistent workspaces).
 
-*(Video via `pixelflux`, Audio/Mikrofon via `pcmflux`/Opus, Zwischenablage und Datei-Up-/Download werden nativ über Selkies 2.x bereitgestellt.)*
+*(Video via `pixelflux`, audio/microphone via `pcmflux`/Opus, clipboard sync, and file upload/download are provided natively by Selkies 2.x.)*
 
-### 3.6 Session-Sharing (`Viewer` & `Controller`)
+### 3.6 Session Sharing (`Viewer` & `Controller`)
 
-- Besitzer einer laufenden Session können zeitlich begrenzte Share-Links für andere authentifizierte Benutzer generieren:
-  - **`Viewer` (Read-Only):** Ideal für Support, Demos oder Pair-Reviews. Eingaben (Maus/Tastatur) werden über den **Selkies Token Mode** (`POST /api/tokens`) serverseitig im Container unterbunden (Fallback auf `#shared` für Standard-LSIO-Images).
-  - **`Controller` (Co-Control):** Gemeinsame Steuerung desselben Desktops.
-- Jeder Share-Grant wird im `Workspace`-CRD mit Rolle, Ablaufzeit (`expiresAt`) und Ersteller hinterlegt und lässt sich jederzeit einzeln widerrufen.
+- Owners of a running session can generate time-limited share links for other authenticated users:
+  - **`Viewer` (Read-Only):** Ideal for support, demos, or pair reviews. Mouse and keyboard input is blocked server-side inside the container via **Selkies Token Mode** (`POST /api/tokens`), with a `#shared` fallback for standard LSIO images.
+  - **`Controller` (Co-Control):** Collaborative control over the same desktop.
+- Every share grant is recorded in the `Workspace` CRD with its role, expiration (`expiresAt`), and creator, and can be revoked individually at any time.
 
-### 3.7 Admin-Konsole
+### 3.7 Admin Console
 
-Für Benutzer mit Admin-Rolle bietet `keto-web` eine vollwertige Verwaltungsansicht:
+Users with admin privileges have access to a full management console in `keto-web`:
 
-- **Live-Sessions:** Übersicht über alle aktiven und gestoppten Workspaces über alle Benutzer hinweg – inkl. aktiver Verbindungen, Laufzeit, Pod-Phase, K8s-Events und **Force-Stop**.
-- **Cluster- & GPU-Kapazität:** Live-Auslastung von CPU, RAM, Storage und GPU-Nodes auf einen Blick.
-- **Visueller CRD-Editor + YAML-Ansicht:**
-  - `WorkspaceTemplate`, `WorkspaceQuota` und `WorkspaceNetworkPolicy` lassen sich komfortabel per Formular oder direkt als YAML erstellen und bearbeiten.
-  - **GitOps-Erkennung:** CRDs, die über Flux oder ArgoCD verwaltet werden (erkannt an gängigen Labels/Annotations wie `kustomize.toolkit.fluxcd.io/*`, `argocd.argoproj.io/*`), werden automatisch als **GitOps-managed** markiert und vor versehentlichem Überschreiben in der UI geschützt.
+- **Live Sessions:** Overview of all active and stopped workspaces across all users—including active connection counts, uptime, Pod phase, Kubernetes events, and **Force-Stop**.
+- **Cluster & GPU Capacity:** Live utilization of CPU, RAM, storage, and GPU nodes at a glance.
+- **Visual CRD Editor + YAML View:**
+  - `WorkspaceTemplate`, `WorkspaceQuota`, and `WorkspaceNetworkPolicy` can be created and edited via structured forms or directly as YAML.
+  - **GitOps Detection:** CRDs managed by Flux or ArgoCD (detected via standard labels/annotations such as `kustomize.toolkit.fluxcd.io/*` or `argocd.argoproj.io/*`) are automatically marked **GitOps-managed** and protected from accidental UI overwrites.
 
-### 3.8 Generischer GPU-Support
+### 3.8 Generic GPU Support
 
-- Vorlagen definieren GPU-Bedarf über reguläre Kubernetes Extended Resources (`nvidia.com/gpu`, `gpu.intel.com/i915`, `amd.com/gpu`) sowie optionale `nodeSelector` und `tolerations`.
-- Keine Sonderlogik im Broker nötig: Durch das generische Ressourcen-Modell funktionieren GPU-Workspaces sowohl mit 1:1-Passthrough als auch mit NVIDIA Time-Slicing oder MIG auf Cluster-Ebene.
+- Templates declare GPU requirements through standard Kubernetes extended resources (`nvidia.com/gpu`, `gpu.intel.com/i915`, `amd.com/gpu`) alongside optional `nodeSelector` and `tolerations`.
+- No vendor-specific broker hacks: this generic resource model works seamlessly with 1:1 PCI passthrough as well as cluster-level NVIDIA time-slicing or MIG.
 
-### 3.9 Observability & optionale Erweiterungen
+### 3.9 Observability & Optional Extensions
 
-- **Prometheus `/metrics`:** Export von Metriken zu aktiven Workspaces, Kaltstart-Dauern (Histogramm), aktiven WebSocket-Verbindungen, Proxy-Durchsatz, Quota-Ablehnungen und GPU-Belegung.
-- **Strukturierte Logs:** JSON-Logs in allen Rust-Komponenten (`tracing`).
-- **WebRTC / TURN (optional):** Primär nutzt Keto WebSocket/WSS über `keto-proxy` (kein zusätzlicher Port- oder TURN-Bedarf). Für Umgebungen mit extremen Latenzanforderungen lassen sich WebRTC und ein `coturn`-Endpunkt optional in Template und Helm Chart aktivieren.
-
----
-
-## 4. Tech-Stack & Kronos-Integration
-
-| Schicht | Auswahl | Begründung |
-|---|---|---|
-| **Backend & K8s-Operator** | **Rust** (`axum`, `kube-rs`, `tokio-tungstenite`, `tower`) | Speichersicher, minimaler Ressourcenbedarf, erstklassige Kubernetes-Operator-Bibliothek (`kube-rs`) und performantes Async-WebSocket-Proxying. |
-| **Frontend** | **Nuxt + TypeScript** (`web/`) | Typsicheres SSR/SPA-Framework; setzt auf dem Designkonzept und der Komponentenstruktur von [`Aelytud/Kronos`](https://github.com/Aelytud/Kronos) auf. |
-| **Streaming-Engine** | **Selkies 2.x** (`pixelflux`, `pcmflux`) | Modernes, browser-natives Streaming-Protokoll (WebSockets + WebCodecs/Opus), breite Container-Basis durch LinuxServer.io und offizielle Selkies-Images. |
-| **Konfiguration & Deployment** | **YAML** (CRDs `keto.io/v1alpha1`, Helm Chart) | Standardisiertes Kubernetes-Packaging für Flux, ArgoCD und `helm install`. |
+- **Prometheus `/metrics`:** Exports metrics for active workspaces, cold-start duration histograms, active WebSocket connections, proxy throughput, quota rejections, and GPU allocation.
+- **Structured Logging:** JSON logs across all Rust components (`tracing`).
+- **WebRTC / TURN (Optional):** By default, Keto uses WebSocket/WSS through `keto-proxy` (requiring no extra exposed ports or TURN infrastructure). For latency-sensitive scenarios, WebRTC and a `coturn` endpoint can be enabled optionally in templates and the Helm chart.
 
 ---
 
-## 5. Umsetzungs-Meilensteine
+## 4. Tech Stack & Kronos Integration
 
-| Meilenstein | Fokus | Kernergebnisse |
+| Layer | Choice | Rationale |
 |---|---|---|
-| **M0 – Fundament & Repo-Aufbau** | Projektstruktur & Tooling | Rust-Cargo-Workspace, CRD-Typen + Schema-Generator (`keto-crds`), Helm-Chart-Grundgerüst, Nuxt/TS-Frontend-Grundgerüst nach `Kronos`, lokale Dev-Umgebung (`kind`/`k3s`) & CI. |
-| **M1 – Core Engine** | Operator, Proxy & Auth | `keto-operator` (Ephemeral/Persistent Pods & PVCs, NetworkPolicies, Per-Session-Secrets, Pod-Hardening), `keto-proxy` (Subdomain & Pfad, Ownership-Check, Idle-Tracking), `keto-auth` (Authentik Proxy Outpost + natives OIDC). |
-| **M2 – Volles User-Erlebnis** | End-to-End Workspace-UX | Workspace-Katalog, Meine Workspaces, SSE-Live-Boot-Overlay, Keto Stream HUD, PVC-Reset, parallele Sessions, Idle-Warnung & Verlängern. |
-| **M3 – Quotas, Sharing & Admin** | Governance & Betrieb | `WorkspaceQuota` & `WorkspaceNetworkPolicy`, Session-Sharing (`Viewer`/`Controller` via Selkies Token Mode), Admin-Dashboard inkl. CRD-Editor mit GitOps-Erkennung, Prometheus-Metriken. |
-| **M4 – Advanced & Release-Reife** | Performance & Auslieferung | Image-Prepulling (`prepull: true`), Multi-Monitor (`#display2-right`), generischer GPU-Support inkl. Node-Verfügbarkeit, optionales WebRTC/TURN, vollständige Doku & OCI-Helm-Chart-Release. |
+| **Backend & K8s Operator** | **Rust** (`axum`, `kube-rs`, `tokio-tungstenite`, `tower`) | Memory-safe, minimal footprint, first-class Kubernetes operator framework (`kube-rs`), and high-performance async WebSocket proxying. |
+| **Frontend** | **Nuxt + TypeScript** (`web/`) | Type-safe SSR/SPA framework adopting the design concept and component structure of [`Aelytud/Kronos`](https://github.com/Aelytud/Kronos). |
+| **Streaming Engine** | **Selkies 2.x** (`pixelflux`, `pcmflux`) | Modern browser-native streaming protocol (WebSockets + WebCodecs/Opus) with broad container support from LinuxServer.io and official Selkies images. |
+| **Configuration & Deployment** | **YAML** (CRDs `keto.io/v1alpha1`, Helm Chart) | Standardized Kubernetes packaging for Flux, ArgoCD, and `helm install`. |
+
+---
+
+## 5. Implementation Milestones
+
+| Milestone | Focus | Key Deliverables |
+|---|---|---|
+| **M0 – Foundation & Repo Setup** | Structure & Tooling | Rust Cargo workspace, CRD types + schema generator (`keto-crds`), Helm chart skeleton, Nuxt/TS frontend skeleton following `Kronos`, local dev environment (`kind`/`k3s`) & CI. |
+| **M1 – Core Engine** | Operator, Proxy & Auth | `keto-operator` (ephemeral/persistent Pods & PVCs, NetworkPolicies, per-session secrets, Pod hardening), `keto-proxy` (subdomain & path routing, ownership checks, idle tracking), `keto-auth` (Authentik Proxy Outpost + native OIDC). |
+| **M2 – Full User Experience** | End-to-End Workspace UX | Workspace catalog, My Workspaces, SSE live boot overlay, Keto Stream HUD, PVC reset, concurrent sessions, idle warning & session extension. |
+| **M3 – Quotas, Sharing & Admin** | Governance & Operations | `WorkspaceQuota` & `WorkspaceNetworkPolicy`, session sharing (`Viewer`/`Controller` via Selkies Token Mode), admin dashboard including CRD editor with GitOps detection, Prometheus metrics. |
+| **M4 – Advanced & Release Readiness** | Performance & Delivery | Image prepulling (`prepull: true`), multi-monitor (`#display2-right`), generic GPU support with live node availability, optional WebRTC/TURN, complete docs & OCI Helm chart release. |
