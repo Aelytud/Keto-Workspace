@@ -1,0 +1,15 @@
+Keto {{ .Chart.AppVersion }} has been deployed!
+
+Control plane namespace : {{ include "keto.systemNamespace" . }}
+Workspaces namespace    : {{ .Values.namespaces.workspaces }}
+Routing mode            : {{ .Values.routing.mode }} ({{ .Values.routing.publicBaseUrl }})
+Auth mode               : {{ .Values.auth.mode }}
+
+Next steps:
+  1. Apply example WorkspaceNetworkPolicies, WorkspaceQuotas, and WorkspaceTemplates:
+     kubectl apply -n {{ include "keto.systemNamespace" . }} -f examples/network-policies/
+     kubectl apply -n {{ include "keto.systemNamespace" . }} -f examples/quotas/
+     kubectl apply -n {{ include "keto.systemNamespace" . }} -f examples/templates/
+
+  2. Verify components are ready:
+     kubectl -n {{ include "keto.systemNamespace" . }} get pods

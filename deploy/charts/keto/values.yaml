@@ -1,0 +1,179 @@
+nameOverride: ""
+fullnameOverride: ""
+
+namespaces:
+  # Usually created by `helm install --create-namespace -n keto-system`.
+  createSystem: false
+  system: keto-system
+  # Isolated namespace hosting dynamic workspace workloads.
+  createWorkspaces: true
+  workspaces: keto-workspaces
+  workspacesPodSecurityEnforce: baseline
+  workspacesPodSecurityAudit: restricted
+
+images:
+  backend:
+    repository: ghcr.io/aelytud/keto
+    tag: "" # Defaults to Chart.appVersion
+    pullPolicy: IfNotPresent
+  web:
+    repository: ghcr.io/aelytud/keto-web
+    tag: "" # Defaults to Chart.appVersion
+    pullPolicy: IfNotPresent
+  imagePullSecrets: []
+
+logging:
+  format: json
+  level: info
+
+routing:
+  # subdomain (<ws-id>.ws.<domain>) | path (/s/<ws-id>/)
+  mode: subdomain
+  publicBaseUrl: "https://keto.example.com"
+  proxyPublicBaseUrl: "https://keto.example.com"
+  streamBaseDomain: "ws.example.com"
+  streamScheme: "https"
+
+auth:
+  # trusted-proxy | oidc
+  mode: trusted-proxy
+  adminGroups:
+    - admins
+    - keto-admins
+  sessionCookieName: keto_session
+  sessionTtlSecs: 28800
+  cookieSecure: true
+  cookieDomain: ""
+  existingSecret: ""
+  trustedProxy:
+    trustedCidrs:
+      - "10.0.0.0/8"
+      - "172.16.0.0/12"
+      - "192.168.0.0/16"
+    sharedSecretHeader: ""
+    sharedSecretValue: ""
+    usernameHeader: "X-authentik-username"
+    uidHeader: "X-authentik-uid"
+    emailHeader: "X-authentik-email"
+    groupsHeader: "X-authentik-groups"
+    groupsSeparator: "|"
+  oidc:
+    issuerUrl: ""
+    clientId: ""
+    clientSecret: ""
+    redirectUrl: ""
+    scopes:
+      - openid
+      - profile
+      - email
+      - groups
+    groupsClaim: groups
+    postLoginRedirect: "/"
+  sessionSecret: ""
+
+operator:
+  replicas: 1
+  reconcileIntervalSecs: 30
+  leaderElection:
+    enabled: false
+    leaseName: keto-operator-leader
+    leaseDurationSecs: 30
+    renewIntervalSecs: 10
+  prepull:
+    enabled: true
+    pauseImage: "registry.k8s.io/pause:3.10"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  nodeSelector: {}
+  tolerations: []
+
+server:
+  replicas: 2
+  port: 8080
+  corsOrigins: []
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  nodeSelector: {}
+  tolerations: []
+
+proxy:
+  replicas: 2
+  port: 8081
+  metricsPort: 9092
+  activityFlushIntervalSecs: 5
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+  nodeSelector: {}
+  tolerations: []
+
+web:
+  replicas: 2
+  port: 3000
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  nodeSelector: {}
+  tolerations: []
+
+# Optional WebRTC / TURN server endpoint configuration
+webrtc:
+  enabled: false
+  turnServer: ""
+  turnPort: 3478
+  turnProtocol: udp
+  turnUsername: ""
+  turnSharedSecret: ""
+  coturn:
+    enabled: false
+    image: "coturn/coturn:4.6.3"
+    pullPolicy: IfNotPresent
+    realm: "keto.local"
+    serviceType: LoadBalancer
+    externalIp: ""
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    labels: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  portalHost: "keto.example.com"
+  streamWildcardHost: "*.ws.example.com"
+  tls: []
+
+gatewayApi:
+  enabled: false
+  parentRefs: []
+  portalHost: "keto.example.com"
+  streamWildcardHost: "*.ws.example.com"

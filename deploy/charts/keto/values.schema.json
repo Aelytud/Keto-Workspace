@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["namespaces", "images", "routing", "auth", "operator", "server", "proxy", "web"],
+  "properties": {
+    "namespaces": {
+      "type": "object",
+      "required": ["system", "workspaces"],
+      "properties": {
+        "createSystem": { "type": "boolean" },
+        "system": { "type": "string", "minLength": 1 },
+        "createWorkspaces": { "type": "boolean" },
+        "workspaces": { "type": "string", "minLength": 1 }
+      }
+    },
+    "routing": {
+      "type": "object",
+      "required": ["mode", "publicBaseUrl", "streamBaseDomain"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["subdomain", "path"] },
+        "publicBaseUrl": { "type": "string", "minLength": 1 },
+        "proxyPublicBaseUrl": { "type": "string" },
+        "streamBaseDomain": { "type": "string", "minLength": 1 },
+        "streamScheme": { "type": "string", "enum": ["http", "https"] }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "required": ["mode"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["trusted-proxy", "oidc"] },
+        "adminGroups": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "operator": {
+      "type": "object",
+      "properties": {
+        "replicas": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "server": {
+      "type": "object",
+      "properties": {
+        "replicas": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "proxy": {
+      "type": "object",
+      "properties": {
+        "replicas": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "web": {
+      "type": "object",
+      "properties": {
+        "replicas": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

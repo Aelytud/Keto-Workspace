@@ -1,0 +1,17 @@
+apiVersion: v2
+name: keto
+description: 100% Kubernetes-native platform for streaming Linux desktops and applications via Selkies 2.x
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/Aelytud/Keto
+sources:
+  - https://github.com/Aelytud/Keto
+keywords:
+  - selkies
+  - desktop-streaming
+  - workspaces
+  - kubernetes
+  - zero-trust
+maintainers:
+  - name: Aelytud

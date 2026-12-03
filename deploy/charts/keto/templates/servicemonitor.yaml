@@ -1,0 +1,24 @@
+{{- if .Values.metrics.serviceMonitor.enabled }}
+{{- range $svc := list (dict "comp" "operator" "port" "metrics") (dict "comp" "server" "port" "http") (dict "comp" "proxy" "port" "metrics") }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "keto.fullname" $ }}-{{ $svc.comp }}
+  namespace: {{ include "keto.systemNamespace" $ }}
+  labels:
+    {{- include "keto.componentLabels" (dict "root" $ "component" $svc.comp) | nindent 4 }}
+    {{- with $.Values.metrics.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "keto.selectorLabels" (dict "root" $ "component" $svc.comp) | nindent 6 }}
+  endpoints:
+    - port: {{ $svc.port }}
+      path: /metrics
+      interval: {{ $.Values.metrics.serviceMonitor.interval }}
+      scrapeTimeout: {{ $.Values.metrics.serviceMonitor.scrapeTimeout }}
+{{- end }}
+{{- end }}

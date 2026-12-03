@@ -1,0 +1,21 @@
+{{- if .Values.namespaces.createSystem }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "keto.systemNamespace" . }}
+  labels:
+    {{ include "keto.labels" . | nindent 4 }}
+    kubernetes.io/metadata.name: {{ include "keto.systemNamespace" . }}
+{{- end }}
+{{- if .Values.namespaces.createWorkspaces }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.namespaces.workspaces }}
+  labels:
+    {{ include "keto.labels" . | nindent 4 }}
+    kubernetes.io/metadata.name: {{ .Values.namespaces.workspaces }}
+    pod-security.kubernetes.io/enforce: {{ .Values.namespaces.workspacesPodSecurityEnforce | quote }}
+    pod-security.kubernetes.io/audit: {{ .Values.namespaces.workspacesPodSecurityAudit | quote }}
+{{- end }}

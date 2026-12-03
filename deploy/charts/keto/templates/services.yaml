@@ -1,0 +1,71 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "keto.fullname" . }}-operator
+  namespace: {{ include "keto.systemNamespace" . }}
+  labels:
+    {{- include "keto.componentLabels" (dict "root" . "component" "operator") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "keto.selectorLabels" (dict "root" . "component" "operator") | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 9091
+      targetPort: metrics
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "keto.fullname" . }}-server
+  namespace: {{ include "keto.systemNamespace" . }}
+  labels:
+    {{- include "keto.componentLabels" (dict "root" . "component" "server") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "keto.selectorLabels" (dict "root" . "component" "server") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.server.port }}
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "keto.fullname" . }}-proxy
+  namespace: {{ include "keto.systemNamespace" . }}
+  labels:
+    {{- include "keto.componentLabels" (dict "root" . "component" "proxy") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "keto.selectorLabels" (dict "root" . "component" "proxy") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.proxy.port }}
+      targetPort: http
+      protocol: TCP
+    - name: metrics
+      port: {{ .Values.proxy.metricsPort }}
+      targetPort: metrics
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "keto.fullname" . }}-web
+  namespace: {{ include "keto.systemNamespace" . }}
+  labels:
+    {{- include "keto.componentLabels" (dict "root" . "component" "web") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "keto.selectorLabels" (dict "root" . "component" "web") | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.web.port }}
+      targetPort: http
+      protocol: TCP

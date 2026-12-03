@@ -60,3 +60,7 @@ Keto/
 - [Product & Domain Concept](docs/concept.md) – Vision, scope boundaries, feature set, UX, and milestones
 - [Technical Architecture](docs/architecture.md) – Components, CRD data model (`keto.io/v1alpha1`), 4-layer security, Selkies 2.x integration, and deployment
 - [Implementation Plan](docs/plan.md) – Detailed work packages, dependencies, and acceptance criteria for M0–M4
+- [Local Development Guide](docs/local-dev.md) – Running Keto locally with `kind`/`k3s`, `keto all`, and Nuxt frontend
+- [Authentik Proxy Outpost Setup](docs/authentik-setup.md) – Wildcard TLS, ForwardAuth, and trusted CIDR configuration
+- [Native OIDC Setup](docs/oidc-setup.md) – Direct Authorization Code + PKCE integration for Authentik, Keycloak, and PocketID
+- [CRD Reference](docs/crd-reference.md) – Complete specification for `keto.io/v1alpha1` custom resources

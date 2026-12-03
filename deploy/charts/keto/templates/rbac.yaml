@@ -1,0 +1,194 @@
+# 1. keto-operator least-privilege RBAC
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "keto.fullname" . }}-operator-system
+  namespace: {{ include "keto.systemNamespace" . }}
+  labels:
+    {{- include "keto.componentLabels" (dict "root" . "component" "operator") | nindent 4 }}
+rules:
+  - apiGroups: ["keto.io"]
+    resources: ["workspaces", "workspaces/status", "workspaces/finalizers", "workspacetemplates", "workspacenetworkpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "keto.fullname" . }}-operator-system
+  namespace: {{ include "keto.systemNamespace" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "keto.fullname" . }}-operator
+    namespace: {{ include "keto.systemNamespace" . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "keto.fullname" . }}-operator-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "keto.fullname" . }}-operator-workspaces
+  namespace: {{ .Values.namespaces.workspaces }}
+  labels:
+    {{- include "keto.componentLabels" (dict "root" . "component" "operator") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "persistentvolumeclaims", "secrets", "events"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["daemonsets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "keto.fullname" . }}-operator-workspaces
+  namespace: {{ .Values.namespaces.workspaces }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "keto.fullname" . }}-operator
+    namespace: {{ include "keto.systemNamespace" . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "keto.fullname" . }}-operator-workspaces
+---
+# 2. keto-server least-privilege RBAC
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "keto.fullname" . }}-server-system
+  namespace: {{ include "keto.systemNamespace" . }}
+  labels:
+    {{- include "keto.componentLabels" (dict "root" . "component" "server") | nindent 4 }}
+rules:
+  - apiGroups: ["keto.io"]
+    resources: ["workspaces", "workspaces/status", "workspacetemplates", "workspacequotas", "workspacenetworkpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "keto.fullname" . }}-server-system
+  namespace: {{ include "keto.systemNamespace" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "keto.fullname" . }}-server
+    namespace: {{ include "keto.systemNamespace" . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "keto.fullname" . }}-server-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "keto.fullname" . }}-server-nodes
+  labels:
+    {{- include "keto.componentLabels" (dict "root" . "component" "server") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "keto.fullname" . }}-server-nodes
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "keto.fullname" . }}-server
+    namespace: {{ include "keto.systemNamespace" . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "keto.fullname" . }}-server-nodes
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "keto.fullname" . }}-server-workspaces
+  namespace: {{ .Values.namespaces.workspaces }}
+  labels:
+    {{- include "keto.componentLabels" (dict "root" . "component" "server") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "secrets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "keto.fullname" . }}-server-workspaces
+  namespace: {{ .Values.namespaces.workspaces }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "keto.fullname" . }}-server
+    namespace: {{ include "keto.systemNamespace" . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "keto.fullname" . }}-server-workspaces
+---
+# 3. keto-proxy least-privilege RBAC (no Pod privileges)
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "keto.fullname" . }}-proxy-system
+  namespace: {{ include "keto.systemNamespace" . }}
+  labels:
+    {{- include "keto.componentLabels" (dict "root" . "component" "proxy") | nindent 4 }}
+rules:
+  - apiGroups: ["keto.io"]
+    resources: ["workspaces"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["keto.io"]
+    resources: ["workspaces/status"]
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "keto.fullname" . }}-proxy-system
+  namespace: {{ include "keto.systemNamespace" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "keto.fullname" . }}-proxy
+    namespace: {{ include "keto.systemNamespace" . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "keto.fullname" . }}-proxy-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "keto.fullname" . }}-proxy-workspaces
+  namespace: {{ .Values.namespaces.workspaces }}
+  labels:
+    {{- include "keto.componentLabels" (dict "root" . "component" "proxy") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["services", "secrets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "keto.fullname" . }}-proxy-workspaces
+  namespace: {{ .Values.namespaces.workspaces }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "keto.fullname" . }}-proxy
+    namespace: {{ include "keto.systemNamespace" . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "keto.fullname" . }}-proxy-workspaces

@@ -1,0 +1,80 @@
+{{- if and .Values.webrtc.enabled .Values.webrtc.coturn.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "keto.fullname" . }}-coturn
+  namespace: {{ include "keto.systemNamespace" . }}
+  labels:
+    {{- include "keto.componentLabels" (dict "root" . "component" "coturn") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "keto.selectorLabels" (dict "root" . "component" "coturn") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "keto.componentLabels" (dict "root" . "component" "coturn") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: coturn
+          image: {{ .Values.webrtc.coturn.image | quote }}
+          imagePullPolicy: {{ .Values.webrtc.coturn.pullPolicy }}
+          env:
+            - name: TURN_SHARED_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "keto.secretName" . }}
+                  key: KETO_WEBRTC_TURN_SHARED_SECRET
+          args:
+            - "-n"
+            - "--log-file=stdout"
+            - "--listening-port={{ .Values.webrtc.turnPort }}"
+            - "--realm={{ .Values.webrtc.coturn.realm }}"
+            - "--use-auth-secret"
+            - "--static-auth-secret=$(TURN_SHARED_SECRET)"
+            - "--no-tlsv1"
+            - "--no-tlsv1_1"
+            {{- if .Values.webrtc.coturn.externalIp }}
+            - "--external-ip={{ .Values.webrtc.coturn.externalIp }}"
+            {{- end }}
+          ports:
+            - name: turn-udp
+              containerPort: {{ .Values.webrtc.turnPort }}
+              protocol: UDP
+            - name: turn-tcp
+              containerPort: {{ .Values.webrtc.turnPort }}
+              protocol: TCP
+          resources:
+            {{- toYaml .Values.webrtc.coturn.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "keto.fullname" . }}-coturn
+  namespace: {{ include "keto.systemNamespace" . }}
+  labels:
+    {{- include "keto.componentLabels" (dict "root" . "component" "coturn") | nindent 4 }}
+spec:
+  type: {{ .Values.webrtc.coturn.serviceType }}
+  selector:
+    {{- include "keto.selectorLabels" (dict "root" . "component" "coturn") | nindent 4 }}
+  ports:
+    - name: turn-udp
+      port: {{ .Values.webrtc.turnPort }}
+      targetPort: turn-udp
+      protocol: UDP
+    - name: turn-tcp
+      port: {{ .Values.webrtc.turnPort }}
+      targetPort: turn-tcp
+      protocol: TCP
+{{- end }}
