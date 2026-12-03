@@ -94,7 +94,7 @@ pub async fn create_share(
         id: share_id.clone(),
         role: req.role,
         created_by: principal.username.clone(),
-        created_at: now,
+        created_at: Some(now),
         expires_at: now + Duration::minutes(req.expires_in_minutes),
         allowed_users: req.allowed_users,
     };

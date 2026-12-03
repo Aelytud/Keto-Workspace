@@ -221,6 +221,9 @@ status:
 
         let files = render_crd_files().unwrap();
         assert_eq!(files.len(), 4);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let files_second = render_crd_files().unwrap();
+        assert_eq!(files, files_second);
     }
 
     #[test]

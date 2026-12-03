@@ -93,8 +93,8 @@ pub struct ShareGrant {
     pub id: String,
     pub role: ShareRole,
     pub created_by: String,
-    #[serde(default = "Utc::now")]
-    pub created_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<DateTime<Utc>>,
     pub expires_at: DateTime<Utc>,
     #[serde(default)]
     pub allowed_users: Vec<String>,

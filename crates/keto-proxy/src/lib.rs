@@ -116,7 +116,7 @@ mod tests {
             id: "shr-valid".to_string(),
             role: ShareRole::Viewer,
             created_by: "alice".to_string(),
-            created_at: now - Duration::minutes(1),
+            created_at: Some(now - Duration::minutes(1)),
             expires_at: now + Duration::minutes(30),
             allowed_users: vec![],
         });
@@ -124,7 +124,7 @@ mod tests {
             id: "shr-expired".to_string(),
             role: ShareRole::Controller,
             created_by: "alice".to_string(),
-            created_at: now - Duration::hours(2),
+            created_at: Some(now - Duration::hours(2)),
             expires_at: now - Duration::minutes(1),
             allowed_users: vec![],
         });

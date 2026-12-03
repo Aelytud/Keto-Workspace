@@ -85,8 +85,8 @@ spec:
                         type: string
                       type: array
                     createdAt:
-                      default: 2026-12-03T16:47:17.304232694Z
                       format: date-time
+                      nullable: true
                       type: string
                     createdBy:
                       type: string

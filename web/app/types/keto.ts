@@ -131,7 +131,7 @@ export interface ShareGrant {
   id: string
   role: ShareRole
   createdBy: string
-  createdAt: string
+  createdAt?: string
   expiresAt: string
   allowedUsers: string[]
 }
