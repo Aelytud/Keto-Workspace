@@ -1,0 +1,179 @@
+pub mod activity;
+pub mod authz;
+pub mod cache;
+pub mod config;
+pub mod proxy;
+pub mod routing;
+
+pub use activity::{
+    ActivityReporter, ActivityTracker, ConnectionGuard, KubeActivityReporter, NoopActivityReporter,
+};
+pub use authz::{AccessGrant, AuthzError, authorize_access};
+pub use cache::{
+    CachedWorkspace, InMemoryWorkspaceCache, KubeWorkspaceCache, UpstreamCredentials,
+    WorkspaceLookup,
+};
+pub use config::{ProxyConfig, RoutingMode};
+pub use proxy::{
+    ProxyState, build_ops_router, build_proxy_router, run_proxy, sanitize_upstream_headers,
+};
+pub use routing::{MatchedRoutingMode, RouteTarget, extract_share_token, extract_target};
+
+#[cfg(test)]
+mod tests {
+    use axum::http::{HeaderMap, Uri};
+    use chrono::{Duration, Utc};
+    use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
+    use keto_auth::Principal;
+    use keto_crds::{
+        DesiredState, ShareGrant, ShareRole, Workspace, WorkspaceOwner, WorkspacePhase,
+        WorkspaceSpec, WorkspaceStatus,
+    };
+
+    use super::*;
+
+    fn ready_workspace(owner: &str, uid: &str) -> Workspace {
+        Workspace {
+            metadata: ObjectMeta {
+                name: Some("ws-alice-desktop-a1b2".to_string()),
+                namespace: Some("keto-system".to_string()),
+                ..Default::default()
+            },
+            spec: WorkspaceSpec {
+                template_ref: "debian-desktop".to_string(),
+                owner: WorkspaceOwner {
+                    uid: uid.to_string(),
+                    username: owner.to_string(),
+                },
+                desired_state: DesiredState::Running,
+                ephemeral: false,
+                pvc_name: None,
+                shares: vec![],
+                extend_nonce: None,
+            },
+            status: Some(WorkspaceStatus {
+                phase: WorkspacePhase::Ready,
+                ..Default::default()
+            }),
+        }
+    }
+
+    #[test]
+    fn routing_extracts_subdomain_and_path_safely() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "host",
+            "ws-alice-desktop-a1b2.ws.keto.local".parse().unwrap(),
+        );
+        let uri: Uri = "/vnc/index.html?autoconnect=1".parse().unwrap();
+
+        let target = extract_target(RoutingMode::Both, "ws.keto.local", &headers, &uri).unwrap();
+        assert_eq!(
+            target,
+            RouteTarget::Workspace {
+                workspace_id: "ws-alice-desktop-a1b2".to_string(),
+                upstream_path_and_query: "/vnc/index.html?autoconnect=1".to_string(),
+                matched_mode: MatchedRoutingMode::Subdomain,
+            }
+        );
+
+        let path_headers = HeaderMap::new();
+        let uri_no_slash: Uri = "/s/ws-alice-desktop-a1b2".parse().unwrap();
+        assert_eq!(
+            extract_target(
+                RoutingMode::Path,
+                "ws.keto.local",
+                &path_headers,
+                &uri_no_slash
+            ),
+            Some(RouteTarget::RedirectToTrailingSlash {
+                location: "/s/ws-alice-desktop-a1b2/".to_string(),
+            })
+        );
+
+        let uri_path: Uri = "/s/ws-alice-desktop-a1b2/websockify?token=abc"
+            .parse()
+            .unwrap();
+        assert_eq!(
+            extract_target(RoutingMode::Path, "ws.keto.local", &path_headers, &uri_path),
+            Some(RouteTarget::Workspace {
+                workspace_id: "ws-alice-desktop-a1b2".to_string(),
+                upstream_path_and_query: "/websockify?token=abc".to_string(),
+                matched_mode: MatchedRoutingMode::Path,
+            })
+        );
+
+        // SSRF / path-traversal style ID rejected
+        let evil: Uri = "/s/..%2Fevil/foo".parse().unwrap();
+        assert!(extract_target(RoutingMode::Both, "ws.keto.local", &path_headers, &evil).is_none());
+    }
+
+    #[test]
+    fn authorization_enforces_owner_shares_and_no_admin_bypass() {
+        let now = Utc::now();
+        let mut ws = ready_workspace("alice", "u-alice");
+        ws.spec.shares.push(ShareGrant {
+            id: "shr-valid".to_string(),
+            role: ShareRole::Viewer,
+            created_by: "alice".to_string(),
+            created_at: now - Duration::minutes(1),
+            expires_at: now + Duration::minutes(30),
+            allowed_users: vec![],
+        });
+        ws.spec.shares.push(ShareGrant {
+            id: "shr-expired".to_string(),
+            role: ShareRole::Controller,
+            created_by: "alice".to_string(),
+            created_at: now - Duration::hours(2),
+            expires_at: now - Duration::minutes(1),
+            allowed_users: vec![],
+        });
+
+        let alice = Principal {
+            uid: "u-alice".to_string(),
+            username: "alice".to_string(),
+            email: None,
+            groups: vec![],
+            is_admin: false,
+        };
+        assert_eq!(
+            authorize_access(&alice, &ws, None, now).unwrap(),
+            AccessGrant::Owner
+        );
+
+        // Admin without ownership or share is STILL forbidden
+        let evil_admin = Principal {
+            uid: "u-admin".to_string(),
+            username: "admin".to_string(),
+            email: None,
+            groups: vec!["admins".to_string()],
+            is_admin: true,
+        };
+        assert!(matches!(
+            authorize_access(&evil_admin, &ws, None, now),
+            Err(AuthzError::Forbidden(_, _))
+        ));
+
+        // Valid share works
+        let bob = Principal {
+            uid: "u-bob".to_string(),
+            username: "bob".to_string(),
+            email: None,
+            groups: vec![],
+            is_admin: false,
+        };
+        assert_eq!(
+            authorize_access(&bob, &ws, Some("shr-valid"), now).unwrap(),
+            AccessGrant::Shared {
+                share_id: "shr-valid".to_string(),
+                role: ShareRole::Viewer
+            }
+        );
+
+        // Expired share fails
+        assert!(matches!(
+            authorize_access(&bob, &ws, Some("shr-expired"), now),
+            Err(AuthzError::ShareExpired(_))
+        ));
+    }
+}

@@ -1,0 +1,28 @@
+[package]
+name = "keto-auth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Authentication library for Keto supporting Authentik Proxy Outpost, native OIDC, and dev mode"
+
+[dependencies]
+aes-gcm.workspace = true
+axum.workspace = true
+axum-extra.workspace = true
+base64.workspace = true
+chrono.workspace = true
+ipnet.workspace = true
+openidconnect.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tower.workspace = true
