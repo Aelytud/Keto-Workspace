@@ -2,13 +2,12 @@
 /target
 **/*.rs.bk
 
-# Frontend (Nuxt / Node)
+# Frontend (SvelteKit / Node)
 web/node_modules
-web/.nuxt
-web/.output
-web/.nitro
-web/.cache
+web/.svelte-kit
+web/build
 web/dist
+web/.npmrc
 
 # Environment & local secrets
 .env

@@ -10,7 +10,7 @@
 - **Ingress- & Cluster-Agnostic:** Keto ships its own HTTP/WebSocket stream proxy (`keto-proxy`) and works behind any ingress controller, Gateway API implementation, and **Authentik Proxy Outpost**.
 - **Zero-Trust & Defense-in-Depth:** Every session request is secured across four layers—edge/outpost authentication, proxy ownership checks, Kubernetes `NetworkPolicy` isolation, and container hardening including per-session secrets.
 - **Uncompromising Kasm-Class Experience:** Ephemeral & persistent workspaces, concurrent sessions, hierarchical quotas, live cold-start progress, multi-monitor support, session sharing (`Viewer` & `Controller`), an admin console, and generic GPU scheduling.
-- **Unified Design (`Kronos`):** The Nuxt frontend uses the component system and design concept of [`Aelytud/Kronos`](https://github.com/Aelytud/Kronos) as its template.
+- **Unified Design (`KronosUI`):** The SvelteKit frontend uses the component system and design tokens of [`Aelytud/KronosUI`](https://github.com/Aelytud/KronosUI) (`@aelytud/kronos-ui`).
 
 ---
 
@@ -19,7 +19,7 @@
 | Layer | Technology |
 |---|---|
 | **Backend & Operator** | Rust (`axum`, `kube-rs`, `tokio-tungstenite`, `tower`) |
-| **Frontend** | Nuxt + TypeScript (following the `Kronos` design concept) |
+| **Frontend** | SvelteKit 2 + Svelte 5 + TypeScript (`@aelytud/kronos-ui`, static SPA) |
 | **Streaming** | Selkies 2.x (`pixelflux` / `pcmflux`, WebSocket-first, optional WebRTC/TURN) |
 | **Deployment & Config** | Kubernetes CRDs (`keto.io/v1alpha1`), Helm Chart, YAML / GitOps |
 
@@ -36,7 +36,7 @@ Keto/
 │   ├── keto-server/      # Axum control-plane API, SSE, RBAC, Quotas, Sharing
 │   ├── keto-proxy/       # HTTP/WebSocket auth proxy, activity tracking, metrics
 │   └── keto-cli/         # Unified binary (operator | server | proxy | all | crds)
-├── web/                  # Nuxt + TypeScript frontend (Kronos design system)
+├── web/                  # SvelteKit 2 + TypeScript frontend (@aelytud/kronos-ui, static SPA)
 ├── deploy/
 │   └── charts/keto/      # Official Helm chart (CRDs, RBAC, NetworkPolicies, Ingress/Gateway)
 ├── examples/             # Example templates (Webtop, Browser, IDE, GPU Desktop)
@@ -60,7 +60,7 @@ Keto/
 - [Product & Domain Concept](docs/concept.md) – Vision, scope boundaries, feature set, UX, and milestones
 - [Technical Architecture](docs/architecture.md) – Components, CRD data model (`keto.io/v1alpha1`), 4-layer security, Selkies 2.x integration, and deployment
 - [Implementation Plan](docs/plan.md) – Detailed work packages, dependencies, and acceptance criteria for M0–M4
-- [Local Development Guide](docs/local-dev.md) – Running Keto locally with `kind`/`k3s`, `keto all`, and Nuxt frontend
+- [Local Development Guide](docs/local-dev.md) – Running Keto locally with `kind`/`k3s`, `keto all`, and SvelteKit frontend
 - [Authentik Proxy Outpost Setup](docs/authentik-setup.md) – Wildcard TLS, ForwardAuth, and trusted CIDR configuration
 - [Native OIDC Setup](docs/oidc-setup.md) – Direct Authorization Code + PKCE integration for Authentik, Keycloak, and PocketID
 - [CRD Reference](docs/crd-reference.md) – Complete specification for `keto.io/v1alpha1` custom resources

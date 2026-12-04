@@ -29,26 +29,21 @@ spec:
         - name: web
           image: {{ include "keto.webImage" . | quote }}
           imagePullPolicy: {{ .Values.images.web.pullPolicy }}
-          env:
-            - name: PORT
-              value: {{ .Values.web.port | quote }}
-            - name: NUXT_PUBLIC_API_BASE
-              value: "/api/v1"
-            - name: NUXT_API_PROXY_TARGET
-              value: "http://{{ include "keto.fullname" . }}-server:{{ .Values.server.port }}"
           ports:
             - name: http
               containerPort: {{ .Values.web.port }}
               protocol: TCP
           livenessProbe:
-            tcpSocket:
-              port: http
-            initialDelaySeconds: 5
-            periodSeconds: 15
-          readinessProbe:
-            tcpSocket:
+            httpGet:
+              path: /healthz
               port: http
             initialDelaySeconds: 3
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
             periodSeconds: 10
           resources:
             {{- toYaml .Values.web.resources | nindent 12 }}

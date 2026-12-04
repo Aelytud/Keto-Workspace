@@ -1,0 +1,41 @@
+stages:
+  - verify
+
+rust:
+  stage: verify
+  image: rust:1.95-bookworm
+  before_script:
+    - rustup component add rustfmt clippy
+  script:
+    - cargo fmt --all -- --check
+    - cargo clippy --workspace --all-targets -- -D warnings
+    - cargo test --workspace
+    - cargo run --bin keto -- crds --output deploy/charts/keto/crds
+    - git diff --exit-code deploy/charts/keto/crds
+
+web:
+  stage: verify
+  image: node:24-alpine
+  script:
+    - cd web
+    - npm ci
+    - npm run check
+    - npm run build
+    - npm run lint:kronos
+
+helm:
+  stage: verify
+  image: alpine/helm:3.17.3
+  script:
+    - helm lint deploy/charts/keto
+    - helm template keto deploy/charts/keto > /dev/null
+    - >
+      helm template keto deploy/charts/keto
+      --set ingress.enabled=true
+      --set gatewayApi.enabled=true
+      --set metrics.serviceMonitor.enabled=true
+      --set auth.mode=oidc
+      --set auth.oidc.issuerUrl=https://idp.example.com
+      --set auth.oidc.clientId=keto
+      --set auth.oidc.redirectUrl=https://keto.example.com/auth/callback
+      > /dev/null

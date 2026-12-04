@@ -63,7 +63,9 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`. The Nitro server proxies `/api/*` and `/auth/*` requests to `http://127.0.0.1:8080`.
+Open `http://localhost:5173`. Vite proxies `/api/*` and `/auth/*` requests to `http://127.0.0.1:8080` (override via `KETO_API_TARGET`).
+
+> **Local KronosUI development:** `web/package.json` references the packed `@aelytud/kronos-ui` tarball in `../../KronosUI/.local-pkgs/` so installs work without symlinks across drives (including exFAT). Run `npm run pack:local` in `KronosUI` after updating Kronos components, or switch to `"^0.1.0"` with `web/.npmrc` once published to your GitLab npm registry.
 
 ---
 
