@@ -4,9 +4,9 @@ description: 100% Kubernetes-native platform for streaming Linux desktops and ap
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
-home: https://github.com/Aelytud/Keto
+home: https://github.com/Aelytud/Keto-Workspace
 sources:
-  - https://github.com/Aelytud/Keto
+  - https://github.com/Aelytud/Keto-Workspace
 keywords:
   - selkies
   - desktop-streaming

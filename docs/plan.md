@@ -31,7 +31,7 @@ This plan translates the [Product & Domain Concept](concept.md) and [Technical A
    - `keto crds` subcommand for deterministic export of CRD YAML manifests and OpenAPI schemas.
 3. **Frontend Skeleton (`web/`):**
    - Initialize Nuxt + TypeScript with strict typechecking enabled.
-   - Prepare layout, theme, and component structure following the [`Aelytud/Kronos`](https://github.com/Aelytud/Kronos) template.
+   - Prepare layout, theme, and component structure following the [`Aelytud/KronosUI`](https://github.com/Aelytud/KronosUI) template.
 4. **Helm Chart & Examples (`deploy/charts/keto/`, `examples/`):**
    - Helm chart skeleton (`keto-system` & `keto-workspaces` namespaces, CRDs, least-privilege RBAC ServiceAccounts, values schema).
    - Example manifests in `examples/` (including `debian-desktop`, `firefox-ephemeral`, `default-quota`, `internet-only`).

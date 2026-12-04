@@ -29,7 +29,7 @@ To keep the core clean, maintainable, and universally applicable, Keto explicitl
 4. **No Compromises on Feature Scope:**
    Designed cleanly and completely rather than taking shortcuts. Ephemeral & persistent sessions, concurrent workspaces, quotas, live boot progress, multi-monitor support, session sharing, an admin console, and observability are first-class parts of the product.
 5. **Unified Design System (`Kronos`):**
-   The frontend (`web/` built with Nuxt + TypeScript) adopts the design concept and component architecture of [`Aelytud/Kronos`](https://github.com/Aelytud/Kronos) as its template so all platform apps share a consistent look and feel.
+   The frontend (`web/` built with Nuxt + TypeScript) adopts the design concept and component architecture of [`Aelytud/KronosUI`](https://github.com/Aelytud/KronosUI) as its template so all platform apps share a consistent look and feel.
 
 ---
 
@@ -119,7 +119,7 @@ Users with admin privileges have access to a full management console in `keto-we
 | Layer | Choice | Rationale |
 |---|---|---|
 | **Backend & K8s Operator** | **Rust** (`axum`, `kube-rs`, `tokio-tungstenite`, `tower`) | Memory-safe, minimal footprint, first-class Kubernetes operator framework (`kube-rs`), and high-performance async WebSocket proxying. |
-| **Frontend** | **Nuxt + TypeScript** (`web/`) | Type-safe SSR/SPA framework adopting the design concept and component structure of [`Aelytud/Kronos`](https://github.com/Aelytud/Kronos). |
+| **Frontend** | **Nuxt + TypeScript** (`web/`) | Type-safe SSR/SPA framework adopting the design concept and component structure of [`Aelytud/KronosUI`](https://github.com/Aelytud/KronosUI). |
 | **Streaming Engine** | **Selkies 2.x** (`pixelflux`, `pcmflux`) | Modern browser-native streaming protocol (WebSockets + WebCodecs/Opus) with broad container support from LinuxServer.io and official Selkies images. |
 | **Configuration & Deployment** | **YAML** (CRDs `keto.io/v1alpha1`, Helm Chart) | Standardized Kubernetes packaging for Flux, ArgoCD, and `helm install`. |
 
