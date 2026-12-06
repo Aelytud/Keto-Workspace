@@ -3,6 +3,7 @@ name = "keto-operator"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Kubernetes operator for Keto workspaces, network policies, idle GC, and image prepulling"

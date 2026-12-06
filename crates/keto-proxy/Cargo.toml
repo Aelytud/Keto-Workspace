@@ -3,6 +3,7 @@ name = "keto-proxy"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Authenticating HTTP and WebSocket reverse proxy for Keto workspace streams"
