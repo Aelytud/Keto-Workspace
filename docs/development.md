@@ -1,14 +1,11 @@
 # Development
 
 Requirements: the Rust toolchain from `rust-toolchain.toml` (installed by rustup automatically),
-Node 24, `kubectl`, `helm`, a local cluster (kind or k3d), and a checkout of
-[KronosUI](https://github.com/Aelytud/KronosUI) next to this repo until the Kronos crates are
-consumed via git tag.
+Node 24, `kubectl`, `helm` and a local cluster (kind or k3d). The Kronos crates and
+`@aelytud/kronos-ui` come from the KronosUI release (git tag / release tarball). Changes to the Kronos platform itself: see KronosUI `docs/platform/delivery.md` (local path
+dependencies, never committed).
 
 ```bash
-# KronosUI/packages/ui: build the local kronos-ui package once
-(cd ../KronosUI/packages/ui && npm ci && npm run pack:local)
-
 # cluster preparation (current kubeconfig context)
 kubectl create namespace keto-system
 kubectl create namespace keto-workspaces
