@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::too_many_lines)]
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -8,15 +10,16 @@ use axum::routing::get;
 use chrono::{Duration, Utc};
 use futures::{SinkExt, StreamExt};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-use keto_auth::{AuthConfig, AuthMode, Authenticator, TrustedProxyConfig};
-use keto_crds::{
+use keto_core::{Config, ProxyRoutingMode};
+use keto_core::{
     DesiredState, ShareGrant, ShareRole, Workspace, WorkspaceOwner, WorkspacePhase, WorkspaceSpec,
     WorkspaceStatus,
 };
 use keto_proxy::{
-    ActivityTracker, CachedWorkspace, InMemoryWorkspaceCache, ProxyConfig, ProxyState, RoutingMode,
-    UpstreamCredentials, build_proxy_router,
+    ActivityTracker, CachedWorkspace, InMemoryWorkspaceCache, ProxyState, UpstreamCredentials,
+    build_proxy_router,
 };
+use kronos_auth::Auth;
 use tokio::net::TcpListener;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message as TMsg;
@@ -83,21 +86,14 @@ async fn spawn_proxy(
     upstream_addr: SocketAddr,
     ws_id: &str,
 ) -> (SocketAddr, InMemoryWorkspaceCache, ActivityTracker) {
-    let auth_cfg = AuthConfig {
-        mode: AuthMode::TrustedProxy,
-        trusted_proxy: TrustedProxyConfig {
-            trusted_cidrs: vec!["127.0.0.1/32".to_string()],
-            ..TrustedProxyConfig::default()
-        },
-        ..AuthConfig::default()
-    };
-    let authenticator = Authenticator::from_config(&auth_cfg).unwrap();
-    let proxy_cfg = ProxyConfig {
-        routing_mode: RoutingMode::Both,
-        stream_base_domain: "ws.keto.test".to_string(),
-        auth: auth_cfg,
-        ..ProxyConfig::default()
-    };
+    let mut cfg = Config::default();
+    cfg.auth.forward_auth.enabled = true;
+    cfg.auth.forward_auth.trusted_proxies = vec!["127.0.0.1/32".parse().unwrap()];
+    cfg.proxy.routing_mode = ProxyRoutingMode::Both;
+    cfg.streams.base_domain = "ws.keto.test".to_string();
+    let auth = Auth::builder(cfg.auth.clone(), &cfg.server)
+        .build()
+        .unwrap();
 
     let now = Utc::now();
     let ws = Workspace {
@@ -147,8 +143,8 @@ async fn spawn_proxy(
 
     let activity = ActivityTracker::new();
     let state = ProxyState::new(
-        proxy_cfg,
-        authenticator,
+        Arc::new(cfg),
+        auth,
         Arc::new(cache.clone()),
         activity.clone(),
     )
@@ -180,7 +176,10 @@ async fn proxy_enforces_auth_sanitization_sharing_and_ws_activity() {
         .get(format!("http://{proxy_addr}/s/{ws_id}/whoami-upstream"))
         .header("X-authentik-username", "alice")
         .header("X-authentik-uid", "u-alice")
-        .header("Cookie", "keto_session=secret-cookie; selkies_pref=dark")
+        .header(
+            "Cookie",
+            "__Host-session=secret-cookie; __Host-session.1=chunk; selkies_pref=dark",
+        )
         .send()
         .await
         .unwrap();

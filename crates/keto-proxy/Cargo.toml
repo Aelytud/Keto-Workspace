@@ -16,11 +16,11 @@ chrono.workspace = true
 dashmap.workspace = true
 futures.workspace = true
 k8s-openapi.workspace = true
-keto-auth.workspace = true
-keto-crds.workspace = true
+keto-core.workspace = true
+kronos-auth.workspace = true
+kronos-http.workspace = true
 kube.workspace = true
 metrics.workspace = true
-metrics-exporter-prometheus.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -31,3 +31,6 @@ tracing.workspace = true
 
 [dev-dependencies]
 tower.workspace = true
+
+[lints]
+workspace = true

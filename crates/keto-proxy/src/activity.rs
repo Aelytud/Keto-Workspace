@@ -4,7 +4,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use dashmap::DashMap;
-use keto_crds::Workspace;
+use keto_core::Workspace;
 use kube::Client;
 use kube::api::{Api, Patch, PatchParams};
 use metrics::gauge;

@@ -2,13 +2,14 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{Duration, Utc};
-use keto_auth::AuthPrincipal;
-use keto_crds::{ShareGrant, ShareRole};
+use keto_core::{ShareGrant, ShareRole};
+use kronos_auth::Principal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::routes::user::require_owned_workspace;
-use crate::routes::{ApiError, ServerState, ensure_owner_selkies_token};
+use crate::routes::{ServerState, ensure_owner_selkies_token};
+use kronos_http::ApiError;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,7 +36,7 @@ fn default_expires_minutes() -> i64 {
 /// `GET /api/v1/workspaces/:id/shares` – Lists share grants for an owned workspace.
 pub async fn list_shares(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<ShareDto>>, ApiError> {
     let ws = require_owned_workspace(&state, &principal, &id).await?;
@@ -53,11 +54,13 @@ pub async fn list_shares(
                 None
             };
             let viewer_fallback = !token_mode && grant.role == ShareRole::Viewer;
-            let stream_url =
-                state
-                    .config
-                    .build_stream_url(&id, Some(&grant.id), selkies_token, viewer_fallback);
-            let portal_url = state.config.build_portal_share_url(&id, &grant.id);
+            let stream_url = state.config.streams.stream_url(
+                &id,
+                Some(&grant.id),
+                selkies_token,
+                viewer_fallback,
+            );
+            let portal_url = state.config.portal_share_url(&id, &grant.id);
             ShareDto {
                 grant,
                 portal_url,
@@ -72,12 +75,12 @@ pub async fn list_shares(
 /// `POST /api/v1/workspaces/:id/shares` – Creates a time-limited `Viewer` or `Controller` share link.
 pub async fn create_share(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
     Path(id): Path<String>,
     Json(req): Json<CreateShareRequest>,
 ) -> Result<(StatusCode, Json<ShareDto>), ApiError> {
     if req.expires_in_minutes <= 0 || req.expires_in_minutes > 60 * 24 * 7 {
-        return Err(ApiError::BadRequest(
+        return Err(ApiError::bad_request(
             "expiresInMinutes must be between 1 and 10080 (7 days)".to_string(),
         ));
     }
@@ -118,8 +121,9 @@ pub async fn create_share(
     let stream_url =
         state
             .config
-            .build_stream_url(&id, Some(&share_id), selkies_token, viewer_fallback);
-    let portal_url = state.config.build_portal_share_url(&id, &share_id);
+            .streams
+            .stream_url(&id, Some(&share_id), selkies_token, viewer_fallback);
+    let portal_url = state.config.portal_share_url(&id, &share_id);
 
     Ok((
         StatusCode::CREATED,
@@ -134,7 +138,7 @@ pub async fn create_share(
 /// `DELETE /api/v1/workspaces/:id/shares/:share_id` – Immediately revokes an existing share grant.
 pub async fn revoke_share(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
     Path((id, share_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     let ws = require_owned_workspace(&state, &principal, &id).await?;
@@ -146,7 +150,7 @@ pub async fn revoke_share(
         .filter(|s| s.id != share_id)
         .collect();
     if shares.len() == before {
-        return Err(ApiError::NotFound(format!(
+        return Err(ApiError::not_found(format!(
             "Share '{share_id}' not found on workspace '{id}'"
         )));
     }

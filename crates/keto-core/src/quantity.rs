@@ -55,6 +55,7 @@ pub fn parse_cpu_millicores(input: &str) -> Result<u64, QuantityError> {
     if millis > u64::MAX as f64 {
         return Err(QuantityError::Overflow(s.to_string()));
     }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // finite, >= 0, <= u64::MAX
     Ok(millis as u64)
 }
 
@@ -112,6 +113,7 @@ pub fn parse_bytes(input: &str) -> Result<u64, QuantityError> {
     if bytes > u64::MAX as f64 {
         return Err(QuantityError::Overflow(s.to_string()));
     }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // finite, >= 0, <= u64::MAX
     Ok(bytes as u64)
 }
 

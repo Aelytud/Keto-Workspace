@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, HashSet};
 
-use keto_auth::Principal;
-use keto_crds::{
+use keto_core::{
     DesiredState, PersistenceMode, QuotaLimits, QuotaScopeType, Workspace, WorkspacePhase,
     WorkspaceQuota, WorkspaceTemplate, parse_bytes, parse_cpu_millicores,
 };
+use kronos_auth::Principal;
 use metrics::counter;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -68,7 +68,7 @@ pub fn resolve_effective_quota(
                     .scope
                     .subject
                     .as_deref()
-                    .is_some_and(|s| s == principal.username || s == principal.uid)
+                    .is_some_and(|s| s == principal.username || s == principal.subject)
                 {
                     user_matches.push(q);
                 }
@@ -192,7 +192,7 @@ pub fn evaluate_quota_usage(
 
     for ws in workspaces {
         let is_owner =
-            ws.spec.owner.uid == principal.uid || ws.spec.owner.username == principal.username;
+            ws.spec.owner.uid == principal.subject || ws.spec.owner.username == principal.username;
         if !is_owner {
             continue;
         }

@@ -1,5 +1,8 @@
-# Keto – Technical Architecture
+# Architecture
 
+Platform concerns (HTTP stack, auth, config loading, telemetry, error format) come from the
+shared Kronos crates; see
+[KronosUI/docs/platform](https://github.com/Aelytud/KronosUI/tree/main/docs/platform).
 This document specifies the technical system architecture, the Kubernetes data model (`keto.io/v1alpha1`), the 4-layer security model, and the integration of **Selkies 2.x** and **Authentik**.
 
 ---
@@ -12,7 +15,7 @@ flowchart TB
     Edge["Ingress / Gateway API / Authentik Proxy Outpost"]
 
     subgraph K8s_Sys["Namespace: keto-system"]
-        Web["keto-web (Nuxt + TS / Kronos)"]
+        Web["keto-web (SvelteKit SPA / Kronos UI)"]
         Server["keto-server (Rust / Axum REST + SSE)"]
         Proxy["keto-proxy (Rust / HTTP + WS Stream Proxy)"]
         Op["keto-operator (Rust / kube-rs Controller)"]
@@ -50,18 +53,19 @@ flowchart TB
 
 ## 2. Components & Binary Design
 
-All Rust backend logic resides in a single Cargo workspace (`crates/`) and compiles into **one multi-subcommand binary (`keto`)** (`keto operator | server | proxy | all | crds`).
+All Rust backend logic resides in a single Cargo workspace (`crates/`) and compiles into **one multi-subcommand binary (`keto`)** (`keto serve | operator | proxy | all | crds | validate-config | schema | hash-password`).
 
 Benefits of this design:
+- **One admin listener per process:** every role serves `/healthz`, `/readyz` and `/metrics` on `server.admin_bind` (`:9090`).
 - **Simple Releases:** One unified container image covers all backend roles (`keto-all-in-one` for local development or small setups, or separate Deployments in the production Helm chart).
 - **Least-Privilege RBAC:** In the Helm chart, each role runs under its own `ServiceAccount` with minimal permissions:
 
 | Component | Role | Kubernetes RBAC Permissions |
 |---|---|---|
 | **`keto-operator`** | `kube-rs` reconcile controller for `Workspace`, `WorkspaceTemplate`, and `WorkspaceNetworkPolicy`; manages Pods, PVCs, Services, Secrets, NetworkPolicies, idle shutdown, max-duration limits, prepull DaemonSet, and garbage collection via `ownerReferences`. | Full access to `keto.io/v1alpha1` (including `status`/finalizers) as well as `pods`, `persistentvolumeclaims`, `services`, `secrets`, `events`, and `networkpolicies` in `keto-workspaces`. |
-| **`keto-server`** | Axum REST API (`/api/v1`) + real-time SSE events for `keto-web`; enforces RBAC, group permissions, and `WorkspaceQuota`; mutates `Workspace` CRDs (start, stop, PVC reset, share grants, admin actions); exports `/metrics`. | Read/Write on `Workspace` CRDs; Read (plus admin Write) on `WorkspaceTemplate`, `WorkspaceQuota`, `WorkspaceNetworkPolicy`; Read on Nodes/Pods/Events for capacity visibility. |
+| **`keto-server`** | Axum REST API (`/api/v1`) + real-time SSE events for `keto-web`; enforces RBAC, group permissions, and `WorkspaceQuota`; mutates `Workspace` CRDs (start, stop, PVC reset, share grants, admin actions). Hosts the Kronos auth endpoints (`/api/v1/auth/*`). | Read/Write on `Workspace` CRDs; Read (plus admin Write) on `WorkspaceTemplate`, `WorkspaceQuota`, `WorkspaceNetworkPolicy`; Read on Nodes/Pods/Events for capacity visibility. |
 | **`keto-proxy`** | High-performance HTTP/WebSocket reverse proxy to workspace Pods (port `3000`); maintains an in-memory watch cache of active `Workspace` CRDs and Secrets; verifies ownership or valid share grants on *every* HTTP request and WebSocket upgrade; injects per-session credentials; reports active connections & `lastActivityAt`. | Read-only watch on `Workspace` CRDs, `Services`, and session `Secrets`; update strictly limited to `workspaces/status` (or activity subresource/annotation). No Pod creation privileges. |
-| **`keto-web`** | Nuxt + TypeScript frontend based on the [`Aelytud/KronosUI`](https://github.com/Aelytud/KronosUI) component template (catalog, boot overlay, Keto Stream HUD, admin console). | No Kubernetes API permissions (communicates exclusively with `keto-server`). |
+| **`keto-web`** | SvelteKit static SPA on `@aelytud/kronos-ui` (catalog, boot overlay, Keto Stream HUD, admin console), served by nginx on `:8080`. | No Kubernetes API permissions (communicates exclusively with `keto-server`). |
 
 ---
 
@@ -242,17 +246,23 @@ Additional standard profiles:
 
 ## 4. Authentication, Routing & 4-Layer Security Model
 
-### 4.1 Pluggable Auth (`keto-auth`)
+### 4.1 Authentication (`kronos-auth`)
 
-Both `keto-server` and `keto-proxy` share the same `Principal` model (`uid`, `username`, `email`, `groups`, `is_admin`):
+`keto-server` and `keto-proxy` use the shared Kronos auth crate and the same `Principal`
+(`subject`, `username`, `email`, `groups`, `roles`; admin = role `admin` via `auth.roles`).
+Resolution order: session cookie → bearer API token → forward-auth headers → dev.
 
-1. **Mode A – Trusted Proxy / Authentik Proxy Outpost (Primary):**
-   - Keto sits behind the **Authentik Proxy Outpost** (or a compatible auth proxy such as Authelia or `oauth2-proxy`).
-   - Unauthenticated requests are rejected at the edge/outpost and never reach Keto.
-   - `keto-auth` parses configurable identity headers (Authentik defaults: `X-authentik-username`, `X-authentik-uid`, `X-authentik-groups`, `X-authentik-email`) **only** when the source IP matches configured `trustedProxyCidrs` and an optional shared-secret header validates.
-2. **Mode B – Native OIDC (Built-in for Clusters Without an Outpost):**
-   - Direct OpenID Connect integration (Authorization Code Flow + PKCE) against Authentik, Keycloak, PocketID, etc.
-   - Signed, encrypted `HttpOnly` session cookies carrying group claims.
+1. **Authentik proxy outpost (forward auth):** identity headers are accepted **only** from
+   `auth.forward_auth.trusted_proxies` (plus an optional constant-time shared secret); any other
+   peer is rejected (fail closed).
+2. **Native OIDC:** Authorization Code + PKCE against Authentik (or any OIDC provider), stateless
+   AES-256-GCM session cookie. For subdomain streams the cookie needs `auth.session.cookie_domain`
+   (parent domain) so `<id>.ws.<domain>` receives it; config validation enforces this.
+3. **Local accounts:** argon2id users in `auth.local.users` (`keto hash-password`).
+
+The proxy calls `Auth::authenticate` per request and WebSocket upgrade, then strips every
+identity header, `Authorization` and all Kronos session cookies before forwarding to the
+workspace (it injects the per-session upstream credentials instead).
 
 ### 4.2 Routing Modes in `keto-proxy`
 
@@ -298,33 +308,29 @@ Both `keto-server` and `keto-proxy` share the same `Principal` model (`uid`, `us
 
 ---
 
-## 6. Deployment & Planned Repository Layout
+## 6. Deployment & Repository Layout
 
 ### Distribution
 
-- **Container Images:** Multi-arch builds (`linux/amd64`, `linux/arm64`) for the `keto` backend image and the `keto-web` image.
-- **Helm Chart (`deploy/charts/keto/`):**
-  - Installs CRDs (`keto.io/v1alpha1`), namespaces (`keto-system`, `keto-workspaces`), RBAC, NetworkPolicies, Deployments (`operator`, `server`, `proxy`, `web`), Services, optional `ServiceMonitor` (Prometheus), and configurable Ingress / Gateway API (`HTTPRoute`).
-  - Deployable directly via **Flux**, **ArgoCD**, or `helm install`.
+- **Container Images:** multi-arch (`linux/amd64`, `linux/arm64`) `keto` (all backend roles,
+  default command `serve`) and `keto-web` (nginx SPA).
+- **Helm Chart (`deploy/charts/keto/`):** CRDs (`crds/`, generated by `keto crds`), namespaces,
+  least-privilege RBAC per role, the default-deny NetworkPolicy for `keto-workspaces`,
+  Deployments `operator`, `server`, `proxy`, `web`, optional coturn, `ServiceMonitor`s on the
+  admin port, Ingress or Gateway API. See [deployment.md](deployment.md).
 
 ### Directory Tree
 
 ```text
-Keto/
-├── Cargo.toml                  # Rust workspace definition
+Keto-Workspace/
 ├── crates/
-│   ├── keto-crds/              # CRD structs (keto.io/v1alpha1) & schema generator
-│   ├── keto-auth/              # Trusted Proxy (Authentik Outpost) & Native OIDC
-│   ├── keto-operator/          # kube-rs reconciler, prepuller, idle GC
-│   ├── keto-server/            # Axum control-plane API, SSE, quotas, sharing
-│   ├── keto-proxy/             # HTTP/WebSocket auth proxy & activity tracker
-│   └── keto-cli/               # Entrypoint (operator | server | proxy | all | crds)
-├── web/                        # Nuxt + TypeScript frontend (Kronos design concept)
-├── deploy/
-│   └── charts/keto/            # Official Helm chart
-├── examples/                   # Example CRDs (templates, quotas, network policies)
-└── docs/
-    ├── concept.md              # Product & domain concept
-    ├── architecture.md         # Technical architecture
-    └── plan.md                 # Implementation plan (M0–M4)
+│   ├── keto-core/       # Config, CRD types (keto.io/v1alpha1), quantities, constants
+│   ├── keto-operator/   # kube-rs reconciler, leader election, prepuller, idle GC
+│   ├── keto-server/     # /api/v1 control-plane API, SSE, quotas, sharing, admin
+│   ├── keto-proxy/      # authenticating HTTP/WebSocket stream proxy, activity tracker
+│   └── keto-cli/        # the `keto` binary (serve | operator | proxy | all | crds | …)
+├── web/                 # SvelteKit SPA (@aelytud/kronos-ui)
+├── deploy/charts/keto/  # Helm chart
+├── examples/            # keto*.yaml configs + example CRDs (templates, quotas, network policies)
+└── docs/                # architecture, configuration, deployment, development, crd-reference, design/
 ```

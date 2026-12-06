@@ -1,12 +1,9 @@
-pub mod config;
 pub mod leader;
 pub mod lifecycle;
 pub mod metrics;
 pub mod reconciler;
 pub mod resources;
 
-pub use config::{LeaderElectionConfig, OperatorConfig, WebRtcConfig};
-pub use metrics::init_prometheus_recorder;
 pub use reconciler::run_operator;
 
 #[cfg(test)]
@@ -19,7 +16,7 @@ mod tests {
         PodStatus,
     };
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-    use keto_crds::{
+    use keto_core::{
         AccessSpec, ContainerSecuritySpec, ContainerSpec, CustomEgressRule, DesiredState, GpuSpec,
         LifecycleSpec, NetworkPolicyMode, PersistenceMode, PersistenceSpec, PortSpec,
         ResourceQuantities, SelkiesSpec, Workspace, WorkspaceNetworkPolicySpec, WorkspaceOwner,
@@ -27,12 +24,12 @@ mod tests {
         WorkspaceTemplateSpec, default_blocked_cidrs,
     };
 
-    use crate::WebRtcConfig;
     use crate::lifecycle::{derive_phase, evaluate_timeouts};
     use crate::resources::{
         build_network_policy, build_pod, build_prepull_daemonset, build_pvc, build_service,
         build_session_secret, generate_session_secret, pvc_name_for, secret_name_for,
     };
+    use keto_core::WebRtcConfig;
 
     fn sample_template(persistent: bool, token_mode: bool) -> WorkspaceTemplate {
         WorkspaceTemplate {
@@ -253,7 +250,10 @@ mod tests {
         };
         let np_air = build_network_policy(&ws, &tpl, &airgapped, "keto-system", "keto-workspaces");
         let spec_air = np_air.spec.unwrap();
-        assert!(spec_air.egress.unwrap().is_empty());
+        assert_eq!(
+            spec_air.egress.unwrap(),
+            [] as [k8s_openapi::api::networking::v1::NetworkPolicyEgressRule; 0]
+        );
         assert_eq!(spec_air.ingress.unwrap().len(), 1);
 
         // InternetOnly splits IPv4 and IPv6 blocked CIDRs properly + DNS rule

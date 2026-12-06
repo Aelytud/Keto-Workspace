@@ -21,11 +21,12 @@
     type TimelineItem,
     type Tone
   } from '@aelytud/kronos-ui';
-  import { extractErrorMessage, ketoApi } from '$lib/api/keto.js';
-  import { getMeState, refreshMe } from '$lib/state/session.svelte.js';
+  import { ketoApi } from '$lib/api/keto.js';
+  import { errorMessage } from '@aelytud/kronos-ui';
+  import { getQuota, refreshQuota } from '$lib/state/session.svelte.js';
   import type { WorkspaceDto, WorkspacePhase } from '$lib/types/keto.js';
 
-  const me = $derived(getMeState());
+  const quota = $derived(getQuota());
 
   let workspaces = $state<WorkspaceDto[]>([]);
   let loading = $state(true);
@@ -40,13 +41,13 @@
     loading = true;
     error = null;
     try {
-      const [list] = await Promise.all([ketoApi.getWorkspaces(), refreshMe()]);
+      const [list] = await Promise.all([ketoApi.getWorkspaces(), refreshQuota()]);
       workspaces = list;
       if (!selectedName && list[0]) {
         selectedName = list[0].name;
       }
     } catch (err) {
-      error = extractErrorMessage(err);
+      error = errorMessage(err);
     } finally {
       loading = false;
     }
@@ -89,9 +90,9 @@
     if (failed > 0) {
       items.push({ value: failed, label: 'failed', tone: 'danger' });
     }
-    if (me?.quota.effective?.limits.maxConcurrentWorkspaces !== undefined) {
+    if (quota?.effective?.limits.maxConcurrentWorkspaces !== undefined) {
       items.push({
-        value: `${me.quota.usage.concurrentWorkspaces} / ${me.quota.effective.limits.maxConcurrentWorkspaces}`,
+        value: `${quota.usage.concurrentWorkspaces} / ${quota.effective.limits.maxConcurrentWorkspaces}`,
         label: 'sessions'
       });
     }
@@ -105,7 +106,7 @@
       const updated = await ketoApi.launchWorkspace(ws.spec.templateRef);
       await goto(`/workspace/${encodeURIComponent(updated.name)}`);
     } catch (err) {
-      error = extractErrorMessage(err);
+      error = errorMessage(err);
     } finally {
       busyId = null;
     }
@@ -119,7 +120,7 @@
       pushToast({ title: `Stopped ${id}`, tone: 'info' });
       await loadWorkspaces();
     } catch (err) {
-      error = extractErrorMessage(err);
+      error = errorMessage(err);
     } finally {
       busyId = null;
     }
@@ -136,7 +137,7 @@
       pushToast({ title: `Reset PVC for ${id}`, tone: 'warning' });
       await loadWorkspaces();
     } catch (err) {
-      error = extractErrorMessage(err);
+      error = errorMessage(err);
     } finally {
       busyId = null;
     }
@@ -153,7 +154,7 @@
       pushToast({ title: `Deleted ${id}`, tone: 'danger' });
       await loadWorkspaces();
     } catch (err) {
-      error = extractErrorMessage(err);
+      error = errorMessage(err);
     } finally {
       busyId = null;
     }

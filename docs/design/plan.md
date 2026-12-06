@@ -1,5 +1,9 @@
 # Keto – Implementation Plan
 
+> **Historical design document.** Written before the Kronos platform migration: `keto-crds`/`keto-auth`
+> are now `keto-core`/`kronos-auth`, and the frontend is SvelteKit, not Nuxt. Current state:
+> [architecture.md](../architecture.md).
+
 This plan translates the [Product & Domain Concept](concept.md) and [Technical Architecture](architecture.md) into concrete, sequential work packages (**M0–M4**) with clear acceptance criteria (*Definition of Done*).
 
 ---

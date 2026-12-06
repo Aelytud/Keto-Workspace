@@ -1,11 +1,11 @@
 [package]
-name = "keto-crds"
+name = "keto-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Kubernetes Custom Resource Definitions (keto.io/v1alpha1) and schema export for Keto"
+description = "Keto domain model: CRDs (keto.io/v1alpha1) and the typed configuration"
 
 [dependencies]
 chrono.workspace = true
@@ -16,3 +16,11 @@ serde.workspace = true
 serde_json.workspace = true
 serde_yaml_ng.workspace = true
 thiserror.workspace = true
+kronos-auth.workspace = true
+kronos-config.workspace = true
+kronos-http.workspace = true
+kronos-telemetry.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

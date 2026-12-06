@@ -1,6 +1,6 @@
 use chrono::{DateTime, Duration, Utc};
 use k8s_openapi::api::core::v1::Pod;
-use keto_crds::{
+use keto_core::{
     DesiredState, Workspace, WorkspaceCondition, WorkspacePhase, WorkspaceStatus,
     WorkspaceTemplate, parse_duration,
 };
@@ -99,8 +99,11 @@ pub fn derive_phase(
 /// Converts a `k8s-openapi` jiff timestamp into a `chrono::DateTime<Utc>`.
 #[must_use]
 pub fn jiff_to_chrono(ts: k8s_openapi::jiff::Timestamp) -> DateTime<Utc> {
-    DateTime::from_timestamp(ts.as_second(), ts.subsec_nanosecond().max(0) as u32)
-        .unwrap_or_else(Utc::now)
+    DateTime::from_timestamp(
+        ts.as_second(),
+        u32::try_from(ts.subsec_nanosecond()).unwrap_or(0),
+    )
+    .unwrap_or_else(Utc::now)
 }
 
 /// Evaluates idle timeout, max duration, and startup timeout for a running workspace.

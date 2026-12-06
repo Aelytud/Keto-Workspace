@@ -9,12 +9,12 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use chrono::Utc;
 use futures::{Stream, StreamExt};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-use keto_auth::{AuthMode, AuthPrincipal, Principal};
-use keto_crds::{
+use keto_core::{
     DesiredState, GitOpsInfo, LABEL_OWNER, LABEL_TEMPLATE, PersistenceMode, ShareRole, Workspace,
     WorkspaceOwner, WorkspacePhase, WorkspaceSpec, WorkspaceStatus, WorkspaceTemplate,
     WorkspaceTemplateSpec, detect_gitops_manager, parse_duration, sanitize_k8s_name,
 };
+use kronos_auth::Principal;
 use serde::{Deserialize, Serialize};
 use tokio_stream::wrappers::BroadcastStream;
 use uuid::Uuid;
@@ -26,14 +26,13 @@ use crate::quota::{
     QuotaSummary, check_launch_quota, evaluate_quota_usage, resolve_effective_quota,
 };
 use crate::routes::{
-    ApiError, ServerState, compute_workspace_dto, ensure_owner_selkies_token, is_workspace_owner,
+    ServerState, compute_workspace_dto, ensure_owner_selkies_token, is_workspace_owner,
 };
+use kronos_http::ApiError;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MeResponse {
-    pub principal: Principal,
-    pub auth_mode: AuthMode,
+pub struct QuotaResponse {
     pub quota: QuotaSummary,
 }
 
@@ -88,10 +87,11 @@ pub struct ShareQuery {
 }
 
 /// `GET /api/v1/me` – Returns authenticated user identity, auth mode, and current quota usage.
-pub async fn get_me(
+/// `GET /api/v1/quota` – Effective quota and current usage of the signed-in user.
+pub async fn get_quota(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
-) -> Result<Json<MeResponse>, ApiError> {
+    principal: Principal,
+) -> Result<Json<QuotaResponse>, ApiError> {
     let quotas = state.store.list_quotas().await?;
     let workspaces = state.store.list_workspaces().await?;
     let templates: BTreeMap<String, WorkspaceTemplate> = state
@@ -105,9 +105,7 @@ pub async fn get_me(
     let effective = resolve_effective_quota(&principal, &quotas);
     let usage = evaluate_quota_usage(&principal, &workspaces, &templates);
 
-    Ok(Json(MeResponse {
-        principal,
-        auth_mode: state.authenticator.mode(),
+    Ok(Json(QuotaResponse {
         quota: QuotaSummary { effective, usage },
     }))
 }
@@ -115,12 +113,12 @@ pub async fn get_me(
 /// `GET /api/v1/templates` – Returns authorized templates with live cluster/GPU availability.
 pub async fn list_templates(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
 ) -> Result<Json<Vec<CatalogTemplateDto>>, ApiError> {
     let mut templates = state.store.list_templates().await?;
     templates.retain(|t| {
         t.spec
-            .allows_principal(&principal.uid, &principal.username, &principal.groups)
+            .allows_principal(&principal.subject, &principal.username, &principal.groups)
     });
     templates.sort_by(|a, b| {
         a.spec
@@ -144,7 +142,7 @@ pub async fn list_templates(
                     .metadata
                     .namespace
                     .clone()
-                    .unwrap_or_else(|| state.config.system_namespace.clone()),
+                    .unwrap_or_else(|| state.config.kubernetes.system_namespace.clone()),
                 spec: t.spec,
                 availability,
                 gitops,
@@ -158,7 +156,7 @@ pub async fn list_templates(
 /// `GET /api/v1/workspaces` – Returns all workspaces owned by the signed-in user.
 pub async fn list_workspaces(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
 ) -> Result<Json<Vec<WorkspaceDto>>, ApiError> {
     let templates: BTreeMap<String, WorkspaceTemplate> = state
         .store
@@ -192,11 +190,11 @@ pub async fn list_workspaces(
 /// `POST /api/v1/workspaces` – Launches a workspace or resumes an existing stopped persistent one.
 pub async fn create_workspace(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
     Json(req): Json<CreateWorkspaceRequest>,
 ) -> Result<(StatusCode, Json<WorkspaceDto>), ApiError> {
     let Some(tpl) = state.store.get_template(&req.template_ref).await? else {
-        return Err(ApiError::NotFound(format!(
+        return Err(ApiError::not_found(format!(
             "Template '{}' not found",
             req.template_ref
         )));
@@ -204,9 +202,9 @@ pub async fn create_workspace(
 
     if !tpl
         .spec
-        .allows_principal(&principal.uid, &principal.username, &principal.groups)
+        .allows_principal(&principal.subject, &principal.username, &principal.groups)
     {
-        return Err(ApiError::Forbidden(format!(
+        return Err(ApiError::forbidden(format!(
             "Not authorized to launch template '{}'",
             req.template_ref
         )));
@@ -306,14 +304,14 @@ pub async fn create_workspace(
     let new_ws = Workspace {
         metadata: ObjectMeta {
             name: Some(ws_name),
-            namespace: Some(state.config.system_namespace.clone()),
+            namespace: Some(state.config.kubernetes.system_namespace.clone()),
             labels: Some(labels),
             ..Default::default()
         },
         spec: WorkspaceSpec {
             template_ref: req.template_ref,
             owner: WorkspaceOwner {
-                uid: principal.uid,
+                uid: principal.subject,
                 username: principal.username,
             },
             desired_state: DesiredState::Running,
@@ -346,7 +344,7 @@ pub async fn create_workspace(
 /// `GET /api/v1/workspaces/:id` – Fetches a workspace if the user is owner or holds a valid share.
 pub async fn get_workspace(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
     Path(id): Path<String>,
     Query(query): Query<ShareQuery>,
     headers: HeaderMap,
@@ -355,7 +353,7 @@ pub async fn get_workspace(
         .store
         .get_workspace(&id)
         .await?
-        .ok_or_else(|| ApiError::NotFound(format!("Workspace '{id}' not found")))?;
+        .ok_or_else(|| ApiError::not_found(format!("Workspace '{id}' not found")))?;
 
     let share_token = query.share.or_else(|| {
         headers
@@ -385,7 +383,7 @@ pub async fn get_workspace(
 /// `POST /api/v1/workspaces/:id/stop` – Stops a running workspace (preserving PVC if persistent).
 pub async fn stop_workspace(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
     Path(id): Path<String>,
 ) -> Result<Json<WorkspaceDto>, ApiError> {
     let ws = require_owned_workspace(&state, &principal, &id).await?;
@@ -408,7 +406,7 @@ pub async fn stop_workspace(
 /// `POST /api/v1/workspaces/:id/extend` – Resets the idle countdown for an active workspace.
 pub async fn extend_workspace(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
     Path(id): Path<String>,
 ) -> Result<Json<WorkspaceDto>, ApiError> {
     let ws = require_owned_workspace(&state, &principal, &id).await?;
@@ -440,12 +438,12 @@ pub async fn extend_workspace(
 /// `POST /api/v1/workspaces/:id/reset-pvc` – Requests a clean PVC wipe when `allowUserReset: true`.
 pub async fn reset_workspace_pvc(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
     Path(id): Path<String>,
 ) -> Result<Json<WorkspaceDto>, ApiError> {
     let ws = require_owned_workspace(&state, &principal, &id).await?;
     if ws.spec.ephemeral {
-        return Err(ApiError::BadRequest(
+        return Err(ApiError::bad_request(
             "Cannot reset PVC on an ephemeral workspace".to_string(),
         ));
     }
@@ -455,11 +453,11 @@ pub async fn reset_workspace_pvc(
         .get_template(&ws.spec.template_ref)
         .await?
         .ok_or_else(|| {
-            ApiError::NotFound(format!("Template '{}' not found", ws.spec.template_ref))
+            ApiError::not_found(format!("Template '{}' not found", ws.spec.template_ref))
         })?;
 
     if !tpl.spec.persistence.allow_user_reset {
-        return Err(ApiError::Forbidden(
+        return Err(ApiError::forbidden(
             "Template does not allow user-initiated PVC resets".to_string(),
         ));
     }
@@ -479,7 +477,7 @@ pub async fn reset_workspace_pvc(
 /// `DELETE /api/v1/workspaces/:id` – Deletes the workspace CRD (and PVC/Pod via operator).
 pub async fn delete_workspace(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let _ws = require_owned_workspace(&state, &principal, &id).await?;
@@ -491,7 +489,7 @@ pub async fn delete_workspace(
 /// `GET /api/v1/workspaces/:id/events` – Server-Sent Events stream of live workspace lifecycle updates.
 pub async fn workspace_events(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
     Path(id): Path<String>,
     Query(query): Query<ShareQuery>,
     headers: HeaderMap,
@@ -500,7 +498,7 @@ pub async fn workspace_events(
         .store
         .get_workspace(&id)
         .await?
-        .ok_or_else(|| ApiError::NotFound(format!("Workspace '{id}' not found")))?;
+        .ok_or_else(|| ApiError::not_found(format!("Workspace '{id}' not found")))?;
 
     let share_token = query.share.or_else(|| {
         headers
@@ -573,9 +571,9 @@ pub(crate) async fn require_owned_workspace(
         .store
         .get_workspace(id)
         .await?
-        .ok_or_else(|| ApiError::NotFound(format!("Workspace '{id}' not found")))?;
+        .ok_or_else(|| ApiError::not_found(format!("Workspace '{id}' not found")))?;
     if !is_workspace_owner(principal, &ws) {
-        return Err(ApiError::Forbidden(format!(
+        return Err(ApiError::forbidden(format!(
             "Workspace '{id}' is owned by another user"
         )));
     }
@@ -596,22 +594,22 @@ fn authorize_view(
         && let Some(grant) = ws.spec.shares.iter().find(|s| s.id == tok)
     {
         if grant.expires_at <= now {
-            return Err(ApiError::Forbidden("Share link has expired".to_string()));
+            return Err(ApiError::forbidden("Share link has expired".to_string()));
         }
         if !grant.allowed_users.is_empty()
             && !grant
                 .allowed_users
                 .iter()
-                .any(|u| u == &principal.username || u == &principal.uid)
+                .any(|u| u == &principal.username || u == &principal.subject)
         {
-            return Err(ApiError::Forbidden(
+            return Err(ApiError::forbidden(
                 "You are not listed on this share grant".to_string(),
             ));
         }
         return Ok((Some(grant.id.clone()), Some(grant.role)));
     }
 
-    Err(ApiError::Forbidden(
+    Err(ApiError::forbidden(
         "Access to workspace denied".to_string(),
     ))
 }

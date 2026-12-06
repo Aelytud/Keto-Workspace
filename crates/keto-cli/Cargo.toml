@@ -14,14 +14,17 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
-keto-auth.workspace = true
-keto-crds.workspace = true
+keto-core.workspace = true
+kronos-telemetry.workspace = true
+kronos-http.workspace = true
+kronos-config.workspace = true
+kronos-auth.workspace = true
 keto-operator.workspace = true
 keto-proxy.workspace = true
 keto-server.workspace = true
 kube.workspace = true
-serde.workspace = true
-serde_yaml_ng.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

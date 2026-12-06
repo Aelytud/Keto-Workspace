@@ -1,41 +1,59 @@
-stages:
-  - verify
+# Standard Kronos pipeline (mirrors .github/workflows/ci.yml; source: KronosUI/template).
+stages: [verify]
+
+variables:
+  APP: keto
+  CARGO_HOME: $CI_PROJECT_DIR/.cargo
 
 rust:
   stage: verify
-  image: rust:1.95-bookworm
+  image: rust:1.100-bookworm
+  cache:
+    key: cargo-$CI_COMMIT_REF_SLUG
+    paths: [.cargo/registry, target]
+  variables:
+    KETO_AUTH__SESSION__SECRET: ci-placeholder-secret-ci-placeholder-secret
   before_script:
     - rustup component add rustfmt clippy
   script:
     - cargo fmt --all -- --check
-    - cargo clippy --workspace --all-targets -- -D warnings
-    - cargo test --workspace
-    - cargo run --bin keto -- crds --output deploy/charts/keto/crds
-    - git diff --exit-code deploy/charts/keto/crds
+    - cargo clippy --workspace --all-targets --locked -- -D warnings
+    - cargo test --workspace --locked
+    - for f in examples/*.yaml; do cargo run -q --bin "$APP" -- validate-config --config "$f"; done
+    - cargo run -q --bin "$APP" -- schema --output "docs/$APP.schema.json"
+    - git diff --exit-code "docs/$APP.schema.json"
+    - cargo run -q --bin "$APP" -- crds --output "deploy/charts/$APP/crds"
+    - git diff --exit-code "deploy/charts/$APP/crds"
+
+deny:
+  stage: verify
+  image: rust:1.100-bookworm
+  script:
+    - cargo install --locked cargo-deny
+    - cargo deny check
 
 web:
   stage: verify
   image: node:24-alpine
-  script:
+  before_script:
     - cd web
+    - '[ -n "$NPMRC" ] && cp "$NPMRC" .npmrc || true'
+  script:
     - npm ci
     - npm run check
-    - npm run build
     - npm run lint:kronos
+    - npm run build
 
 helm:
   stage: verify
-  image: alpine/helm:3.17.3
+  image:
+    name: alpine/helm:3.17.3
+    entrypoint: [""]
   script:
-    - helm lint deploy/charts/keto
-    - helm template keto deploy/charts/keto > /dev/null
+    - helm lint --strict "deploy/charts/$APP"
     - >
-      helm template keto deploy/charts/keto
-      --set ingress.enabled=true
-      --set gatewayApi.enabled=true
-      --set metrics.serviceMonitor.enabled=true
-      --set auth.mode=oidc
-      --set auth.oidc.issuerUrl=https://idp.example.com
-      --set auth.oidc.clientId=keto
-      --set auth.oidc.redirectUrl=https://keto.example.com/auth/callback
+      helm template ci "deploy/charts/$APP"
+      --set secrets.existingSecret=ci
+      --set ingress.enabled=true --set gatewayApi.enabled=true
+      --set coturn.enabled=true --set metrics.serviceMonitor.enabled=true
       > /dev/null

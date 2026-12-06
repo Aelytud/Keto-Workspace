@@ -1,9 +1,12 @@
+# Standard Kronos release (identical in every app except APP; source: KronosUI/template).
 name: Release
+
+env:
+  APP: keto
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
@@ -17,15 +20,15 @@ permissions:
 
 jobs:
   docker:
-    name: Build & Push Multi-Arch Images
+    name: Images (multi-arch)
     runs-on: ubuntu-latest
     strategy:
       matrix:
         include:
-          - image: keto
+          - suffix: ""
             context: .
             dockerfile: Dockerfile
-          - image: keto-web
+          - suffix: "-web"
             context: web
             dockerfile: web/Dockerfile
     steps:
@@ -37,17 +40,23 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Compute image metadata
-        id: meta
+      - name: Version
+        id: ver
+        run: |
+          RAW="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION="${RAW#v}"
+          echo "owner=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "major_minor=$(echo "$VERSION" | sed -E 's/^([0-9]+\.[0-9]+)\..*/\1/')" >> "$GITHUB_OUTPUT"
+      - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
+          images: ghcr.io/${{ steps.ver.outputs.owner }}/${{ env.APP }}${{ matrix.suffix }}
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
-      - name: Build and push
-        uses: docker/build-push-action@v6
+            type=raw,value=${{ steps.ver.outputs.version }}
+            type=raw,value=${{ steps.ver.outputs.major_minor }}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
@@ -55,30 +64,29 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # The web image pulls @aelytud/kronos-ui from the GitLab npm registry.
+          secrets: |
+            npmrc=${{ secrets.NPMRC }}
+          cache-from: type=gha,scope=${{ env.APP }}${{ matrix.suffix }}
+          cache-to: type=gha,mode=max,scope=${{ env.APP }}${{ matrix.suffix }}
 
   helm:
-    name: Publish OCI Helm Chart
+    name: Helm chart (OCI)
     runs-on: ubuntu-latest
     needs: docker
     steps:
       - uses: actions/checkout@v4
       - uses: azure/setup-helm@v4
-      - name: Derive chart version
+      - name: Version
         id: ver
         run: |
           RAW="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "owner=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
           echo "version=${RAW#v}" >> "$GITHUB_OUTPUT"
-      - name: Lint and package chart
-        run: |
-          helm lint deploy/charts/keto
-          helm package deploy/charts/keto \
-            --version "${{ steps.ver.outputs.version }}" \
-            --app-version "${{ steps.ver.outputs.version }}"
-      - name: Login to GHCR OCI registry
-        env:
+      - run: |
+          helm lint --strict "deploy/charts/$APP"
+          helm package "deploy/charts/$APP" --version "${{ steps.ver.outputs.version }}" --app-version "${{ steps.ver.outputs.version }}"
+      - env:
           HELM_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: echo "$HELM_PASSWORD" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - name: Push chart to OCI registry
-        run: helm push "keto-${{ steps.ver.outputs.version }}.tgz" "oci://ghcr.io/${{ github.repository_owner }}/charts"
+      - run: helm push "$APP-${{ steps.ver.outputs.version }}.tgz" "oci://ghcr.io/${{ steps.ver.outputs.owner }}/charts"

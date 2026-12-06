@@ -3,152 +3,56 @@ import type {
   ClusterCapacity,
   CrdEntryDto,
   CrdKindParam,
-  MeResponse,
+  QuotaResponse,
   ShareDto,
   ShareRole,
   WorkspaceDto
 } from '../types/keto.js';
 
-const API_BASE = '/api/v1';
-
-export class KetoApiError extends Error {
-  readonly status: number;
-  readonly code?: string;
-
-  constructor(status: number, message: string, code?: string) {
-    super(message);
-    this.name = 'KetoApiError';
-    this.status = status;
-    this.code = code;
-  }
-}
-
-export function extractErrorMessage(err: unknown): string {
-  if (err instanceof KetoApiError) {
-    return err.message;
-  }
-  if (err instanceof Error && err.message) {
-    return err.message;
-  }
-  if (err && typeof err === 'object') {
-    const rec = err as Record<string, unknown>;
-    if (typeof rec.message === 'string') return rec.message;
-  }
-  return 'An unexpected error occurred';
-}
-
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  if (init.body !== undefined && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
-
-  const response = await fetch(path, {
-    credentials: 'same-origin',
-    ...init,
-    headers
-  });
-
-  if (!response.ok) {
-    let message = `${response.status} ${response.statusText}`.trim();
-    let code: string | undefined;
-    try {
-      const payload = (await response.json()) as { message?: string; error?: string };
-      if (typeof payload.message === 'string' && payload.message.length > 0) {
-        message = payload.message;
-      }
-      if (typeof payload.error === 'string') {
-        code = payload.error;
-      }
-    } catch {
-      // keep HTTP status text
-    }
-    throw new KetoApiError(response.status, message, code);
-  }
-
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  const text = await response.text();
-  if (!text) {
-    return undefined as T;
-  }
-  return JSON.parse(text) as T;
-}
+import { api } from './client.js';
 
 export const ketoApi = {
-  getMe: () => request<MeResponse>(`${API_BASE}/me`),
-  getTemplates: () => request<CatalogTemplateDto[]>(`${API_BASE}/templates`),
-  getWorkspaces: () => request<WorkspaceDto[]>(`${API_BASE}/workspaces`),
-  getWorkspace: (id: string, share?: string) => {
-    const qs = share ? `?share=${encodeURIComponent(share)}` : '';
-    return request<WorkspaceDto>(`${API_BASE}/workspaces/${encodeURIComponent(id)}${qs}`);
-  },
+  getQuota: () => api.get<QuotaResponse>('/quota'),
+  getTemplates: () => api.get<CatalogTemplateDto[]>(`/templates`),
+  getWorkspaces: () => api.get<WorkspaceDto[]>(`/workspaces`),
+  getWorkspace: (id: string, share?: string) =>
+    api.get<WorkspaceDto>(`/workspaces/${encodeURIComponent(id)}`, { query: { share } }),
   launchWorkspace: (templateRef: string) =>
-    request<WorkspaceDto>(`${API_BASE}/workspaces`, {
-      method: 'POST',
-      body: JSON.stringify({ templateRef })
-    }),
+    api.post<WorkspaceDto>(`/workspaces`, { templateRef }),
   stopWorkspace: (id: string) =>
-    request<WorkspaceDto>(`${API_BASE}/workspaces/${encodeURIComponent(id)}/stop`, {
-      method: 'POST'
-    }),
+    api.post<WorkspaceDto>(`/workspaces/${encodeURIComponent(id)}/stop`),
   extendWorkspace: (id: string) =>
-    request<WorkspaceDto>(`${API_BASE}/workspaces/${encodeURIComponent(id)}/extend`, {
-      method: 'POST'
-    }),
+    api.post<WorkspaceDto>(`/workspaces/${encodeURIComponent(id)}/extend`),
   resetWorkspacePvc: (id: string) =>
-    request<WorkspaceDto>(`${API_BASE}/workspaces/${encodeURIComponent(id)}/reset-pvc`, {
-      method: 'POST'
-    }),
+    api.post<WorkspaceDto>(`/workspaces/${encodeURIComponent(id)}/reset-pvc`),
   deleteWorkspace: (id: string) =>
-    request<void>(`${API_BASE}/workspaces/${encodeURIComponent(id)}`, {
-      method: 'DELETE'
-    }),
+    api.delete<void>(`/workspaces/${encodeURIComponent(id)}`),
   listShares: (id: string) =>
-    request<ShareDto[]>(`${API_BASE}/workspaces/${encodeURIComponent(id)}/shares`),
+    api.get<ShareDto[]>(`/workspaces/${encodeURIComponent(id)}/shares`),
   createShare: (
     id: string,
     payload: { role: ShareRole; expiresInMinutes: number; allowedUsers: string[] }
   ) =>
-    request<ShareDto>(`${API_BASE}/workspaces/${encodeURIComponent(id)}/shares`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
+    api.post<ShareDto>(`/workspaces/${encodeURIComponent(id)}/shares`, payload),
   revokeShare: (id: string, shareId: string) =>
-    request<void>(
-      `${API_BASE}/workspaces/${encodeURIComponent(id)}/shares/${encodeURIComponent(shareId)}`,
-      { method: 'DELETE' }
-    ),
-  adminListWorkspaces: () => request<WorkspaceDto[]>(`${API_BASE}/admin/workspaces`),
+    api.delete<void>(`/workspaces/${encodeURIComponent(id)}/shares/${encodeURIComponent(shareId)}`),
+  adminListWorkspaces: () => api.get<WorkspaceDto[]>(`/admin/workspaces`),
   adminForceStop: (id: string) =>
-    request<WorkspaceDto>(`${API_BASE}/admin/workspaces/${encodeURIComponent(id)}/force-stop`, {
-      method: 'POST'
-    }),
-  adminCapacity: () => request<ClusterCapacity>(`${API_BASE}/admin/capacity`),
+    api.post<WorkspaceDto>(`/admin/workspaces/${encodeURIComponent(id)}/force-stop`),
+  adminCapacity: () => api.get<ClusterCapacity>(`/admin/capacity`),
   adminListCrds: (kind: CrdKindParam) =>
-    request<CrdEntryDto[]>(`${API_BASE}/admin/crds/${kind}`),
+    api.get<CrdEntryDto[]>(`/admin/crds/${kind}`),
   adminCreateCrd: (
     kind: CrdKindParam,
     payload: { yaml?: string; object?: Record<string, unknown> }
   ) =>
-    request<CrdEntryDto>(`${API_BASE}/admin/crds/${kind}`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
+    api.post<CrdEntryDto>(`/admin/crds/${kind}`, payload),
   adminUpdateCrd: (
     kind: CrdKindParam,
     name: string,
     payload: { yaml?: string; object?: Record<string, unknown> }
   ) =>
-    request<CrdEntryDto>(`${API_BASE}/admin/crds/${kind}/${encodeURIComponent(name)}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload)
-    }),
+    api.put<CrdEntryDto>(`/admin/crds/${kind}/${encodeURIComponent(name)}`, payload),
   adminDeleteCrd: (kind: CrdKindParam, name: string) =>
-    request<void>(`${API_BASE}/admin/crds/${kind}/${encodeURIComponent(name)}`, {
-      method: 'DELETE'
-    }),
-  logout: () => request<void>('/auth/logout', { method: 'POST' })
+    api.delete<void>(`/admin/crds/${kind}/${encodeURIComponent(name)}`)
 };

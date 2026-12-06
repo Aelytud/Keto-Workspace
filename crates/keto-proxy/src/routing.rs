@@ -1,7 +1,7 @@
 use axum::http::{HeaderMap, Uri};
-use keto_crds::is_valid_dns_label;
+use keto_core::is_valid_dns_label;
 
-use crate::config::RoutingMode;
+use keto_core::ProxyRoutingMode;
 
 /// Target workspace and normalized upstream path extracted from an incoming proxy request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,7 +24,7 @@ pub enum MatchedRoutingMode {
 
 /// Extracts workspace ID and upstream path from request Host header and URI according to `mode`.
 pub fn extract_target(
-    mode: RoutingMode,
+    mode: ProxyRoutingMode,
     stream_base_domain: &str,
     headers: &HeaderMap,
     uri: &Uri,
@@ -32,10 +32,9 @@ pub fn extract_target(
     let host = extract_host(headers);
     let path_and_query = uri
         .path_and_query()
-        .map(|pq| pq.as_str())
-        .unwrap_or(uri.path());
+        .map_or(uri.path(), axum::http::uri::PathAndQuery::as_str);
 
-    if matches!(mode, RoutingMode::Subdomain | RoutingMode::Both)
+    if matches!(mode, ProxyRoutingMode::Subdomain | ProxyRoutingMode::Both)
         && let Some(host_name) = host
         && let Some(ws_id) = match_subdomain_host(host_name, stream_base_domain)
     {
@@ -51,7 +50,7 @@ pub fn extract_target(
         });
     }
 
-    if matches!(mode, RoutingMode::Path | RoutingMode::Both) {
+    if matches!(mode, ProxyRoutingMode::Path | ProxyRoutingMode::Both) {
         let path = uri.path();
         if let Some(rest) = path.strip_prefix("/s/") {
             if rest.is_empty() {

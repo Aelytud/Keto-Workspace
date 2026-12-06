@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
-use keto_auth::Principal;
-use keto_crds::{ShareRole, Workspace, WorkspacePhase};
+use keto_core::{ShareRole, Workspace, WorkspacePhase};
+use kronos_auth::Principal;
 use thiserror::Error;
 
 /// Effective authorization grant for a workspace stream request.
@@ -40,7 +40,7 @@ pub fn authorize_access(
         return Err(AuthzError::WorkspaceNotReady(ws_name.to_string(), phase));
     }
 
-    let is_owner = workspace.spec.owner.uid == principal.uid
+    let is_owner = workspace.spec.owner.uid == principal.subject
         || workspace.spec.owner.username == principal.username;
     if is_owner {
         return Ok(AccessGrant::Owner);
@@ -56,7 +56,7 @@ pub fn authorize_access(
             let allowed = grant
                 .allowed_users
                 .iter()
-                .any(|u| u == &principal.username || u == &principal.uid);
+                .any(|u| u == &principal.username || u == &principal.subject);
             if !allowed {
                 return Err(AuthzError::Forbidden(
                     principal.username.clone(),

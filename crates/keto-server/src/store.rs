@@ -5,7 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use futures::StreamExt;
 use k8s_openapi::api::core::v1::{Node, Pod, Secret};
-use keto_crds::{
+use keto_core::{
     ANNOTATION_RESET_PVC, DesiredState, ShareGrant, Workspace, WorkspaceNetworkPolicy,
     WorkspaceQuota, WorkspaceTemplate,
 };
@@ -230,10 +230,13 @@ impl ControlPlaneStore for KubeControlPlaneStore {
         let mut spec = serde_json::Map::new();
         spec.insert(
             "desiredState".to_string(),
-            serde_json::to_value(desired_state).unwrap(),
+            serde_json::to_value(desired_state).map_err(|e| StoreError::Internal(e.to_string()))?,
         );
         if let Some(s) = shares {
-            spec.insert("shares".to_string(), serde_json::to_value(s).unwrap());
+            spec.insert(
+                "shares".to_string(),
+                serde_json::to_value(s).map_err(|e| StoreError::Internal(e.to_string()))?,
+            );
         }
         if let Some(nonce) = extend_nonce {
             spec.insert("extendNonce".to_string(), serde_json::Value::String(nonce));
@@ -472,7 +475,7 @@ impl InMemoryControlPlaneStore {
     pub async fn set_workspace_status(
         &self,
         name: &str,
-        status: keto_crds::WorkspaceStatus,
+        status: keto_core::WorkspaceStatus,
     ) -> Result<(), StoreError> {
         let mut g = self.inner.write().await;
         let ws = g

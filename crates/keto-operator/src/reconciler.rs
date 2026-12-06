@@ -7,23 +7,23 @@ use futures::StreamExt;
 use k8s_openapi::api::apps::v1::DaemonSet;
 use k8s_openapi::api::core::v1::{Event as K8sEvent, PersistentVolumeClaim, Pod, Secret, Service};
 use k8s_openapi::api::networking::v1::NetworkPolicy;
-use keto_crds::{
+use keto_core::Config;
+use keto_core::{
     ANNOTATION_RESET_PVC, DesiredState, FINALIZER_WORKSPACE, LABEL_WORKSPACE,
     LABEL_WORKSPACE_NAMESPACE, NetworkPolicyMode, PREPULL_DAEMONSET_NAME, PersistenceMode,
     Workspace, WorkspaceEvent, WorkspaceNetworkPolicy, WorkspaceNetworkPolicySpec, WorkspacePhase,
     WorkspaceStatus, WorkspaceTemplate, default_blocked_cidrs,
 };
-use kube::api::{Api, DeleteParams, ListParams, Patch, PatchParams};
+use kronos_http::CancellationToken;
+use kube::api::{Api, DeleteParams, ListParams, Patch, PatchParams, PostParams};
 use kube::runtime::controller::{Action, Controller};
 use kube::runtime::finalizer::{Event as FinalizerEvent, finalizer};
 use kube::runtime::reflector::{ObjectRef, Store};
 use kube::runtime::watcher;
 use kube::{Client, ResourceExt};
 use thiserror::Error;
-use tokio::sync::watch;
 use tracing::{error, info, warn};
 
-use crate::config::OperatorConfig;
 use crate::leader::{renew_leader_loop, resolve_holder_identity, wait_until_leader};
 use crate::lifecycle::{derive_phase, evaluate_timeouts, jiff_to_chrono, ready_condition};
 use crate::metrics::{
@@ -46,7 +46,7 @@ pub enum ReconcileError {
 #[derive(Clone)]
 struct Context {
     client: Client,
-    config: OperatorConfig,
+    config: Arc<Config>,
     ws_store: Option<Store<Workspace>>,
 }
 
@@ -54,41 +54,29 @@ struct Context {
 /// Lease-based leader election and graceful shutdown.
 pub async fn run_operator(
     client: Client,
-    config: OperatorConfig,
-    metrics_handle: Option<metrics_exporter_prometheus::PrometheusHandle>,
-    mut shutdown: watch::Receiver<bool>,
+    config: Arc<Config>,
+    shutdown: CancellationToken,
 ) -> anyhow::Result<()> {
-    let metrics_task = metrics_handle.map(|handle| {
-        let bind = config.metrics_bind.clone();
-        let rx = shutdown.clone();
-        tokio::spawn(async move {
-            if let Err(err) = crate::metrics::serve_metrics(&bind, handle, rx).await {
-                error!(error = %err, "operator metrics server exited");
-            }
-        })
-    });
-
-    let leader_identity = resolve_holder_identity(&config.leader_election);
-    if config.leader_election.enabled {
+    let ns = &config.kubernetes;
+    let op = &config.operator;
+    let leader_identity = resolve_holder_identity(&op.leader_election);
+    if op.leader_election.enabled {
         let acquired = wait_until_leader(
             &client,
-            &config.system_namespace,
-            &config.leader_election,
+            &ns.system_namespace,
+            &op.leader_election,
             &leader_identity,
-            &mut shutdown,
+            &shutdown,
         )
         .await;
         if !acquired {
-            if let Some(handle) = metrics_task {
-                let _ = handle.await;
-            }
             return Ok(());
         }
     }
 
-    let ws_api: Api<Workspace> = Api::namespaced(client.clone(), &config.system_namespace);
-    let pod_api: Api<Pod> = Api::namespaced(client.clone(), &config.workspaces_namespace);
-    let tpl_api: Api<WorkspaceTemplate> = Api::namespaced(client.clone(), &config.system_namespace);
+    let ws_api: Api<Workspace> = Api::namespaced(client.clone(), &ns.system_namespace);
+    let pod_api: Api<Pod> = Api::namespaced(client.clone(), &ns.workspaces_namespace);
+    let tpl_api: Api<WorkspaceTemplate> = Api::namespaced(client.clone(), &ns.system_namespace);
 
     let ws_controller = Controller::new(ws_api, watcher::Config::default()).watches(
         pod_api,
@@ -104,19 +92,13 @@ pub async fn run_operator(
     let ws_store = ws_controller.store();
     let ctx = Arc::new(Context {
         client: client.clone(),
-        config: config.clone(),
+        config: Arc::clone(&config),
         ws_store: Some(ws_store),
     });
 
-    let mut ws_shutdown_rx = shutdown.clone();
+    let ws_shutdown = shutdown.clone();
     let ws_future = ws_controller
-        .graceful_shutdown_on(async move {
-            while !*ws_shutdown_rx.borrow() {
-                if ws_shutdown_rx.changed().await.is_err() {
-                    break;
-                }
-            }
-        })
+        .graceful_shutdown_on(ws_shutdown.cancelled_owned())
         .run(reconcile_workspace, error_policy_workspace, ctx.clone())
         .for_each(|res| async move {
             if let Err(err) = res {
@@ -126,22 +108,16 @@ pub async fn run_operator(
 
     let prepull_ctx = Arc::new(Context {
         client: client.clone(),
-        config: config.clone(),
+        config: Arc::clone(&config),
         ws_store: None,
     });
 
-    let mut prepull_shutdown_rx = shutdown.clone();
-    let prepull_enabled = config.prepull_enabled;
+    let prepull_shutdown = shutdown.clone();
+    let prepull_enabled = op.prepull_enabled;
     let prepull_future = async move {
         if prepull_enabled {
             Controller::new(tpl_api, watcher::Config::default())
-                .graceful_shutdown_on(async move {
-                    while !*prepull_shutdown_rx.borrow() {
-                        if prepull_shutdown_rx.changed().await.is_err() {
-                            break;
-                        }
-                    }
-                })
+                .graceful_shutdown_on(prepull_shutdown.cancelled_owned())
                 .run(reconcile_prepull, error_policy_prepull, prepull_ctx)
                 .for_each(|res| async move {
                     if let Err(err) = res {
@@ -150,35 +126,27 @@ pub async fn run_operator(
                 })
                 .await;
         } else {
-            while !*prepull_shutdown_rx.borrow() {
-                if prepull_shutdown_rx.changed().await.is_err() {
-                    break;
-                }
-            }
+            prepull_shutdown.cancelled().await;
         }
     };
 
-    if config.leader_election.enabled {
+    if op.leader_election.enabled {
         let renew_future = renew_leader_loop(
             client,
-            config.system_namespace.clone(),
-            config.leader_election.clone(),
+            ns.system_namespace.clone(),
+            op.leader_election.clone(),
             leader_identity,
-            shutdown,
+            shutdown.clone(),
         );
         tokio::select! {
-            _ = ws_future => {}
-            _ = prepull_future => {}
-            _ = renew_future => {
+            () = ws_future => {}
+            () = prepull_future => {}
+            () = renew_future => {
                 warn!("leader election loop ended; stopping controllers");
             }
         }
     } else {
         tokio::join!(ws_future, prepull_future);
-    }
-
-    if let Some(handle) = metrics_task {
-        let _ = handle.await;
     }
 
     Ok(())
@@ -189,7 +157,8 @@ async fn reconcile_workspace(
     ctx: Arc<Context>,
 ) -> Result<Action, kube::runtime::finalizer::Error<ReconcileError>> {
     record_reconcile("Workspace");
-    let ws_api: Api<Workspace> = Api::namespaced(ctx.client.clone(), &ctx.config.system_namespace);
+    let ws_api: Api<Workspace> =
+        Api::namespaced(ctx.client.clone(), &ctx.config.kubernetes.system_namespace);
 
     finalizer(&ws_api, FINALIZER_WORKSPACE, ws, |event| async move {
         match event {
@@ -206,8 +175,8 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
         .name
         .as_deref()
         .ok_or(ReconcileError::MissingName)?;
-    let sys_ns = &ctx.config.system_namespace;
-    let ws_ns = &ctx.config.workspaces_namespace;
+    let sys_ns = &ctx.config.kubernetes.system_namespace;
+    let ws_ns = &ctx.config.kubernetes.workspaces_namespace;
     let now = Utc::now();
 
     if let Some(store) = &ctx.ws_store {
@@ -351,9 +320,10 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
 
     // DesiredState::Running
     let policy_spec = match tpl.spec.network_policy_ref.as_deref() {
-        Some(ref_name) => match netpol_crd_api.get_opt(ref_name).await? {
-            Some(np) => np.spec,
-            None => {
+        Some(ref_name) => {
+            if let Some(np) = netpol_crd_api.get_opt(ref_name).await? {
+                np.spec
+            } else {
                 let msg = format!("WorkspaceNetworkPolicy '{ref_name}' not found");
                 patch_workspace_status(
                     &ws_api,
@@ -374,7 +344,7 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
                 .await?;
                 return Ok(Action::requeue(Duration::from_secs(15)));
             }
-        },
+        }
         None => WorkspaceNetworkPolicySpec {
             mode: NetworkPolicyMode::InternetOnly,
             allow_dns: true,
@@ -394,7 +364,7 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
             Some(_) => {}
             None => {
                 let pvc = build_pvc(&ws, &tpl, sys_ns, ws_ns);
-                pvc_api.create(&Default::default(), &pvc).await?;
+                pvc_api.create(&PostParams::default(), &pvc).await?;
                 info!(workspace = ws_name, pvc = %pvc_name, "created workspace PVC");
             }
         }
@@ -404,8 +374,15 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
     let secret_name = secret_name_for(ws_name);
     if sec_api.get_opt(&secret_name).await?.is_none() {
         let token = generate_session_secret();
-        let secret = build_session_secret(&ws, &tpl, &token, sys_ns, ws_ns, &ctx.config.webrtc);
-        sec_api.create(&Default::default(), &secret).await?;
+        let secret = build_session_secret(
+            &ws,
+            &tpl,
+            &token,
+            sys_ns,
+            ws_ns,
+            &ctx.config.operator.webrtc,
+        );
+        sec_api.create(&PostParams::default(), &secret).await?;
     }
 
     // Reconcile NetworkPolicy and Service via Server-Side Apply
@@ -432,8 +409,15 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
     let pod = match existing_pod {
         Some(p) => Some(p),
         None if prev_status.phase != WorkspacePhase::Failed => {
-            let new_pod = build_pod(&ws, &tpl, &secret_name, sys_ns, ws_ns, &ctx.config.webrtc);
-            let created = pod_api.create(&Default::default(), &new_pod).await?;
+            let new_pod = build_pod(
+                &ws,
+                &tpl,
+                &secret_name,
+                sys_ns,
+                ws_ns,
+                &ctx.config.operator.webrtc,
+            );
+            let created = pod_api.create(&PostParams::default(), &new_pod).await?;
             info!(workspace = ws_name, "created hardened workspace Pod");
             Some(created)
         }
@@ -469,7 +453,7 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
         &tpl,
         next_phase,
         now,
-        ctx.config.reconcile_interval_secs,
+        ctx.config.operator.reconcile_interval_secs,
     );
 
     if eval.should_stop {
@@ -570,7 +554,7 @@ async fn cleanup_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, 
         .name
         .as_deref()
         .ok_or(ReconcileError::MissingName)?;
-    let ws_ns = &ctx.config.workspaces_namespace;
+    let ws_ns = &ctx.config.kubernetes.workspaces_namespace;
 
     let pod_api: Api<Pod> = Api::namespaced(ctx.client.clone(), ws_ns);
     let svc_api: Api<Service> = Api::namespaced(ctx.client.clone(), ws_ns);
@@ -672,15 +656,17 @@ async fn reconcile_prepull(
 ) -> Result<Action, ReconcileError> {
     record_reconcile("WorkspaceTemplate");
     let tpl_api: Api<WorkspaceTemplate> =
-        Api::namespaced(ctx.client.clone(), &ctx.config.system_namespace);
-    let ds_api: Api<DaemonSet> =
-        Api::namespaced(ctx.client.clone(), &ctx.config.workspaces_namespace);
+        Api::namespaced(ctx.client.clone(), &ctx.config.kubernetes.system_namespace);
+    let ds_api: Api<DaemonSet> = Api::namespaced(
+        ctx.client.clone(),
+        &ctx.config.kubernetes.workspaces_namespace,
+    );
 
     let templates = tpl_api.list(&ListParams::default()).await?;
     match build_prepull_daemonset(
         &templates.items,
-        &ctx.config.workspaces_namespace,
-        &ctx.config.prepull_pause_image,
+        &ctx.config.kubernetes.workspaces_namespace,
+        &ctx.config.operator.prepull_pause_image,
     ) {
         Some(ds) => {
             ds_api

@@ -15,8 +15,7 @@
     type NavGroupDef,
     type StatusLineSegment
   } from '@aelytud/kronos-ui';
-  import { ketoApi } from '$lib/api/keto.js';
-  import { getAuthError, getMeState, refreshMe } from '$lib/state/session.svelte.js';
+  import { getQuota, refreshQuota, session } from '$lib/state/session.svelte.js';
 
   interface Props {
     children: Snippet;
@@ -24,13 +23,18 @@
 
   let { children }: Props = $props();
 
+  const currentPath = $derived(page.url.pathname);
+  const onLogin = $derived(currentPath.startsWith('/login'));
+
+  // Anonymous users are redirected to /login by the API client (401 handler).
   $effect(() => {
-    void refreshMe();
+    if (onLogin) return;
+    void session.load().then((user) => {
+      if (user) void refreshQuota();
+    });
   });
 
-  const me = $derived(getMeState());
-  const authError = $derived(getAuthError());
-  const currentPath = $derived(page.url.pathname);
+  const quota = $derived(getQuota());
   const isStreamView = $derived(currentPath.startsWith('/workspace/'));
   const activeTheme = $derived(getKronosTheme());
 
@@ -49,10 +53,10 @@
         href: '/workspaces',
         active: currentPath === '/workspaces',
         shortcut: 'g w',
-        count: me?.quota.usage.concurrentWorkspaces
+        count: quota?.usage.concurrentWorkspaces
       }
     ];
-    if (me?.principal.isAdmin) {
+    if (session.isAdmin) {
       workspaceItems.push({
         label: 'Admin console',
         href: '/admin',
@@ -96,14 +100,14 @@
       { label: 'My workspaces', shortcut: 'g w', onRun: () => void goto('/workspaces') },
       { label: 'Appearance', shortcut: 'g t', onRun: () => void goto('/appearance') }
     ];
-    if (me?.principal.isAdmin) {
+    if (session.isAdmin) {
       nav.push({ label: 'Admin console', shortcut: 'g a', onRun: () => void goto('/admin') });
     }
     const groups: CommandGroup[] = [{ title: 'Go to', items: nav }];
-    if (me?.authMode === 'oidc') {
+    if (session.user && session.user.method !== 'dev') {
       groups.push({
         title: 'Session',
-        items: [{ label: 'Sign out', onRun: () => void handleLogout() }]
+        items: [{ label: 'Sign out', onRun: () => void session.logout() }]
       });
     }
     return groups;
@@ -114,7 +118,7 @@
       { text: '1:catalog', active: currentPath === '/', href: '/' },
       { text: '2:workspaces', active: currentPath === '/workspaces', href: '/workspaces' }
     ];
-    if (me?.principal.isAdmin) {
+    if (session.isAdmin) {
       segs.push({ text: '3:admin', active: currentPath === '/admin', href: '/admin' });
     }
     segs.push({ text: '4:appearance', active: currentPath === '/appearance', href: '/appearance' });
@@ -123,30 +127,23 @@
 
   const statusRight = $derived.by<StatusLineSegment[]>(() => {
     const segs: StatusLineSegment[] = [];
-    if (me?.quota.effective?.limits.maxConcurrentWorkspaces !== undefined) {
+    if (quota?.effective?.limits.maxConcurrentWorkspaces !== undefined) {
       segs.push({
-        text: `sessions ${me.quota.usage.concurrentWorkspaces}/${me.quota.effective.limits.maxConcurrentWorkspaces}`
+        text: `sessions ${quota.usage.concurrentWorkspaces}/${quota.effective.limits.maxConcurrentWorkspaces}`
       });
     }
-    if (me) {
-      segs.push({ text: me.authMode });
-    } else if (authError) {
-      segs.push({ text: 'signed out', tone: 'warning' });
+    if (session.user) {
+      segs.push({ text: session.user.method });
     }
     segs.push({ text: activeTheme });
     return segs;
   });
 
-  async function handleLogout(): Promise<void> {
-    try {
-      await ketoApi.logout();
-    } finally {
-      window.location.href = '/auth/login';
-    }
-  }
 </script>
 
-{#if isStreamView}
+{#if onLogin}
+  {@render children()}
+{:else if isStreamView}
   <div class="stream-viewport">
     {@render children()}
     <ToastViewport />
@@ -159,34 +156,27 @@
     {apps}
     {navGroups}
     {commandGroups}
-    principal={me?.principal ?? null}
+    principal={session.shellPrincipal}
     settingsHref="/appearance"
     {statusLeft}
     {statusRight}
   >
     {#snippet sidebarFooter()}
-      {#if me}
+      {#if session.user}
         <div class="user-box">
           <UserRow
-            name={me.principal.username}
-            email={me.principal.email}
+            name={session.name}
+            email={session.user.email ?? undefined}
             onclick={() => void goto('/appearance')}
           />
           <div class="user-meta">
-            {#if me.principal.isAdmin}
+            {#if session.isAdmin}
               <Status tone="info" quiet>Admin</Status>
             {/if}
-            {#if me.authMode === 'oidc'}
-              <Button size="sm" variant="ghost" onclick={handleLogout}>Sign out</Button>
+            {#if session.user.method !== 'dev'}
+              <Button size="sm" variant="ghost" onclick={() => void session.logout()}>Sign out</Button>
             {/if}
           </div>
-        </div>
-      {:else if authError}
-        <div class="user-box">
-          <Status tone="warning">Not signed in</Status>
-          <Button href="/auth/login" size="sm" variant="primary" block>
-            Sign in with OIDC
-          </Button>
         </div>
       {/if}
     {/snippet}

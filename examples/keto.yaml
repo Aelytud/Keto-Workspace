@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=../docs/keto.schema.json
+# Production: Authentik OIDC, streams on https://<workspace>.ws.example.com.
+# Secrets (environment): KETO_AUTH__SESSION__SECRET, KETO_AUTH__OIDC__CLIENT_SECRET,
+#                        KETO_OPERATOR__WEBRTC__TURN_SHARED_SECRET (with WebRTC)
+
+server:
+  public_url: "https://keto.example.com"
+  trusted_proxies: ["10.42.0.0/16"]
+
+auth:
+  roles:
+    admin: [admins, keto-admins]
+  session:
+    # Parent domain so the session also reaches the stream proxy on *.ws.example.com.
+    cookie_domain: example.com
+  oidc:
+    enabled: true
+    issuer_url: "https://auth.example.com/application/o/keto/"
+    client_id: keto
+
+kubernetes:
+  system_namespace: keto-system
+  workspaces_namespace: keto-workspaces
+
+streams:
+  routing_mode: subdomain
+  base_domain: ws.example.com
+  scheme: https
+
+operator:
+  leader_election:
+    enabled: true

@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=../docs/keto.schema.json
+# Behind the Authentik proxy outpost (forward auth) for both the UI and the stream host.
+# Optional secret: KETO_AUTH__FORWARD_AUTH__SHARED_SECRET
+
+server:
+  public_url: "https://keto.example.com"
+  trusted_proxies: ["10.42.0.0/16"]
+
+auth:
+  roles:
+    admin: [admins, keto-admins]
+  forward_auth:
+    enabled: true
+    trusted_proxies: ["10.42.0.0/16"]
+
+streams:
+  routing_mode: path
+  proxy_public_url: "https://keto.example.com"

@@ -17,7 +17,8 @@
     type KpiItem,
     type TableColumn
   } from '@aelytud/kronos-ui';
-  import { extractErrorMessage, ketoApi } from '$lib/api/keto.js';
+  import { ketoApi } from '$lib/api/keto.js';
+  import { errorMessage } from '@aelytud/kronos-ui';
   import CrdEditorDialog from '$lib/components/CrdEditorDialog.svelte';
   import type {
     ClusterCapacity,
@@ -53,7 +54,7 @@
         crds = await ketoApi.adminListCrds(activeTab);
       }
     } catch (err) {
-      error = extractErrorMessage(err);
+      error = errorMessage(err);
     } finally {
       loading = false;
     }
@@ -71,7 +72,7 @@
       pushToast({ title: `Force stopped ${id}`, tone: 'warning' });
       await loadTab();
     } catch (err) {
-      error = extractErrorMessage(err);
+      error = errorMessage(err);
     }
   }
 
@@ -98,7 +99,7 @@
       pushToast({ title: `Deleted ${entry.name}`, tone: 'danger' });
       await loadTab();
     } catch (err) {
-      error = extractErrorMessage(err);
+      error = errorMessage(err);
     }
   }
 

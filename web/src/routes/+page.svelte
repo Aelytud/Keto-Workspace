@@ -20,11 +20,12 @@
     type TableColumn,
     type Tone
   } from '@aelytud/kronos-ui';
-  import { extractErrorMessage, ketoApi } from '$lib/api/keto.js';
-  import { getMeState, refreshMe } from '$lib/state/session.svelte.js';
+  import { ketoApi } from '$lib/api/keto.js';
+  import { errorMessage } from '@aelytud/kronos-ui';
+  import { getQuota, refreshQuota } from '$lib/state/session.svelte.js';
   import type { CatalogTemplateDto, TemplateAvailabilityStatus } from '$lib/types/keto.js';
 
-  const me = $derived(getMeState());
+  const quota = $derived(getQuota());
 
   let templates = $state<CatalogTemplateDto[]>([]);
   let loading = $state(true);
@@ -38,13 +39,13 @@
     loading = true;
     error = null;
     try {
-      const [list] = await Promise.all([ketoApi.getTemplates(), refreshMe()]);
+      const [list] = await Promise.all([ketoApi.getTemplates(), refreshQuota()]);
       templates = list;
       if (!selectedName && list[0]) {
         selectedName = list[0].name;
       }
     } catch (err) {
-      error = extractErrorMessage(err);
+      error = errorMessage(err);
     } finally {
       loading = false;
     }
@@ -84,7 +85,7 @@
 
   const headerMeta = $derived.by<MetaItem[]>(() => {
     const items: MetaItem[] = [{ value: templates.length, label: 'templates' }];
-    const q = me?.quota;
+    const q = quota;
     if (q) {
       const lim = q.effective?.limits;
       items.push({
@@ -129,7 +130,7 @@
       pushToast({ title: `Launching ${ws.name}`, tone: 'success' });
       await goto(`/workspace/${encodeURIComponent(ws.name)}`);
     } catch (err) {
-      error = extractErrorMessage(err);
+      error = errorMessage(err);
     } finally {
       launchingName = null;
     }

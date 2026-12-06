@@ -10,7 +10,8 @@
     Select,
     Status
   } from '@aelytud/kronos-ui';
-  import { extractErrorMessage, ketoApi } from '../api/keto.js';
+  import { ketoApi } from '../api/keto.js';
+  import { errorMessage } from '@aelytud/kronos-ui';
   import type { ShareDto, ShareRole } from '../types/keto.js';
 
   interface Props {
@@ -36,7 +37,7 @@
     try {
       shares = await ketoApi.listShares(workspaceId);
     } catch (err) {
-      error = extractErrorMessage(err);
+      error = errorMessage(err);
     } finally {
       loading = false;
     }
@@ -64,7 +65,7 @@
       allowedUsersText = '';
       await loadShares();
     } catch (err) {
-      error = extractErrorMessage(err);
+      error = errorMessage(err);
     } finally {
       creating = false;
     }
@@ -76,7 +77,7 @@
       await ketoApi.revokeShare(workspaceId, shareId);
       await loadShares();
     } catch (err) {
-      error = extractErrorMessage(err);
+      error = errorMessage(err);
     }
   }
 </script>

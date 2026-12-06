@@ -1,30 +1,23 @@
+import { createSession } from '@aelytud/kronos-ui';
+import { api } from '../api/client.js';
 import { ketoApi } from '../api/keto.js';
-import type { MeResponse } from '../types/keto.js';
+import type { QuotaSummary } from '../types/keto.js';
 
-let meState = $state<MeResponse | null>(null);
-let authErrorState = $state(false);
+/** The signed-in user (`/api/v1/auth/*`, shared by every Kronos app). */
+export const session = createSession(api);
 
-export function getMeState(): MeResponse | null {
-  return meState;
+let quotaState = $state<QuotaSummary | null>(null);
+
+/** The current user's effective quota and usage (`GET /api/v1/quota`). */
+export function getQuota(): QuotaSummary | null {
+  return quotaState;
 }
 
-export function setMeState(next: MeResponse | null): void {
-  meState = next;
-  if (next) authErrorState = false;
-}
-
-export function getAuthError(): boolean {
-  return authErrorState;
-}
-
-export async function refreshMe(): Promise<MeResponse | null> {
+export async function refreshQuota(): Promise<QuotaSummary | null> {
   try {
-    const fresh = await ketoApi.getMe();
-    meState = fresh;
-    authErrorState = false;
-    return fresh;
+    quotaState = (await ketoApi.getQuota()).quota;
   } catch {
-    authErrorState = true;
-    return null;
+    // Non-critical: the UI just hides the quota indicators.
   }
+  return quotaState;
 }

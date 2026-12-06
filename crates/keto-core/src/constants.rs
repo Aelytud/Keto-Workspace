@@ -37,10 +37,10 @@ pub const FINALIZER_WORKSPACE: &str = "keto.io/workspace-cleanup";
 /// Annotation placed on a Workspace to trigger PVC reset during reconciliation.
 pub const ANNOTATION_RESET_PVC: &str = "keto.io/reset-pvc";
 
-/// Name of the prepull DaemonSet managed in the workspaces namespace.
+/// Name of the prepull `DaemonSet` managed in the workspaces namespace.
 pub const PREPULL_DAEMONSET_NAME: &str = "keto-image-prepuller";
 
-/// GitOps controller managing a CRD.
+/// `GitOps` controller managing a CRD.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GitOpsManager {
@@ -48,7 +48,7 @@ pub enum GitOpsManager {
     ArgoCd,
 }
 
-/// Metadata describing whether a CRD is reconciled by a GitOps tool.
+/// Metadata describing whether a CRD is reconciled by a `GitOps` tool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitOpsInfo {
@@ -79,7 +79,7 @@ const FLUX_PREFIXES: &[&str] = &[
 
 const ARGOCD_PREFIXES: &[&str] = &["argocd.argoproj.io/"];
 
-/// Detects whether Kubernetes object metadata indicates management by Flux or ArgoCD.
+/// Detects whether Kubernetes object metadata indicates management by Flux or `ArgoCD`.
 #[must_use]
 pub fn detect_gitops_manager(meta: &ObjectMeta) -> Option<GitOpsInfo> {
     let keys = meta

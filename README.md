@@ -25,42 +25,49 @@
 
 ---
 
-## Planned Repository Layout
+## Architecture
+
+One binary, `keto`, with the roles `serve` (control-plane API), `operator` (reconciler) and
+`proxy` (authenticating stream proxy). They share the Kronos platform crates for HTTP, auth
+(Authentik OIDC, Authentik proxy outpost, local accounts), config and telemetry. Details in
+[docs/architecture.md](docs/architecture.md).
 
 ```text
-Keto/
-├── crates/
-│   ├── keto-crds/        # Typed CRDs (keto.io/v1alpha1) + YAML/Schema generator
-│   ├── keto-auth/        # Pluggable auth: Trusted Proxy (Authentik Outpost) + Native OIDC
-│   ├── keto-operator/    # kube-rs controller (Pods, PVCs, Services, NetPols, Idle-GC, Prepull)
-│   ├── keto-server/      # Axum control-plane API, SSE, RBAC, Quotas, Sharing
-│   ├── keto-proxy/       # HTTP/WebSocket auth proxy, activity tracking, metrics
-│   └── keto-cli/         # Unified binary (operator | server | proxy | all | crds)
-├── web/                  # SvelteKit 2 + TypeScript frontend (@aelytud/kronos-ui, static SPA)
-├── deploy/
-│   └── charts/keto/      # Official Helm chart (CRDs, RBAC, NetworkPolicies, Ingress/Gateway)
-├── examples/             # Example templates (Webtop, Browser, IDE, GPU Desktop)
-└── docs/                 # Concept, architecture & implementation plan
+crates/keto-core      config, CRD types (keto.io/v1alpha1)
+crates/keto-operator  kube-rs reconciler
+crates/keto-server    /api/v1
+crates/keto-proxy     HTTP/WebSocket stream proxy
+crates/keto-cli       the `keto` binary
+web/                  SvelteKit SPA (@aelytud/kronos-ui)
+deploy/charts/keto    Helm chart
+examples/             keto*.yaml + example CRDs
 ```
 
----
+## Quick start
 
-## Roadmap (Milestones)
+```bash
+cargo run --bin keto -- crds | kubectl apply --server-side -f -
+cargo run --bin keto -- all --config examples/keto.dev.yaml
+(cd web && npm install && npm run dev)   # http://localhost:5173
+```
 
-- **M0 – Foundation & Repo Setup:** Cargo workspace, CRD types & schema generator, Helm chart and Nuxt/TS skeletons, local dev environment (`kind`/`k3s`) + CI.
-- **M1 – Core Engine:** `keto-operator` (ephemeral & persistent Pods/PVCs, NetworkPolicies, per-session secrets), `keto-proxy` (subdomain & path routing, ownership checks, idle tracking), `keto-auth` (Authentik Outpost + native OIDC).
-- **M2 – Full User Experience:** Workspace catalog, My Workspaces, SSE live boot overlay, Keto Stream HUD, PVC reset, concurrent sessions, idle warning & session extension.
-- **M3 – Quotas, Sharing & Admin:** `WorkspaceQuota` & `WorkspaceNetworkPolicy`, session sharing (`Viewer`/`Controller`), admin dashboard (live sessions, cluster/GPU capacity, CRD editor with GitOps detection), Prometheus metrics.
-- **M4 – Advanced & Release Readiness:** Image prepulling (`prepull: true`), multi-monitor support, generic GPU support (NVIDIA/Intel/AMD), optional WebRTC/TURN, full documentation & OCI Helm chart release.
+See [docs/development.md](docs/development.md).
 
----
+## Configuration
+
+One file, `keto.yaml` (snake_case, JSON Schema in [docs/keto.schema.json](docs/keto.schema.json)),
+secrets via `KETO_<SECTION>__<KEY>` environment variables. See [docs/configuration.md](docs/configuration.md).
+
+## Deployment
+
+Helm chart `oci://ghcr.io/aelytud/charts/keto`; images `ghcr.io/aelytud/keto` and
+`ghcr.io/aelytud/keto-web`. See [docs/deployment.md](docs/deployment.md).
 
 ## Documentation
 
-- [Product & Domain Concept](docs/concept.md) – Vision, scope boundaries, feature set, UX, and milestones
-- [Technical Architecture](docs/architecture.md) – Components, CRD data model (`keto.io/v1alpha1`), 4-layer security, Selkies 2.x integration, and deployment
-- [Implementation Plan](docs/plan.md) – Detailed work packages, dependencies, and acceptance criteria for M0–M4
-- [Local Development Guide](docs/local-dev.md) – Running Keto locally with `kind`/`k3s`, `keto all`, and SvelteKit frontend
-- [Authentik Proxy Outpost Setup](docs/authentik-setup.md) – Wildcard TLS, ForwardAuth, and trusted CIDR configuration
-- [Native OIDC Setup](docs/oidc-setup.md) – Direct Authorization Code + PKCE integration for Authentik, Keycloak, and PocketID
-- [CRD Reference](docs/crd-reference.md) – Complete specification for `keto.io/v1alpha1` custom resources
+- [Architecture](docs/architecture.md) – components, CRD data model, security layers, Selkies integration
+- [Configuration](docs/configuration.md) – `keto.yaml`, secrets, migration from the old format
+- [Deployment](docs/deployment.md) – Helm, Authentik (OIDC / proxy outpost), sessions
+- [Development](docs/development.md) – local cluster, checks
+- [CRD Reference](docs/crd-reference.md) – `keto.io/v1alpha1`
+- [Design history](docs/design/) – original concept and implementation plan

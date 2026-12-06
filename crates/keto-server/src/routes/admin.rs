@@ -4,16 +4,17 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-use keto_auth::{AuthPrincipal, Principal};
-use keto_crds::{
+use keto_core::{
     DesiredState, GitOpsInfo, WorkspaceNetworkPolicy, WorkspaceQuota, WorkspaceTemplate,
     detect_gitops_manager, is_valid_dns_label,
 };
+use kronos_auth::Principal;
 use serde::{Deserialize, Serialize};
 
 use crate::capacity::{ClusterCapacity, compute_cluster_capacity};
 use crate::routes::user::WorkspaceDto;
-use crate::routes::{ApiError, ServerState, compute_workspace_dto};
+use crate::routes::{ServerState, compute_workspace_dto};
+use kronos_http::ApiError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CrdKind {
@@ -28,7 +29,7 @@ impl CrdKind {
             "templates" => Ok(Self::Templates),
             "quotas" => Ok(Self::Quotas),
             "network-policies" => Ok(Self::NetworkPolicies),
-            _ => Err(ApiError::BadRequest(format!(
+            _ => Err(ApiError::bad_request(format!(
                 "Unsupported CRD kind '{raw}'; expected templates, quotas, or network-policies"
             ))),
         }
@@ -54,8 +55,8 @@ pub struct UpsertCrdRequest {
 }
 
 fn require_admin(principal: &Principal) -> Result<(), ApiError> {
-    if !principal.is_admin {
-        return Err(ApiError::Forbidden("Admin privileges required".to_string()));
+    if !principal.is_admin() {
+        return Err(ApiError::forbidden("Admin privileges required".to_string()));
     }
     Ok(())
 }
@@ -63,7 +64,7 @@ fn require_admin(principal: &Principal) -> Result<(), ApiError> {
 /// `GET /api/v1/admin/workspaces` – Lists all workspaces across all users.
 pub async fn list_all_workspaces(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
 ) -> Result<Json<Vec<WorkspaceDto>>, ApiError> {
     require_admin(&principal)?;
 
@@ -92,7 +93,7 @@ pub async fn list_all_workspaces(
 /// `POST /api/v1/admin/workspaces/:id/force-stop` – Immediately stops any user's workspace.
 pub async fn force_stop_workspace(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
     Path(id): Path<String>,
 ) -> Result<Json<WorkspaceDto>, ApiError> {
     require_admin(&principal)?;
@@ -101,7 +102,7 @@ pub async fn force_stop_workspace(
         .store
         .get_workspace(&id)
         .await?
-        .ok_or_else(|| ApiError::NotFound(format!("Workspace '{id}' not found")))?;
+        .ok_or_else(|| ApiError::not_found(format!("Workspace '{id}' not found")))?;
     let updated = state
         .store
         .set_desired_state(&id, DesiredState::Stopped, None, None)
@@ -122,7 +123,7 @@ pub async fn force_stop_workspace(
 /// `GET /api/v1/admin/capacity` – Returns live cluster CPU, memory, and GPU node utilization.
 pub async fn get_cluster_capacity(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
 ) -> Result<Json<ClusterCapacity>, ApiError> {
     require_admin(&principal)?;
 
@@ -131,15 +132,15 @@ pub async fn get_cluster_capacity(
     Ok(Json(compute_cluster_capacity(&nodes, &pods)))
 }
 
-/// `GET /api/v1/admin/crds/:kind` – Lists all CRDs of `kind` with GitOps status and raw YAML.
+/// `GET /api/v1/admin/crds/:kind` – Lists all CRDs of `kind` with `GitOps` status and raw YAML.
 pub async fn list_crds(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
     Path(kind_raw): Path<String>,
 ) -> Result<Json<Vec<CrdEntryDto>>, ApiError> {
     require_admin(&principal)?;
     let kind = CrdKind::parse(&kind_raw)?;
-    let sys_ns = &state.config.system_namespace;
+    let sys_ns = &state.config.kubernetes.system_namespace;
 
     let items = match kind {
         CrdKind::Templates => state
@@ -171,7 +172,7 @@ pub async fn list_crds(
 /// `POST /api/v1/admin/crds/:kind` – Creates or updates a CRD from JSON or YAML (blocked if GitOps-managed).
 pub async fn create_crd(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
     Path(kind_raw): Path<String>,
     Json(req): Json<UpsertCrdRequest>,
 ) -> Result<(StatusCode, Json<CrdEntryDto>), ApiError> {
@@ -184,7 +185,7 @@ pub async fn create_crd(
 /// `PUT /api/v1/admin/crds/:kind/:name` – Updates a CRD by name (returns `409 Conflict` if GitOps-managed).
 pub async fn update_crd(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
     Path((kind_raw, name)): Path<(String, String)>,
     Json(req): Json<UpsertCrdRequest>,
 ) -> Result<Json<CrdEntryDto>, ApiError> {
@@ -197,7 +198,7 @@ pub async fn update_crd(
 /// `DELETE /api/v1/admin/crds/:kind/:name` – Deletes a CRD (returns `409 Conflict` if GitOps-managed).
 pub async fn delete_crd(
     State(state): State<ServerState>,
-    AuthPrincipal(principal): AuthPrincipal,
+    principal: Principal,
     Path((kind_raw, name)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     require_admin(&principal)?;
@@ -233,7 +234,7 @@ async fn upsert_crd_inner(
     expected_name: Option<&str>,
     req: UpsertCrdRequest,
 ) -> Result<CrdEntryDto, ApiError> {
-    let sys_ns = &state.config.system_namespace;
+    let sys_ns = &state.config.kubernetes.system_namespace;
 
     match kind {
         CrdKind::Templates => {
@@ -272,12 +273,12 @@ async fn upsert_crd_inner(
 fn parse_crd_payload<T: serde::de::DeserializeOwned>(req: UpsertCrdRequest) -> Result<T, ApiError> {
     if let Some(yaml) = req.yaml {
         serde_yaml_ng::from_str::<T>(&yaml)
-            .map_err(|e| ApiError::BadRequest(format!("Invalid CRD YAML: {e}")))
+            .map_err(|e| ApiError::bad_request(format!("Invalid CRD YAML: {e}")))
     } else if let Some(val) = req.object {
         serde_json::from_value::<T>(val)
-            .map_err(|e| ApiError::BadRequest(format!("Invalid CRD JSON: {e}")))
+            .map_err(|e| ApiError::bad_request(format!("Invalid CRD JSON: {e}")))
     } else {
-        Err(ApiError::BadRequest(
+        Err(ApiError::bad_request(
             "Request must provide either 'yaml' or 'object'".to_string(),
         ))
     }
@@ -288,7 +289,7 @@ fn validate_crd_name(meta: &mut ObjectMeta, expected: Option<&str>) -> Result<St
         if let Some(actual) = meta.name.as_deref()
             && actual != exp
         {
-            return Err(ApiError::BadRequest(format!(
+            return Err(ApiError::bad_request(format!(
                 "metadata.name '{actual}' does not match URL path '{exp}'"
             )));
         }
@@ -299,10 +300,10 @@ fn validate_crd_name(meta: &mut ObjectMeta, expected: Option<&str>) -> Result<St
         .name
         .clone()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| ApiError::BadRequest("metadata.name is required".to_string()))?;
+        .ok_or_else(|| ApiError::bad_request("metadata.name is required".to_string()))?;
 
     if !is_valid_dns_label(&name) {
-        return Err(ApiError::BadRequest(format!(
+        return Err(ApiError::bad_request(format!(
             "metadata.name '{name}' must be a valid DNS-1123 label"
         )));
     }
@@ -312,11 +313,11 @@ fn validate_crd_name(meta: &mut ObjectMeta, expected: Option<&str>) -> Result<St
 fn ensure_not_gitops(meta: &ObjectMeta) -> Result<(), ApiError> {
     if let Some(info) = detect_gitops_manager(meta) {
         let mgr = match info.manager {
-            Some(keto_crds::GitOpsManager::Flux) => "Flux",
-            Some(keto_crds::GitOpsManager::ArgoCd) => "ArgoCD",
+            Some(keto_core::GitOpsManager::Flux) => "Flux",
+            Some(keto_core::GitOpsManager::ArgoCd) => "ArgoCD",
             None => "GitOps",
         };
-        return Err(ApiError::Conflict(format!(
+        return Err(ApiError::conflict(format!(
             "Resource is GitOps-managed by {mgr} and protected from UI edits ({})",
             info.reason.unwrap_or_default()
         )));
@@ -331,8 +332,8 @@ fn serialize_crd_dto<T: Serialize>(
     default_ns: &str,
 ) -> Result<CrdEntryDto, ApiError> {
     let gitops = detect_gitops_manager(meta).unwrap_or_else(GitOpsInfo::unmanaged);
-    let raw_yaml = serde_yaml_ng::to_string(obj).map_err(|e| ApiError::Internal(e.to_string()))?;
-    let object = serde_json::to_value(obj).map_err(|e| ApiError::Internal(e.to_string()))?;
+    let raw_yaml = serde_yaml_ng::to_string(obj).map_err(ApiError::internal)?;
+    let object = serde_json::to_value(obj).map_err(ApiError::internal)?;
     Ok(CrdEntryDto {
         kind: kind.to_string(),
         name: meta.name.clone().unwrap_or_default(),

@@ -3,10 +3,10 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "keto.fullname" . }}-workspaces-default-deny-ingress
-  namespace: {{ .Values.namespaces.workspaces }}
+  name: {{ include "app.fullname" . }}-workspaces-default-deny-ingress
+  namespace: {{ include "app.workspacesNamespace" . }}
   labels:
-    {{- include "keto.labels" . | nindent 4 }}
+    {{- include "app.labels" . | nindent 4 }}
 spec:
   podSelector: {}
   policyTypes:

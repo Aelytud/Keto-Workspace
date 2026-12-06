@@ -1,103 +1,13 @@
+{{- /* The Kubernetes namespaces come from `namespaces.*` so RBAC and config never drift apart. */ -}}
+{{- $k8s := dict "kubernetes" (dict "system_namespace" (include "app.systemNamespace" .) "workspaces_namespace" (include "app.workspacesNamespace" .)) -}}
+{{- $config := mustMergeOverwrite (deepCopy .Values.config) $k8s -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "keto.fullname" . }}-config
-  namespace: {{ include "keto.systemNamespace" . }}
+  name: {{ include "app.fullname" . }}-config
+  namespace: {{ include "app.systemNamespace" . }}
   labels:
-    {{- include "keto.labels" . | nindent 4 }}
+    {{- include "app.labels" . | nindent 4 }}
 data:
-  config.yaml: |
-    logFormat: {{ .Values.logging.format | quote }}
-    logLevel: {{ .Values.logging.level | quote }}
-    systemNamespace: {{ include "keto.systemNamespace" . | quote }}
-    workspacesNamespace: {{ .Values.namespaces.workspaces | quote }}
-    auth:
-      mode: {{ .Values.auth.mode | quote }}
-      adminGroups:
-        {{- range .Values.auth.adminGroups }}
-        - {{ . | quote }}
-        {{- end }}
-      sessionCookieName: {{ .Values.auth.sessionCookieName | quote }}
-      sessionTtlSecs: {{ .Values.auth.sessionTtlSecs }}
-      cookieSecure: {{ .Values.auth.cookieSecure }}
-      {{- if .Values.auth.cookieDomain }}
-      cookieDomain: {{ .Values.auth.cookieDomain | quote }}
-      {{- end }}
-      trustedProxy:
-        trustedCidrs:
-          {{- range .Values.auth.trustedProxy.trustedCidrs }}
-          - {{ . | quote }}
-          {{- end }}
-        {{- if .Values.auth.trustedProxy.sharedSecretHeader }}
-        sharedSecretHeader: {{ .Values.auth.trustedProxy.sharedSecretHeader | quote }}
-        {{- end }}
-        usernameHeader: {{ .Values.auth.trustedProxy.usernameHeader | quote }}
-        uidHeader: {{ .Values.auth.trustedProxy.uidHeader | quote }}
-        emailHeader: {{ .Values.auth.trustedProxy.emailHeader | quote }}
-        groupsHeader: {{ .Values.auth.trustedProxy.groupsHeader | quote }}
-        groupsSeparator: {{ .Values.auth.trustedProxy.groupsSeparator | quote }}
-      oidc:
-        issuerUrl: {{ .Values.auth.oidc.issuerUrl | quote }}
-        clientId: {{ .Values.auth.oidc.clientId | quote }}
-        redirectUrl: {{ .Values.auth.oidc.redirectUrl | quote }}
-        scopes:
-          {{- range .Values.auth.oidc.scopes }}
-          - {{ . | quote }}
-          {{- end }}
-        groupsClaim: {{ .Values.auth.oidc.groupsClaim | quote }}
-        postLoginRedirect: {{ .Values.auth.oidc.postLoginRedirect | quote }}
-    operator:
-      metricsBind: "0.0.0.0:9091"
-      reconcileIntervalSecs: {{ .Values.operator.reconcileIntervalSecs }}
-      prepullEnabled: {{ .Values.operator.prepull.enabled }}
-      prepullPauseImage: {{ .Values.operator.prepull.pauseImage | quote }}
-      leaderElection:
-        enabled: {{ .Values.operator.leaderElection.enabled }}
-        leaseName: {{ .Values.operator.leaderElection.leaseName | quote }}
-        leaseDurationSecs: {{ .Values.operator.leaderElection.leaseDurationSecs }}
-        renewIntervalSecs: {{ .Values.operator.leaderElection.renewIntervalSecs }}
-      webrtc:
-        enabled: {{ .Values.webrtc.enabled }}
-        {{- if .Values.webrtc.turnServer }}
-        turnServer: {{ .Values.webrtc.turnServer | quote }}
-        {{- else if and .Values.webrtc.enabled .Values.webrtc.coturn.enabled }}
-        turnServer: {{ printf "%s-coturn.%s.svc.cluster.local" (include "keto.fullname" .) (include "keto.systemNamespace" .) | quote }}
-        {{- end }}
-        turnPort: {{ .Values.webrtc.turnPort }}
-        turnProtocol: {{ .Values.webrtc.turnProtocol | quote }}
-        {{- if .Values.webrtc.turnUsername }}
-        turnUsername: {{ .Values.webrtc.turnUsername | quote }}
-        {{- end }}
-    server:
-      bindAddr: "0.0.0.0:{{ .Values.server.port }}"
-      publicBaseUrl: {{ .Values.routing.publicBaseUrl | quote }}
-      proxyPublicBaseUrl: {{ .Values.routing.proxyPublicBaseUrl | quote }}
-      streamRoutingMode: {{ .Values.routing.mode | quote }}
-      streamBaseDomain: {{ .Values.routing.streamBaseDomain | quote }}
-      streamScheme: {{ .Values.routing.streamScheme | quote }}
-      corsOrigins:
-        {{- range .Values.server.corsOrigins }}
-        - {{ . | quote }}
-        {{- end }}
-    proxy:
-      bindAddr: "0.0.0.0:{{ .Values.proxy.port }}"
-      metricsBind: "0.0.0.0:{{ .Values.proxy.metricsPort }}"
-      routingMode: "both"
-      streamBaseDomain: {{ .Values.routing.streamBaseDomain | quote }}
-      activityFlushIntervalSecs: {{ .Values.proxy.activityFlushIntervalSecs }}
-{{- if not .Values.auth.existingSecret }}
----
-apiVersion: v1
-kind: Secret
-metadata:
-  name: {{ include "keto.secretName" . }}
-  namespace: {{ include "keto.systemNamespace" . }}
-  labels:
-    {{- include "keto.labels" . | nindent 4 }}
-type: Opaque
-stringData:
-  KETO_SESSION_SECRET: {{ .Values.auth.sessionSecret | quote }}
-  KETO_OIDC_CLIENT_SECRET: {{ .Values.auth.oidc.clientSecret | quote }}
-  KETO_PROXY_SHARED_SECRET: {{ .Values.auth.trustedProxy.sharedSecretValue | quote }}
-  KETO_WEBRTC_TURN_SHARED_SECRET: {{ .Values.webrtc.turnSharedSecret | quote }}
-{{- end }}
+  keto.yaml: |
+    {{- toYaml $config | nindent 4 }}

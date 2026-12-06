@@ -1,59 +1,125 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["namespaces", "images", "routing", "auth", "operator", "server", "proxy", "web"],
+  "required": [
+    "image",
+    "webImage",
+    "config",
+    "secrets",
+    "server",
+    "web"
+  ],
   "properties": {
-    "namespaces": {
+    "nameOverride": {
+      "type": "string"
+    },
+    "fullnameOverride": {
+      "type": "string"
+    },
+    "image": {
+      "$ref": "#/definitions/image"
+    },
+    "webImage": {
+      "$ref": "#/definitions/image"
+    },
+    "imagePullSecrets": {
+      "type": "array"
+    },
+    "config": {
       "type": "object",
-      "required": ["system", "workspaces"],
+      "description": "Application config file (snake_case). Validated by the app itself at startup; schema: docs/keto.schema.json"
+    },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
       "properties": {
-        "createSystem": { "type": "boolean" },
-        "system": { "type": "string", "minLength": 1 },
-        "createWorkspaces": { "type": "boolean" },
-        "workspaces": { "type": "string", "minLength": 1 }
+        "existingSecret": {
+          "type": "string"
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
       }
     },
-    "routing": {
-      "type": "object",
-      "required": ["mode", "publicBaseUrl", "streamBaseDomain"],
-      "properties": {
-        "mode": { "type": "string", "enum": ["subdomain", "path"] },
-        "publicBaseUrl": { "type": "string", "minLength": 1 },
-        "proxyPublicBaseUrl": { "type": "string" },
-        "streamBaseDomain": { "type": "string", "minLength": 1 },
-        "streamScheme": { "type": "string", "enum": ["http", "https"] }
-      }
-    },
-    "auth": {
-      "type": "object",
-      "required": ["mode"],
-      "properties": {
-        "mode": { "type": "string", "enum": ["trusted-proxy", "oidc"] },
-        "adminGroups": { "type": "array", "items": { "type": "string" } }
-      }
-    },
-    "operator": {
-      "type": "object",
-      "properties": {
-        "replicas": { "type": "integer", "minimum": 1 }
-      }
+    "extraEnv": {
+      "type": "array"
     },
     "server": {
-      "type": "object",
-      "properties": {
-        "replicas": { "type": "integer", "minimum": 1 }
-      }
-    },
-    "proxy": {
-      "type": "object",
-      "properties": {
-        "replicas": { "type": "integer", "minimum": 1 }
-      }
+      "$ref": "#/definitions/workload"
     },
     "web": {
+      "$ref": "#/definitions/workload"
+    },
+    "serviceAccount": {
+      "type": "object"
+    },
+    "ingress": {
+      "type": "object"
+    },
+    "gatewayApi": {
+      "type": "object"
+    },
+    "metrics": {
+      "type": "object"
+    },
+    "operator": {
+      "$ref": "#/definitions/workload"
+    },
+    "proxy": {
+      "$ref": "#/definitions/workload"
+    },
+    "namespaces": {
+      "type": "object"
+    },
+    "coturn": {
+      "type": "object"
+    }
+  },
+  "definitions": {
+    "image": {
+      "type": "object",
+      "required": [
+        "repository"
+      ],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tag": {
+          "type": "string"
+        },
+        "pullPolicy": {
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        }
+      }
+    },
+    "workload": {
       "type": "object",
       "properties": {
-        "replicas": { "type": "integer", "minimum": 1 }
+        "replicas": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "resources": {
+          "type": "object"
+        },
+        "nodeSelector": {
+          "type": "object"
+        },
+        "tolerations": {
+          "type": "array"
+        },
+        "affinity": {
+          "type": "object"
+        }
       }
     }
   }

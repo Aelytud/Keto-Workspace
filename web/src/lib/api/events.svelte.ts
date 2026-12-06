@@ -1,3 +1,4 @@
+import { api } from './client.js';
 import type { WorkspaceDto } from '../types/keto.js';
 
 export interface WorkspaceEventStream {
@@ -32,13 +33,9 @@ export function createWorkspaceEvents(
     const id = getWorkspaceId();
     if (!id) return;
 
-    const params = new URLSearchParams();
-    const share = getShareToken();
-    if (share) {
-      params.set('share', share);
-    }
-    const qs = params.toString() ? `?${params.toString()}` : '';
-    const url = `/api/v1/workspaces/${encodeURIComponent(id)}/events${qs}`;
+    const url = api.url(`/workspaces/${encodeURIComponent(id)}/events`, {
+      share: getShareToken() || undefined
+    });
 
     const es = new EventSource(url, { withCredentials: true });
     source = es;

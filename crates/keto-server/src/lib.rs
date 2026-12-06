@@ -1,5 +1,4 @@
 pub mod capacity;
-pub mod config;
 pub mod quota;
 pub mod routes;
 pub mod selkies;
@@ -9,12 +8,11 @@ pub use capacity::{
     ClusterCapacity, GpuSummary, NodeCapacity, TemplateAvailability, TemplateAvailabilityStatus,
     compute_cluster_capacity, compute_template_availability,
 };
-pub use config::{ServerConfig, StreamRoutingMode};
 pub use quota::{
     QuotaError, QuotaSummary, QuotaUsage, ResolvedQuota, check_launch_quota, evaluate_quota_usage,
     resolve_effective_quota,
 };
-pub use routes::{ServerState, build_router, run_server};
+pub use routes::{ServerState, router};
 pub use selkies::SelkiesTokenClient;
 pub use store::{ControlPlaneStore, InMemoryControlPlaneStore, KubeControlPlaneStore, StoreError};
 
@@ -28,25 +26,39 @@ mod tests {
     };
     use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-    use keto_auth::Principal;
-    use keto_crds::{
+    use keto_core::{
         AccessSpec, ContainerSpec, DesiredState, GpuSpec, LifecycleSpec, PersistenceMode,
         PersistenceSpec, QuotaLimits, QuotaScope, QuotaScopeType, ResourceQuantities, SelkiesSpec,
         Workspace, WorkspaceOwner, WorkspacePhase, WorkspaceQuota, WorkspaceQuotaSpec,
         WorkspaceResourcesSpec, WorkspaceSpec, WorkspaceStatus, WorkspaceTemplate,
         WorkspaceTemplateSpec,
     };
+    use kronos_auth::Principal;
 
     use super::*;
 
+    /// Forward-auth principal; the `admins` group maps to the `admin` role.
+    fn principal(
+        subject: impl Into<String>,
+        username: impl Into<String>,
+        groups: Vec<String>,
+    ) -> Principal {
+        let roles = BTreeMap::from([("admin".to_string(), vec!["admins".to_string()])]);
+        Principal::new(
+            subject,
+            username,
+            groups,
+            kronos_auth::AuthMethod::ForwardAuth,
+            &roles,
+        )
+    }
+
     fn test_principal(user: &str, groups: Vec<&str>) -> Principal {
-        Principal {
-            uid: format!("uid-{user}"),
-            username: user.to_string(),
-            email: None,
-            groups: groups.into_iter().map(ToString::to_string).collect(),
-            is_admin: false,
-        }
+        principal(
+            format!("uid-{user}"),
+            user.to_string(),
+            groups.into_iter().map(ToString::to_string).collect(),
+        )
     }
 
     fn test_template(
@@ -74,7 +86,7 @@ mod tests {
                     command: vec![],
                     args: vec![],
                     env: vec![],
-                    security: Default::default(),
+                    security: keto_core::ContainerSecuritySpec::default(),
                 },
                 selkies: SelkiesSpec::default(),
                 persistence: PersistenceSpec {
@@ -172,7 +184,7 @@ mod tests {
             spec: WorkspaceSpec {
                 template_ref: "gpu-ws".to_string(),
                 owner: WorkspaceOwner {
-                    uid: bob.uid.clone(),
+                    uid: bob.subject.clone(),
                     username: bob.username.clone(),
                 },
                 desired_state: DesiredState::Running,

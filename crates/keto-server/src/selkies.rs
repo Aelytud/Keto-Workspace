@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use keto_crds::{ShareGrant, ShareRole};
+use keto_core::{ShareGrant, ShareRole};
 use serde::Serialize;
 use tracing::warn;
 

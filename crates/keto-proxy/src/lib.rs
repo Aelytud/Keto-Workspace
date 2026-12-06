@@ -1,7 +1,6 @@
 pub mod activity;
 pub mod authz;
 pub mod cache;
-pub mod config;
 pub mod proxy;
 pub mod routing;
 
@@ -13,10 +12,7 @@ pub use cache::{
     CachedWorkspace, InMemoryWorkspaceCache, KubeWorkspaceCache, UpstreamCredentials,
     WorkspaceLookup,
 };
-pub use config::{ProxyConfig, RoutingMode};
-pub use proxy::{
-    ProxyState, build_ops_router, build_proxy_router, run_proxy, sanitize_upstream_headers,
-};
+pub use proxy::{ProxyState, build_proxy_router, run_proxy, sanitize_upstream_headers};
 pub use routing::{MatchedRoutingMode, RouteTarget, extract_share_token, extract_target};
 
 #[cfg(test)]
@@ -24,13 +20,30 @@ mod tests {
     use axum::http::{HeaderMap, Uri};
     use chrono::{Duration, Utc};
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-    use keto_auth::Principal;
-    use keto_crds::{
-        DesiredState, ShareGrant, ShareRole, Workspace, WorkspaceOwner, WorkspacePhase,
-        WorkspaceSpec, WorkspaceStatus,
+    use keto_core::{
+        DesiredState, ProxyRoutingMode, ShareGrant, ShareRole, Workspace, WorkspaceOwner,
+        WorkspacePhase, WorkspaceSpec, WorkspaceStatus,
     };
+    use kronos_auth::Principal;
 
     use super::*;
+
+    /// Forward-auth principal; the `admins` group maps to the `admin` role.
+    fn principal(
+        subject: impl Into<String>,
+        username: impl Into<String>,
+        groups: Vec<String>,
+    ) -> Principal {
+        let roles =
+            std::collections::BTreeMap::from([("admin".to_string(), vec!["admins".to_string()])]);
+        Principal::new(
+            subject,
+            username,
+            groups,
+            kronos_auth::AuthMethod::ForwardAuth,
+            &roles,
+        )
+    }
 
     fn ready_workspace(owner: &str, uid: &str) -> Workspace {
         Workspace {
@@ -67,7 +80,8 @@ mod tests {
         );
         let uri: Uri = "/vnc/index.html?autoconnect=1".parse().unwrap();
 
-        let target = extract_target(RoutingMode::Both, "ws.keto.local", &headers, &uri).unwrap();
+        let target =
+            extract_target(ProxyRoutingMode::Both, "ws.keto.local", &headers, &uri).unwrap();
         assert_eq!(
             target,
             RouteTarget::Workspace {
@@ -81,7 +95,7 @@ mod tests {
         let uri_no_slash: Uri = "/s/ws-alice-desktop-a1b2".parse().unwrap();
         assert_eq!(
             extract_target(
-                RoutingMode::Path,
+                ProxyRoutingMode::Path,
                 "ws.keto.local",
                 &path_headers,
                 &uri_no_slash
@@ -95,7 +109,12 @@ mod tests {
             .parse()
             .unwrap();
         assert_eq!(
-            extract_target(RoutingMode::Path, "ws.keto.local", &path_headers, &uri_path),
+            extract_target(
+                ProxyRoutingMode::Path,
+                "ws.keto.local",
+                &path_headers,
+                &uri_path
+            ),
             Some(RouteTarget::Workspace {
                 workspace_id: "ws-alice-desktop-a1b2".to_string(),
                 upstream_path_and_query: "/websockify?token=abc".to_string(),
@@ -105,7 +124,15 @@ mod tests {
 
         // SSRF / path-traversal style ID rejected
         let evil: Uri = "/s/..%2Fevil/foo".parse().unwrap();
-        assert!(extract_target(RoutingMode::Both, "ws.keto.local", &path_headers, &evil).is_none());
+        assert!(
+            extract_target(
+                ProxyRoutingMode::Both,
+                "ws.keto.local",
+                &path_headers,
+                &evil
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -129,39 +156,25 @@ mod tests {
             allowed_users: vec![],
         });
 
-        let alice = Principal {
-            uid: "u-alice".to_string(),
-            username: "alice".to_string(),
-            email: None,
-            groups: vec![],
-            is_admin: false,
-        };
+        let alice = principal("u-alice".to_string(), "alice".to_string(), vec![]);
         assert_eq!(
             authorize_access(&alice, &ws, None, now).unwrap(),
             AccessGrant::Owner
         );
 
         // Admin without ownership or share is STILL forbidden
-        let evil_admin = Principal {
-            uid: "u-admin".to_string(),
-            username: "admin".to_string(),
-            email: None,
-            groups: vec!["admins".to_string()],
-            is_admin: true,
-        };
+        let evil_admin = principal(
+            "u-admin".to_string(),
+            "admin".to_string(),
+            vec!["admins".to_string()],
+        );
         assert!(matches!(
             authorize_access(&evil_admin, &ws, None, now),
             Err(AuthzError::Forbidden(_, _))
         ));
 
         // Valid share works
-        let bob = Principal {
-            uid: "u-bob".to_string(),
-            username: "bob".to_string(),
-            email: None,
-            groups: vec![],
-            is_admin: false,
-        };
+        let bob = principal("u-bob".to_string(), "bob".to_string(), vec![]);
         assert_eq!(
             authorize_access(&bob, &ws, Some("shr-valid"), now).unwrap(),
             AccessGrant::Shared {

@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::too_many_lines)]
+
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -6,33 +8,26 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-use keto_auth::{AuthConfig, AuthMode, Authenticator, TrustedProxyConfig};
-use keto_crds::{
+use keto_core::Config;
+use keto_core::{
     AccessSpec, ContainerSpec, LifecycleSpec, PersistenceMode, PersistenceSpec, QuotaLimits,
     QuotaScope, QuotaScopeType, ResourceQuantities, WorkspaceNetworkPolicy,
     WorkspaceNetworkPolicySpec, WorkspaceQuota, WorkspaceQuotaSpec, WorkspaceResourcesSpec,
     WorkspaceTemplate, WorkspaceTemplateSpec,
 };
-use keto_server::{
-    ControlPlaneStore, InMemoryControlPlaneStore, ServerConfig, ServerState, build_router,
-};
+use keto_server::{ControlPlaneStore, InMemoryControlPlaneStore, ServerState};
+use kronos_auth::Auth;
 use tower::ServiceExt;
 
 async fn setup_app() -> (axum::Router, InMemoryControlPlaneStore) {
-    let auth_cfg = AuthConfig {
-        mode: AuthMode::TrustedProxy,
-        admin_groups: vec!["admins".to_string()],
-        trusted_proxy: TrustedProxyConfig {
-            trusted_cidrs: vec!["127.0.0.1/32".to_string()],
-            ..TrustedProxyConfig::default()
-        },
-        ..AuthConfig::default()
-    };
-    let authenticator = Authenticator::from_config(&auth_cfg).unwrap();
-    let cfg = ServerConfig {
-        auth: auth_cfg,
-        ..ServerConfig::default()
-    };
+    let mut cfg = Config::default();
+    cfg.auth.roles = BTreeMap::from([("admin".to_string(), vec!["admins".to_string()])]);
+    cfg.auth.forward_auth.enabled = true;
+    cfg.auth.forward_auth.trusted_proxies = vec!["127.0.0.1/32".parse().unwrap()];
+    let auth = Auth::builder(cfg.auth.clone(), &cfg.server)
+        .build()
+        .unwrap();
+    let server = kronos_http::Server::new(cfg.server.clone());
 
     let store = InMemoryControlPlaneStore::new();
 
@@ -99,14 +94,13 @@ async fn setup_app() -> (axum::Router, InMemoryControlPlaneStore) {
         .unwrap();
 
     let state = ServerState::new(
-        cfg,
-        authenticator,
+        Arc::new(cfg),
         Arc::new(store.clone()),
         keto_server::SelkiesTokenClient::new(),
-        None,
     );
 
-    (build_router(state), store)
+    // The production stack: Kronos middleware + auth + Keto routes.
+    (server.app(auth.install(keto_server::router(state))), store)
 }
 
 fn sample_tpl(name: &str, persistent: bool, allow_reset: bool) -> WorkspaceTemplate {
@@ -130,9 +124,9 @@ fn sample_tpl(name: &str, persistent: bool, allow_reset: bool) -> WorkspaceTempl
                 command: vec![],
                 args: vec![],
                 env: vec![],
-                security: Default::default(),
+                security: keto_core::ContainerSecuritySpec::default(),
             },
-            selkies: Default::default(),
+            selkies: keto_core::SelkiesSpec::default(),
             persistence: PersistenceSpec {
                 mode: if persistent {
                     PersistenceMode::Persistent

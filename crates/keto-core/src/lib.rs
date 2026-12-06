@@ -1,3 +1,4 @@
+pub mod config;
 pub mod constants;
 pub mod export;
 pub mod network_policy;
@@ -6,6 +7,10 @@ pub mod quota;
 pub mod template;
 pub mod workspace;
 
+pub use config::{
+    Config, KubernetesConfig, LeaderElectionConfig, OperatorConfig, ProxyConfig, ProxyRoutingMode,
+    StreamRoutingMode, StreamsConfig, WebRtcConfig,
+};
 pub use constants::{
     ANNOTATION_RESET_PVC, COMPONENT_PREPULL, COMPONENT_PROXY, COMPONENT_WORKSPACE,
     DEFAULT_SYSTEM_NAMESPACE, DEFAULT_WORKSPACES_NAMESPACE, FINALIZER_WORKSPACE, GitOpsInfo,

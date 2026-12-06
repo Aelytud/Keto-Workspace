@@ -1,13 +1,3 @@
-export type AuthMode = 'trusted-proxy' | 'oidc' | 'dev';
-
-export interface Principal {
-  uid: string;
-  username: string;
-  email?: string;
-  groups: string[];
-  isAdmin: boolean;
-}
-
 export interface QuotaLimits {
   maxConcurrentWorkspaces?: number;
   maxPersistentWorkspaces?: number;
@@ -37,9 +27,8 @@ export interface QuotaSummary {
   usage: QuotaUsage;
 }
 
-export interface MeResponse {
-  principal: Principal;
-  authMode: AuthMode;
+/** `GET /api/v1/quota`. The user itself comes from the Kronos session (`/api/v1/auth/me`). */
+export interface QuotaResponse {
   quota: QuotaSummary;
 }
 

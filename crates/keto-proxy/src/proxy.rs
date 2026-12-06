@@ -7,20 +7,19 @@ use axum::body::Body;
 use axum::extract::ws::{
     Message as AxumWsMsg, Utf8Bytes as AxumUtf8Bytes, WebSocket, WebSocketUpgrade,
 };
-use axum::extract::{ConnectInfo, FromRef, FromRequestParts, Request, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
 use axum::http::header::{self, HeaderName, HeaderValue};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::get;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use chrono::Utc;
 use futures::{SinkExt, StreamExt};
-use keto_auth::{AuthError, Authenticator};
+use keto_core::Config;
+use kronos_auth::Auth;
+use kronos_http::{ApiError, CancellationToken};
 use metrics::{Counter, counter};
-use metrics_exporter_prometheus::PrometheusHandle;
 use reqwest::Client as HttpClient;
-use tokio::sync::watch;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message as TungsteniteMsg;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -29,7 +28,6 @@ use tracing::{debug, info, warn};
 use crate::activity::{ActivityReporter, ActivityTracker};
 use crate::authz::{AuthzError, authorize_access};
 use crate::cache::{CachedWorkspace, UpstreamCredentials, WorkspaceLookup};
-use crate::config::ProxyConfig;
 use crate::routing::{MatchedRoutingMode, RouteTarget, extract_share_token, extract_target};
 
 const HOP_BY_HOP_HEADERS: &[&str] = &[
@@ -47,24 +45,18 @@ const HOP_BY_HOP_HEADERS: &[&str] = &[
 /// Shared application state for `keto-proxy`.
 #[derive(Clone)]
 pub struct ProxyState {
-    pub config: ProxyConfig,
-    pub authenticator: Authenticator,
+    pub config: Arc<Config>,
+    pub auth: Auth,
     pub lookup: Arc<dyn WorkspaceLookup>,
     pub activity: ActivityTracker,
     pub http_client: HttpClient,
 }
 
-impl FromRef<ProxyState> for Authenticator {
-    fn from_ref(state: &ProxyState) -> Self {
-        state.authenticator.clone()
-    }
-}
-
 impl ProxyState {
     /// Constructs a [`ProxyState`] with a custom `reqwest` client (disabling automatic redirects).
     pub fn new(
-        config: ProxyConfig,
-        authenticator: Authenticator,
+        config: Arc<Config>,
+        auth: Auth,
         lookup: Arc<dyn WorkspaceLookup>,
         activity: ActivityTracker,
     ) -> anyhow::Result<Self> {
@@ -75,7 +67,7 @@ impl ProxyState {
 
         Ok(Self {
             config,
-            authenticator,
+            auth,
             lookup,
             activity,
             http_client,
@@ -83,72 +75,38 @@ impl ProxyState {
     }
 }
 
-/// Builds the main Axum stream proxy router (HTTP + WebSocket fallback handler).
+/// Builds the stream proxy router (HTTP + WebSocket fallback handler).
 pub fn build_proxy_router(state: ProxyState) -> Router {
     Router::new().fallback(proxy_handler).with_state(state)
 }
 
-/// Builds the dedicated internal operations/metrics router (`/healthz`, `/readyz`, `/metrics`).
-pub fn build_ops_router(metrics_handle: PrometheusHandle) -> Router {
-    Router::new()
-        .route(
-            "/healthz",
-            get(|| async {
-                (
-                    StatusCode::OK,
-                    axum::Json(serde_json::json!({ "status": "ok" })),
-                )
-            }),
-        )
-        .route(
-            "/readyz",
-            get(|| async {
-                (
-                    StatusCode::OK,
-                    axum::Json(serde_json::json!({ "status": "ready" })),
-                )
-            }),
-        )
-        .route(
-            "/metrics",
-            get(|State(h): State<PrometheusHandle>| async move { h.render().into_response() }),
-        )
-        .with_state(metrics_handle)
-}
-
-/// Runs the stream proxy HTTP/WebSocket server, activity flush loop, and optional metrics server
-/// until `shutdown` signals termination, performing a final activity flush on exit.
+/// Runs the stream proxy listener (`proxy.bind`) and the activity flush loop until `shutdown`,
+/// then flushes activity one last time. Health and metrics are served by the admin listener.
 pub async fn run_proxy(
     state: ProxyState,
     reporter: Arc<dyn ActivityReporter>,
-    metrics_handle: Option<PrometheusHandle>,
-    shutdown: watch::Receiver<bool>,
+    shutdown: CancellationToken,
 ) -> anyhow::Result<()> {
-    let bind: SocketAddr = state.config.bind_addr.parse()?;
-    let metrics_bind: SocketAddr = state.config.metrics_bind.parse()?;
-    let flush_interval = Duration::from_secs(state.config.activity_flush_interval_secs.max(1));
+    let bind = state.config.proxy.bind;
+    let flush_interval =
+        Duration::from_secs(state.config.proxy.activity_flush_interval_secs.max(1));
     let flush_tracker = state.activity.clone();
     let final_flush_tracker = state.activity.clone();
 
     let app = build_proxy_router(state);
-    let listener = tokio::net::TcpListener::bind(bind).await?;
-    info!(%bind, "keto-proxy stream server listening");
+    let listener = tokio::net::TcpListener::bind(bind)
+        .await
+        .map_err(|e| anyhow::anyhow!("failed to bind proxy.bind {bind}: {e}"))?;
+    info!(%bind, "stream proxy listening");
 
-    let mut proxy_shutdown = shutdown.clone();
     let proxy_srv = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(async move {
-        while !*proxy_shutdown.borrow() {
-            if proxy_shutdown.changed().await.is_err() {
-                break;
-            }
-        }
-    });
+    .with_graceful_shutdown(shutdown.clone().cancelled_owned());
 
-    let mut flush_shutdown = shutdown.clone();
     let flush_reporter = reporter.clone();
+    let flush_shutdown = shutdown.clone();
     let flush_task = async move {
         let mut ticker = tokio::time::interval(flush_interval);
         loop {
@@ -156,35 +114,13 @@ pub async fn run_proxy(
                 _ = ticker.tick() => {
                     flush_tracker.flush_dirty(flush_reporter.as_ref()).await;
                 }
-                res = flush_shutdown.changed() => {
-                    if res.is_err() || *flush_shutdown.borrow() {
-                        break;
-                    }
-                }
+                () = flush_shutdown.cancelled() => break,
             }
         }
     };
 
-    if let Some(handle) = metrics_handle {
-        let ops_app = build_ops_router(handle);
-        let ops_listener = tokio::net::TcpListener::bind(metrics_bind).await?;
-        info!(%metrics_bind, "keto-proxy metrics server listening");
-        let mut ops_shutdown = shutdown;
-        let ops_srv = axum::serve(ops_listener, ops_app).with_graceful_shutdown(async move {
-            while !*ops_shutdown.borrow() {
-                if ops_shutdown.changed().await.is_err() {
-                    break;
-                }
-            }
-        });
-
-        let (proxy_res, ops_res, _) = tokio::join!(proxy_srv, ops_srv, flush_task);
-        proxy_res?;
-        ops_res?;
-    } else {
-        let (proxy_res, _) = tokio::join!(proxy_srv, flush_task);
-        proxy_res?;
-    }
+    let (proxy_res, ()) = tokio::join!(proxy_srv.into_future(), flush_task);
+    proxy_res?;
 
     final_flush_tracker.flush_dirty(reporter.as_ref()).await;
     Ok(())
@@ -199,17 +135,17 @@ async fn proxy_handler(State(state): State<ProxyState>, req: Request) -> Respons
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ci| ci.0.ip());
 
-    let principal = match state
-        .authenticator
-        .authenticate_headers(peer_ip, &parts.headers)
-    {
-        Ok(p) => p,
+    let principal = match state.auth.authenticate(&parts.headers, peer_ip).await {
+        Ok(Some(p)) => p,
+        Ok(None) => {
+            return ApiError::unauthorized("sign in to access this workspace").into_response();
+        }
         Err(err) => return err.into_response(),
     };
 
     let target = match extract_target(
-        state.config.routing_mode,
-        &state.config.stream_base_domain,
+        state.config.proxy.routing_mode,
+        &state.config.streams.base_domain,
         &parts.headers,
         &parts.uri,
     ) {
@@ -218,13 +154,8 @@ async fn proxy_handler(State(state): State<ProxyState>, req: Request) -> Respons
         }
         Some(t) => t,
         None => {
-            return (
-                StatusCode::NOT_FOUND,
-                axum::Json(serde_json::json!({
-                    "error": "unknown_route",
-                    "message": "No workspace matched subdomain or /s/<workspace-id>/ route"
-                })),
-            )
+            return ApiError::new(StatusCode::NOT_FOUND, "unknown_route")
+                .detail("no workspace matched the subdomain or /s/<workspace-id>/ route")
                 .into_response();
         }
     };
@@ -239,13 +170,8 @@ async fn proxy_handler(State(state): State<ProxyState>, req: Request) -> Respons
     };
 
     let Some(cached) = state.lookup.get(&workspace_id).await else {
-        return (
-            StatusCode::NOT_FOUND,
-            axum::Json(serde_json::json!({
-                "error": "workspace_not_found",
-                "message": format!("Workspace '{workspace_id}' not found")
-            })),
-        )
+        return ApiError::new(StatusCode::NOT_FOUND, "workspace_not_found")
+            .detail(format!("workspace '{workspace_id}' not found"))
             .into_response();
     };
 
@@ -257,7 +183,7 @@ async fn proxy_handler(State(state): State<ProxyState>, req: Request) -> Respons
         Utc::now(),
     ) {
         counter!("keto_proxy_authz_denied_total").increment(1);
-        return authz_error_response(err);
+        return authz_error_response(&err);
     }
 
     let is_query_share = parts
@@ -281,8 +207,7 @@ async fn proxy_handler(State(state): State<ProxyState>, req: Request) -> Respons
             &upstream_ws_url,
             &parts.headers,
             &cached,
-            &state.config,
-            state.authenticator.session_cookie_name(),
+            &state.auth,
         ) {
             Ok(r) => r,
             Err(err) => {
@@ -336,16 +261,12 @@ async fn forward_http(
         .unwrap_or(reqwest::Method::GET);
 
     let mut upstream_req = state.http_client.request(method, &upstream_url);
-    let sanitized_headers = sanitize_upstream_headers(
-        req.headers(),
-        &cached.credentials,
-        &state.config,
-        state.authenticator.session_cookie_name(),
-    );
+    let sanitized_headers =
+        sanitize_upstream_headers(req.headers(), &cached.credentials, &state.auth);
     for (name, value) in &sanitized_headers {
         if let (Ok(rname), Ok(rval)) = (
-            reqwest::header::HeaderName::from_bytes(name.as_str().as_bytes()),
-            reqwest::header::HeaderValue::from_bytes(value.as_bytes()),
+            HeaderName::from_bytes(name.as_str().as_bytes()),
+            HeaderValue::from_bytes(value.as_bytes()),
         ) {
             upstream_req = upstream_req.header(rname, rval);
         }
@@ -396,33 +317,25 @@ fn build_upstream_ws_request(
     upstream_ws_url: &str,
     inbound_headers: &HeaderMap,
     cached: &CachedWorkspace,
-    config: &ProxyConfig,
-    session_cookie_name: &str,
+    auth: &Auth,
 ) -> anyhow::Result<tokio_tungstenite::tungstenite::http::Request<()>> {
     let mut ws_req = upstream_ws_url.into_client_request()?;
-    let sanitized = sanitize_upstream_headers(
-        inbound_headers,
-        &cached.credentials,
-        config,
-        session_cookie_name,
-    );
+    let sanitized = sanitize_upstream_headers(inbound_headers, &cached.credentials, auth);
 
     for (name, value) in &sanitized {
         if let (Ok(tname), Ok(tval)) = (
-            tokio_tungstenite::tungstenite::http::HeaderName::from_bytes(name.as_str().as_bytes()),
-            tokio_tungstenite::tungstenite::http::HeaderValue::from_bytes(value.as_bytes()),
+            HeaderName::from_bytes(name.as_str().as_bytes()),
+            HeaderValue::from_bytes(value.as_bytes()),
         ) {
             ws_req.headers_mut().insert(tname, tval);
         }
     }
     if let Some(proto) = inbound_headers.get(header::SEC_WEBSOCKET_PROTOCOL)
-        && let Ok(tval) =
-            tokio_tungstenite::tungstenite::http::HeaderValue::from_bytes(proto.as_bytes())
+        && let Ok(tval) = HeaderValue::from_bytes(proto.as_bytes())
     {
-        ws_req.headers_mut().insert(
-            tokio_tungstenite::tungstenite::http::header::SEC_WEBSOCKET_PROTOCOL,
-            tval,
-        );
+        ws_req
+            .headers_mut()
+            .insert(header::SEC_WEBSOCKET_PROTOCOL, tval);
     }
 
     Ok(ws_req)
@@ -447,12 +360,11 @@ async fn tunnel_websocket(
                 Err(err) => return Err(anyhow::anyhow!("client ws read error: {err}")),
             };
             in_bytes.increment(axum_msg_len(&msg) as u64);
-            if let Some(converted) = axum_to_tungstenite(msg) {
-                let is_close = matches!(converted, TungsteniteMsg::Close(_));
-                upstream_tx.send(converted).await?;
-                if is_close {
-                    break;
-                }
+            let converted = axum_to_tungstenite(msg);
+            let is_close = matches!(converted, TungsteniteMsg::Close(_));
+            upstream_tx.send(converted).await?;
+            if is_close {
+                break;
             }
         }
         Ok::<(), anyhow::Error>(())
@@ -508,13 +420,13 @@ fn tungstenite_msg_len(msg: &TungsteniteMsg) -> usize {
     }
 }
 
-fn axum_to_tungstenite(msg: AxumWsMsg) -> Option<TungsteniteMsg> {
+fn axum_to_tungstenite(msg: AxumWsMsg) -> TungsteniteMsg {
     match msg {
-        AxumWsMsg::Text(t) => Some(TungsteniteMsg::Text(t.as_str().into())),
-        AxumWsMsg::Binary(b) => Some(TungsteniteMsg::Binary(b)),
-        AxumWsMsg::Ping(p) => Some(TungsteniteMsg::Ping(p)),
-        AxumWsMsg::Pong(p) => Some(TungsteniteMsg::Pong(p)),
-        AxumWsMsg::Close(_) => Some(TungsteniteMsg::Close(None)),
+        AxumWsMsg::Text(t) => TungsteniteMsg::Text(t.as_str().into()),
+        AxumWsMsg::Binary(b) => TungsteniteMsg::Binary(b),
+        AxumWsMsg::Ping(p) => TungsteniteMsg::Ping(p),
+        AxumWsMsg::Pong(p) => TungsteniteMsg::Pong(p),
+        AxumWsMsg::Close(_) => TungsteniteMsg::Close(None),
     }
 }
 
@@ -529,38 +441,25 @@ fn tungstenite_to_axum(msg: TungsteniteMsg) -> Option<AxumWsMsg> {
     }
 }
 
-/// Strips hop-by-hop headers, inbound user identity headers, and Keto auth cookies,
+/// Strips hop-by-hop headers, identity headers, Kronos auth cookies and share credentials,
 /// then injects only the per-session upstream credential.
 #[must_use]
 pub fn sanitize_upstream_headers(
     inbound: &HeaderMap,
     credentials: &UpstreamCredentials,
-    config: &ProxyConfig,
-    session_cookie_name: &str,
+    auth: &Auth,
 ) -> HeaderMap {
     let mut out = HeaderMap::new();
-
-    let tp = &config.auth.trusted_proxy;
-    let strip_headers = [
-        tp.username_header.to_ascii_lowercase(),
-        tp.uid_header.to_ascii_lowercase(),
-        tp.email_header.to_ascii_lowercase(),
-        tp.groups_header.to_ascii_lowercase(),
-        tp.shared_secret_header
-            .as_deref()
-            .unwrap_or("")
-            .to_ascii_lowercase(),
-    ];
+    let identity_headers = auth.identity_headers();
 
     for (name, value) in inbound {
         let lower = name.as_str().to_ascii_lowercase();
         if HOP_BY_HOP_HEADERS.contains(&lower.as_str())
             || lower == "host"
-            || lower == "authorization"
             || lower == "x-keto-share"
             || lower.starts_with("x-authentik-")
             || lower.starts_with("sec-websocket-")
-            || (!lower.is_empty() && strip_headers.contains(&lower))
+            || identity_headers.contains(&lower)
         {
             continue;
         }
@@ -573,9 +472,8 @@ pub fn sanitize_upstream_headers(
                     .filter(|pair| {
                         let key = pair.split('=').next().unwrap_or("").trim();
                         !key.is_empty()
-                            && key != session_cookie_name
+                            && !auth.is_auth_cookie(key)
                             && !key.starts_with("keto_share_")
-                            && key != "keto_oidc_tx"
                     })
                     .collect();
                 if !filtered.is_empty()
@@ -600,30 +498,14 @@ pub fn sanitize_upstream_headers(
     out
 }
 
-fn authz_error_response(err: AuthzError) -> Response {
-    match err {
-        AuthzError::WorkspaceNotReady(_, phase) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(serde_json::json!({
-                "error": "workspace_not_ready",
-                "phase": phase,
-                "message": err.to_string(),
-            })),
-        )
-            .into_response(),
-        AuthzError::Forbidden(_, _) | AuthzError::ShareExpired(_) => (
-            StatusCode::FORBIDDEN,
-            axum::Json(serde_json::json!({
-                "error": "forbidden",
-                "message": err.to_string(),
-            })),
-        )
-            .into_response(),
-    }
-}
-
-/// Ensures [`AuthError`] remains cleanly importable when proxy exposes error responses.
-#[allow(dead_code)]
-fn _auth_err_check(e: AuthError) -> Response {
-    e.into_response()
+fn authz_error_response(err: &AuthzError) -> Response {
+    let api = match err {
+        AuthzError::WorkspaceNotReady(..) => {
+            ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "workspace_not_ready")
+        }
+        AuthzError::Forbidden(..) | AuthzError::ShareExpired(_) => {
+            ApiError::new(StatusCode::FORBIDDEN, "forbidden")
+        }
+    };
+    api.detail(err.to_string()).into_response()
 }

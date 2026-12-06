@@ -14,7 +14,7 @@ use k8s_openapi::api::networking::v1::{
 use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{LabelSelector, ObjectMeta};
 use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
-use keto_crds::{
+use keto_core::{
     COMPONENT_PREPULL, COMPONENT_PROXY, COMPONENT_WORKSPACE, LABEL_K8S_COMPONENT, LABEL_K8S_NAME,
     LABEL_K8S_NAMESPACE_NAME, LABEL_K8S_PART_OF, LABEL_MANAGED_BY, LABEL_OWNER, LABEL_OWNER_UID,
     LABEL_TEMPLATE, LABEL_WORKSPACE, LABEL_WORKSPACE_NAMESPACE, MANAGED_BY_OPERATOR,
@@ -23,7 +23,7 @@ use keto_crds::{
 };
 use rand::Rng;
 
-use crate::config::WebRtcConfig;
+use keto_core::WebRtcConfig;
 
 const DISALLOWED_CAPABILITIES: &[&str] = &[
     "ALL",
@@ -512,7 +512,7 @@ fn secret_env_var(env_name: &str, secret_name: &str, key: &str) -> EnvVar {
     }
 }
 
-/// Builds the ClusterIP Service exposing port `selkies.port` for `keto-proxy`.
+/// Builds the `ClusterIP` Service exposing port `selkies.port` for `keto-proxy`.
 #[must_use]
 pub fn build_service(
     ws: &Workspace,
@@ -731,7 +731,7 @@ fn internet_egress_rules(blocked_cidrs: &[String]) -> Vec<NetworkPolicyEgressRul
     ]
 }
 
-/// Builds the node image prepuller DaemonSet for templates with `prepull: true`.
+/// Builds the node image prepuller `DaemonSet` for templates with `prepull: true`.
 #[must_use]
 pub fn build_prepull_daemonset(
     templates: &[WorkspaceTemplate],

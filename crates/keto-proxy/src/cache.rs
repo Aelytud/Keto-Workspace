@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use dashmap::DashMap;
 use futures::StreamExt;
 use k8s_openapi::api::core::v1::{Secret, Service};
-use keto_crds::{LABEL_WORKSPACE, Workspace};
+use keto_core::{LABEL_WORKSPACE, Workspace};
 use kube::runtime::reflector::{self, Store};
 use kube::runtime::{WatchStreamExt, watcher};
 use kube::{Api, Client};
@@ -170,8 +170,9 @@ impl WorkspaceLookup for KubeWorkspaceCache {
         let credentials = self
             .secrets
             .get(&sec_ref)
-            .map(|sec| parse_credentials(sec.as_ref()))
-            .unwrap_or(UpstreamCredentials::None);
+            .map_or(UpstreamCredentials::None, |sec| {
+                parse_credentials(sec.as_ref())
+            });
 
         Some(CachedWorkspace {
             workspace: ws,

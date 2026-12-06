@@ -10,7 +10,8 @@
     Select,
     Textarea
   } from '@aelytud/kronos-ui';
-  import { extractErrorMessage, ketoApi } from '../api/keto.js';
+  import { ketoApi } from '../api/keto.js';
+  import { errorMessage } from '@aelytud/kronos-ui';
   import type { CrdEntryDto, CrdKindParam } from '../types/keto.js';
 
   interface Props {
@@ -385,7 +386,7 @@
       open = false;
       onsaved?.();
     } catch (err) {
-      error = extractErrorMessage(err);
+      error = errorMessage(err);
     } finally {
       saving = false;
     }

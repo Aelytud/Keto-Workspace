@@ -1,5 +1,9 @@
 # Keto – Product & Domain Concept
 
+> **Historical design document.** Written before the Kronos platform migration: `keto-crds`/`keto-auth`
+> are now `keto-core`/`kronos-auth`, and the frontend is SvelteKit, not Nuxt. Current state:
+> [architecture.md](../architecture.md).
+
 ## 1. Vision & Scope
 
 **Keto** is a standalone, uncompromising open-source alternative to **Kasm Workspaces**, built from the ground up to be **100% Kubernetes-native** on top of **Selkies 2.x**.

@@ -3,7 +3,8 @@
   import { page } from '$app/state';
   import { Callout } from '@aelytud/kronos-ui';
   import { createWorkspaceEvents } from '$lib/api/events.svelte.js';
-  import { extractErrorMessage, ketoApi } from '$lib/api/keto.js';
+  import { ketoApi } from '$lib/api/keto.js';
+  import { errorMessage } from '@aelytud/kronos-ui';
   import BootOverlay from '$lib/components/BootOverlay.svelte';
   import ShareModal from '$lib/components/ShareModal.svelte';
   import StreamHud from '$lib/components/StreamHud.svelte';
@@ -35,7 +36,7 @@
     try {
       stream.setWorkspace(await ketoApi.extendWorkspace(stream.workspace.name));
     } catch (err) {
-      actionError = extractErrorMessage(err);
+      actionError = errorMessage(err);
     } finally {
       extending = false;
     }
@@ -49,7 +50,7 @@
       await ketoApi.stopWorkspace(stream.workspace.name);
       await goto('/workspaces');
     } catch (err) {
-      actionError = extractErrorMessage(err);
+      actionError = errorMessage(err);
     } finally {
       stopping = false;
     }
@@ -62,7 +63,7 @@
     try {
       stream.setWorkspace(await ketoApi.resetWorkspacePvc(stream.workspace.name));
     } catch (err) {
-      actionError = extractErrorMessage(err);
+      actionError = errorMessage(err);
     } finally {
       resetting = false;
     }

@@ -2,65 +2,50 @@
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
-  name: {{ include "keto.fullname" . }}-portal
-  namespace: {{ include "keto.systemNamespace" . }}
+  name: {{ include "app.fullname" . }}
+  namespace: {{ include "app.systemNamespace" . }}
   labels:
-    {{- include "keto.labels" . | nindent 4 }}
+    {{- include "app.labels" . | nindent 4 }}
 spec:
   {{- with .Values.gatewayApi.parentRefs }}
   parentRefs:
     {{- toYaml . | nindent 4 }}
   {{- end }}
   hostnames:
-    - {{ .Values.gatewayApi.portalHost | quote }}
+    - {{ .Values.gatewayApi.host | quote }}
   rules:
     - matches:
-        - path:
-            type: PathPrefix
-            value: /api/
-        - path:
-            type: PathPrefix
-            value: /auth/
+        - path: { type: PathPrefix, value: /api/ }
       backendRefs:
-        - name: {{ include "keto.fullname" . }}-server
-          port: {{ .Values.server.port }}
+        - { name: {{ include "app.fullname" . }}-server, port: 8080 }
     - matches:
-        - path:
-            type: PathPrefix
-            value: /s/
+        - path: { type: PathPrefix, value: /s/ }
       backendRefs:
-        - name: {{ include "keto.fullname" . }}-proxy
-          port: {{ .Values.proxy.port }}
+        - { name: {{ include "app.fullname" . }}-proxy, port: 8081 }
     - matches:
-        - path:
-            type: PathPrefix
-            value: /
+        - path: { type: PathPrefix, value: / }
       backendRefs:
-        - name: {{ include "keto.fullname" . }}-web
-          port: {{ .Values.web.port }}
-{{- if eq .Values.routing.mode "subdomain" }}
+        - { name: {{ include "app.fullname" . }}-web, port: 8080 }
+{{- with .Values.gatewayApi.streamHost }}
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
-  name: {{ include "keto.fullname" . }}-streams
-  namespace: {{ include "keto.systemNamespace" . }}
+  name: {{ include "app.fullname" $ }}-streams
+  namespace: {{ include "app.systemNamespace" $ }}
   labels:
-    {{- include "keto.labels" . | nindent 4 }}
+    {{- include "app.labels" $ | nindent 4 }}
 spec:
-  {{- with .Values.gatewayApi.parentRefs }}
+  {{- with $.Values.gatewayApi.parentRefs }}
   parentRefs:
     {{- toYaml . | nindent 4 }}
   {{- end }}
   hostnames:
-    - {{ .Values.gatewayApi.streamWildcardHost | quote }}
+    - {{ . | quote }}
   rules:
     - matches:
-        - path:
-            type: PathPrefix
-            value: /
+        - path: { type: PathPrefix, value: / }
       backendRefs:
-        - name: {{ include "keto.fullname" . }}-proxy
-          port: {{ .Values.proxy.port }}
+        - { name: {{ include "app.fullname" $ }}-proxy, port: 8081 }
 {{- end }}
 {{- end }}

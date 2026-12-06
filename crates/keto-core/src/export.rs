@@ -11,7 +11,7 @@ pub enum ExportError {
     Serialize(#[from] serde_yaml_ng::Error),
 }
 
-/// Returns all Keto CustomResourceDefinitions in deterministic order.
+/// Returns all Keto `CustomResourceDefinitions` in deterministic order.
 #[must_use]
 pub fn all_crds() -> Vec<CustomResourceDefinition> {
     vec![

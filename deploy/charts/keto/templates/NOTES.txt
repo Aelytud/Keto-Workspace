@@ -1,15 +1,10 @@
-Keto {{ .Chart.AppVersion }} has been deployed!
+Keto {{ .Chart.AppVersion }} deployed to {{ include "app.systemNamespace" . }} (workspaces: {{ include "app.workspacesNamespace" . }}).
 
-Control plane namespace : {{ include "keto.systemNamespace" . }}
-Workspaces namespace    : {{ .Values.namespaces.workspaces }}
-Routing mode            : {{ .Values.routing.mode }} ({{ .Values.routing.publicBaseUrl }})
-Auth mode               : {{ .Values.auth.mode }}
+  URL:     {{ dig "server" "public_url" "(config.server.public_url not set)" .Values.config }}
+  Config:  ConfigMap {{ include "app.fullname" . }}-config → /etc/keto/keto.yaml
+  Secrets: {{ if include "app.hasSecret" . }}Secret {{ include "app.secretName" . }} (env){{ else }}none – set secrets.existingSecret{{ end }}
+  CRDs:    crds/ (installed once by Helm; upgrade with `keto crds | kubectl apply --server-side -f -`)
 
-Next steps:
-  1. Apply example WorkspaceNetworkPolicies, WorkspaceQuotas, and WorkspaceTemplates:
-     kubectl apply -n {{ include "keto.systemNamespace" . }} -f examples/network-policies/
-     kubectl apply -n {{ include "keto.systemNamespace" . }} -f examples/quotas/
-     kubectl apply -n {{ include "keto.systemNamespace" . }} -f examples/templates/
-
-  2. Verify components are ready:
-     kubectl -n {{ include "keto.systemNamespace" . }} get pods
+  kubectl -n {{ include "app.systemNamespace" . }} rollout status deploy/{{ include "app.fullname" . }}-operator
+  kubectl -n {{ include "app.systemNamespace" . }} rollout status deploy/{{ include "app.fullname" . }}-server
+  kubectl -n {{ include "app.systemNamespace" . }} rollout status deploy/{{ include "app.fullname" . }}-proxy

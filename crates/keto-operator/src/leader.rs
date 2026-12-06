@@ -3,13 +3,13 @@ use std::time::Duration;
 use k8s_openapi::api::coordination::v1::{Lease, LeaseSpec};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{MicroTime, ObjectMeta};
 use k8s_openapi::jiff::Timestamp;
+use kronos_http::CancellationToken;
 use kube::Client;
 use kube::api::{Api, PostParams};
 use rand::Rng;
-use tokio::sync::watch;
 use tracing::{info, warn};
 
-use crate::config::LeaderElectionConfig;
+use keto_core::LeaderElectionConfig;
 
 /// Resolves a stable holder identity for leader election (`POD_NAME` / `HOSTNAME` or random fallback).
 #[must_use]
@@ -133,11 +133,11 @@ pub async fn wait_until_leader(
     namespace: &str,
     config: &LeaderElectionConfig,
     identity: &str,
-    shutdown: &mut watch::Receiver<bool>,
+    shutdown: &CancellationToken,
 ) -> bool {
     let retry_delay = Duration::from_secs(config.renew_interval_secs.max(2));
     loop {
-        if *shutdown.borrow() {
+        if shutdown.is_cancelled() {
             return false;
         }
         match try_acquire_or_renew(client, namespace, config, identity).await {
@@ -151,12 +151,8 @@ pub async fn wait_until_leader(
             }
         }
         tokio::select! {
-            _ = tokio::time::sleep(retry_delay) => {}
-            res = shutdown.changed() => {
-                if res.is_err() || *shutdown.borrow() {
-                    return false;
-                }
-            }
+            () = tokio::time::sleep(retry_delay) => {}
+            () = shutdown.cancelled() => return false,
         }
     }
 }
@@ -167,17 +163,13 @@ pub async fn renew_leader_loop(
     namespace: String,
     config: LeaderElectionConfig,
     identity: String,
-    mut shutdown: watch::Receiver<bool>,
+    shutdown: CancellationToken,
 ) {
     let interval = Duration::from_secs(config.renew_interval_secs.max(2));
     loop {
         tokio::select! {
-            _ = tokio::time::sleep(interval) => {}
-            res = shutdown.changed() => {
-                if res.is_err() || *shutdown.borrow() {
-                    return;
-                }
-            }
+            () = tokio::time::sleep(interval) => {}
+            () = shutdown.cancelled() => return,
         }
         match try_acquire_or_renew(&client, &namespace, &config, &identity).await {
             Ok(true) => {}

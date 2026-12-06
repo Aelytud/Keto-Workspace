@@ -2,64 +2,45 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ include "keto.fullname" . }}
-  namespace: {{ include "keto.systemNamespace" . }}
+  name: {{ include "app.fullname" . }}
+  namespace: {{ include "app.systemNamespace" . }}
   labels:
-    {{- include "keto.labels" . | nindent 4 }}
+    {{- include "app.labels" . | nindent 4 }}
   {{- with .Values.ingress.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
-  {{- if .Values.ingress.className }}
-  ingressClassName: {{ .Values.ingress.className | quote }}
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . | quote }}
   {{- end }}
   {{- with .Values.ingress.tls }}
   tls:
     {{- toYaml . | nindent 4 }}
   {{- end }}
   rules:
-    - host: {{ .Values.ingress.portalHost | quote }}
+    - host: {{ .Values.ingress.host | quote }}
       http:
         paths:
           - path: /api/
             pathType: Prefix
             backend:
-              service:
-                name: {{ include "keto.fullname" . }}-server
-                port:
-                  number: {{ .Values.server.port }}
-          - path: /auth/
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ include "keto.fullname" . }}-server
-                port:
-                  number: {{ .Values.server.port }}
+              service: { name: {{ include "app.fullname" . }}-server, port: { name: http } }
           - path: /s/
             pathType: Prefix
             backend:
-              service:
-                name: {{ include "keto.fullname" . }}-proxy
-                port:
-                  number: {{ .Values.proxy.port }}
+              service: { name: {{ include "app.fullname" . }}-proxy, port: { name: stream } }
           - path: /
             pathType: Prefix
             backend:
-              service:
-                name: {{ include "keto.fullname" . }}-web
-                port:
-                  number: {{ .Values.web.port }}
-    {{- if eq .Values.routing.mode "subdomain" }}
-    - host: {{ .Values.ingress.streamWildcardHost | quote }}
+              service: { name: {{ include "app.fullname" . }}-web, port: { name: http } }
+    {{- with .Values.ingress.streamHost }}
+    - host: {{ . | quote }}
       http:
         paths:
           - path: /
             pathType: Prefix
             backend:
-              service:
-                name: {{ include "keto.fullname" . }}-proxy
-                port:
-                  number: {{ .Values.proxy.port }}
+              service: { name: {{ include "app.fullname" $ }}-proxy, port: { name: stream } }
     {{- end }}
 {{- end }}

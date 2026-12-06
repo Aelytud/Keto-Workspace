@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use k8s_openapi::api::core::v1::{Node, Pod};
-use keto_crds::{TolerationSpec, WorkspaceTemplate, parse_bytes, parse_cpu_millicores};
+use keto_core::{TolerationSpec, WorkspaceTemplate, parse_bytes, parse_cpu_millicores};
 use serde::{Deserialize, Serialize};
 
 /// Live capacity breakdown for a single Kubernetes node.
@@ -20,7 +20,7 @@ pub struct NodeCapacity {
     pub taints: Vec<NodeTaintSummary>,
 }
 
-/// Simplified NoSchedule taint summary used to match template tolerations.
+/// Simplified `NoSchedule` taint summary used to match template tolerations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeTaintSummary {
@@ -117,7 +117,7 @@ pub fn compute_cluster_capacity(nodes: &[Node], pods: &[Pod]) -> ClusterCapacity
             .spec
             .as_ref()
             .and_then(|s| s.taints.as_ref())
-            .map(|ts| {
+            .map_or_default(|ts| {
                 ts.iter()
                     .map(|t| NodeTaintSummary {
                         key: t.key.clone(),
@@ -125,8 +125,7 @@ pub fn compute_cluster_capacity(nodes: &[Node], pods: &[Pod]) -> ClusterCapacity
                         effect: t.effect.clone(),
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            });
 
         let labels = node.metadata.labels.clone().unwrap_or_default();
 

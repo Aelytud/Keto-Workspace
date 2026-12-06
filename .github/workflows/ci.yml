@@ -4,34 +4,45 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 env:
   CARGO_TERM_COLOR: always
+  APP: keto
 
 jobs:
   rust:
-    name: Rust (fmt, clippy, test, CRD drift)
+    name: Rust (fmt, clippy, test, config, schema + CRD drift)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions-rust-lang/setup-rust-toolchain@v1 # reads rust-toolchain.toml
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Test
-        run: cargo test --workspace
-      - name: Verify CRD manifests are up to date
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - name: Validate examples
+        env:
+          KETO_AUTH__SESSION__SECRET: ci-placeholder-secret-ci-placeholder-secret
+        run: for f in examples/*.yaml; do cargo run -q --bin "$APP" -- validate-config --config "$f"; done
+      - name: Schema drift
         run: |
-          cargo run --bin keto -- crds --output deploy/charts/keto/crds
-          git diff --exit-code deploy/charts/keto/crds
+          cargo run -q --bin "$APP" -- schema --output "docs/$APP.schema.json"
+          git diff --exit-code "docs/$APP.schema.json"
+      - name: CRD drift
+        run: |
+          cargo run -q --bin "$APP" -- crds --output "deploy/charts/$APP/crds"
+          git diff --exit-code "deploy/charts/$APP/crds"
+
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
 
   web:
-    name: Web (Nuxt typecheck & build)
+    name: Web (check, lint, build)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -43,31 +54,21 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: Install dependencies
-        run: npm ci
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Build
-        run: npm run build
+      - run: npm ci
+      - run: npm run check
+      - run: npm run lint:kronos
+      - run: npm run build
 
   helm:
-    name: Helm (lint & template)
+    name: Helm (lint, template)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: azure/setup-helm@v4
-      - name: Lint chart
-        run: helm lint deploy/charts/keto
-      - name: Render default templates
-        run: helm template keto deploy/charts/keto > /dev/null
-      - name: Render optional Ingress, Gateway API & ServiceMonitor
-        run: >
-          helm template keto deploy/charts/keto
-          --set ingress.enabled=true
-          --set gatewayApi.enabled=true
-          --set metrics.serviceMonitor.enabled=true
-          --set auth.mode=oidc
-          --set auth.oidc.issuerUrl=https://idp.example.com
-          --set auth.oidc.clientId=keto
-          --set auth.oidc.redirectUrl=https://keto.example.com/auth/callback
+      - run: helm lint --strict "deploy/charts/$APP"
+      - run: >
+          helm template ci "deploy/charts/$APP"
+          --set secrets.existingSecret=ci
+          --set ingress.enabled=true --set gatewayApi.enabled=true
+          --set coturn.enabled=true --set metrics.serviceMonitor.enabled=true
           > /dev/null
