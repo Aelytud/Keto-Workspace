@@ -324,25 +324,18 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
             if let Some(np) = netpol_crd_api.get_opt(ref_name).await? {
                 np.spec
             } else {
-                let msg = format!("WorkspaceNetworkPolicy '{ref_name}' not found");
-                patch_workspace_status(
-                    &ws_api,
-                    ws_name,
-                    WorkspaceStatus {
-                        phase: WorkspacePhase::Failed,
-                        observed_generation: ws.metadata.generation,
-                        conditions: vec![ready_condition(
-                            WorkspacePhase::Failed,
-                            "NetworkPolicyNotFound",
-                            msg,
-                            now,
-                            ws.status.as_ref(),
-                        )],
-                        ..ws.status.clone().unwrap_or_default()
-                    },
-                )
-                .await?;
-                return Ok(Action::requeue(Duration::from_secs(15)));
+                tracing::warn!(
+                    network_policy = %ref_name,
+                    workspace = %ws_name,
+                    "referenced WorkspaceNetworkPolicy not found; falling back to InternetOnly default"
+                );
+                WorkspaceNetworkPolicySpec {
+                    mode: NetworkPolicyMode::InternetOnly,
+                    allow_dns: true,
+                    blocked_cidrs: default_blocked_cidrs(),
+                    allowed_egress: Vec::new(),
+                    allow_internet_in_custom_mode: true,
+                }
             }
         }
         None => WorkspaceNetworkPolicySpec {

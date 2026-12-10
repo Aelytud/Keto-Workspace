@@ -19,6 +19,7 @@ k8s-openapi.workspace = true
 keto-core.workspace = true
 kronos-auth.workspace = true
 kronos-http.workspace = true
+kronos-rbac.workspace = true
 kube.workspace = true
 metrics.workspace = true
 reqwest.workspace = true

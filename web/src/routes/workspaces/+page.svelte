@@ -126,6 +126,20 @@
     }
   }
 
+  async function handleExtend(id: string): Promise<void> {
+    busyId = id;
+    error = null;
+    try {
+      await ketoApi.extendWorkspace(id);
+      pushToast({ title: `Extended idle timeout for ${id}`, tone: 'success' });
+      await loadWorkspaces();
+    } catch (err) {
+      error = errorMessage(err);
+    } finally {
+      busyId = null;
+    }
+  }
+
   async function confirmReset(): Promise<void> {
     if (!resetTargetId) return;
     const id = resetTargetId;
@@ -291,6 +305,16 @@
         >
           Connect
         </Button>
+        {#if selectedWs.status.phase === 'Ready'}
+          <Button
+            size="sm"
+            icon="clock"
+            loading={busyId === selectedWs.name}
+            onclick={() => handleExtend(selectedWs.name)}
+          >
+            Extend
+          </Button>
+        {/if}
         <Button
           size="sm"
           icon="power"

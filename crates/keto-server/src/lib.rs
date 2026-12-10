@@ -1,5 +1,6 @@
 pub mod capacity;
 pub mod quota;
+pub mod rbac_store;
 pub mod routes;
 pub mod selkies;
 pub mod store;
@@ -12,6 +13,7 @@ pub use quota::{
     QuotaError, QuotaSummary, QuotaUsage, ResolvedQuota, check_launch_quota, evaluate_quota_usage,
     resolve_effective_quota,
 };
+pub use rbac_store::KubeRbacStore;
 pub use routes::{ServerState, router};
 pub use selkies::SelkiesTokenClient;
 pub use store::{ControlPlaneStore, InMemoryControlPlaneStore, KubeControlPlaneStore, StoreError};

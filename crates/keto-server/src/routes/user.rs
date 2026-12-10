@@ -115,10 +115,21 @@ pub async fn list_templates(
     State(state): State<ServerState>,
     principal: Principal,
 ) -> Result<Json<Vec<CatalogTemplateDto>>, ApiError> {
+    let can_manage = principal.is_admin()
+        || principal.has_any_permission(&["templates.manage", "workspaces.manage"]);
+    if !can_manage {
+        principal
+            .require_permission("templates.read")
+            .map_err(|e| ApiError::forbidden(e.to_string()))?;
+    }
     let mut templates = state.store.list_templates().await?;
     templates.retain(|t| {
-        t.spec
-            .allows_principal(&principal.subject, &principal.username, &principal.groups)
+        t.spec.allows_principal_with_manage(
+            &principal.subject,
+            &principal.username,
+            &principal.groups,
+            can_manage,
+        )
     });
     templates.sort_by(|a, b| {
         a.spec
@@ -193,6 +204,13 @@ pub async fn create_workspace(
     principal: Principal,
     Json(req): Json<CreateWorkspaceRequest>,
 ) -> Result<(StatusCode, Json<WorkspaceDto>), ApiError> {
+    let can_manage = principal.is_admin()
+        || principal.has_any_permission(&["templates.manage", "workspaces.manage"]);
+    if !can_manage {
+        principal
+            .require_permission("workspaces.launch")
+            .map_err(|e| ApiError::forbidden(e.to_string()))?;
+    }
     let Some(tpl) = state.store.get_template(&req.template_ref).await? else {
         return Err(ApiError::not_found(format!(
             "Template '{}' not found",
@@ -200,10 +218,12 @@ pub async fn create_workspace(
         )));
     };
 
-    if !tpl
-        .spec
-        .allows_principal(&principal.subject, &principal.username, &principal.groups)
-    {
+    if !tpl.spec.allows_principal_with_manage(
+        &principal.subject,
+        &principal.username,
+        &principal.groups,
+        can_manage,
+    ) {
         return Err(ApiError::forbidden(format!(
             "Not authorized to launch template '{}'",
             req.template_ref

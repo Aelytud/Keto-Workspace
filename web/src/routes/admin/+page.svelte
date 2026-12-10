@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import {
+    AccessManager,
     BarList,
     Button,
     ConfirmDialog,
@@ -11,15 +14,19 @@
     Panel,
     Skeleton,
     Status,
+    SubNav,
     Table,
+    errorMessage,
     pushToast,
     type BarListItem,
     type KpiItem,
+    type SubNavItem,
     type TableColumn
   } from '@aelytud/kronos-ui';
+  import { api } from '$lib/api/client.js';
   import { ketoApi } from '$lib/api/keto.js';
-  import { errorMessage } from '@aelytud/kronos-ui';
   import CrdEditorDialog from '$lib/components/CrdEditorDialog.svelte';
+  import { session } from '$lib/state/session.svelte.js';
   import type {
     ClusterCapacity,
     CrdEntryDto,
@@ -28,13 +35,52 @@
     WorkspaceDto
   } from '$lib/types/keto.js';
 
-  type AdminTab = 'sessions' | 'capacity' | 'templates' | 'quotas' | 'network-policies';
+  type AdminTab = 'sessions' | 'capacity' | 'templates' | 'quotas' | 'network-policies' | 'access';
+
+  const visibleTabs = $derived.by<SubNavItem[]>(() => {
+    const items: SubNavItem[] = [];
+    if (session.isAdmin || session.can('workspaces.manage')) {
+      items.push({ id: 'sessions', label: 'Live sessions', icon: 'layers' });
+    }
+    if (session.isAdmin || session.can('capacity.read')) {
+      items.push({ id: 'capacity', label: 'Cluster & GPU', icon: 'cpu' });
+    }
+    if (session.isAdmin || session.canAny('templates.read', 'templates.manage')) {
+      items.push({ id: 'templates', label: 'Templates', icon: 'box' });
+    }
+    if (session.isAdmin || session.canAny('quotas.read', 'quotas.manage')) {
+      items.push({ id: 'quotas', label: 'Quotas', icon: 'gauge' });
+    }
+    if (session.isAdmin || session.canAny('network_policies.read', 'network_policies.manage')) {
+      items.push({ id: 'network-policies', label: 'Network policies', icon: 'network' });
+    }
+    if (session.canViewAccess) {
+      items.push({ id: 'access', label: 'Access & Groups', icon: 'shield' });
+    }
+    return items;
+  });
+
+  const requestedTab = $derived(page.url.searchParams.get('tab') as AdminTab | null);
 
   let activeTab = $state<AdminTab>('sessions');
+  $effect(() => {
+    const allowedIds = visibleTabs.map((t) => t.id as AdminTab);
+    if (requestedTab && allowedIds.includes(requestedTab)) {
+      activeTab = requestedTab;
+    } else if (allowedIds[0] && !allowedIds.includes(activeTab)) {
+      activeTab = allowedIds[0];
+    }
+  });
+
+  function switchTab(next: string): void {
+    activeTab = next as AdminTab;
+    void goto(`/admin?tab=${encodeURIComponent(next)}`, { replaceState: true, noScroll: true });
+  }
+
   let sessions = $state<WorkspaceDto[]>([]);
   let capacity = $state<ClusterCapacity | null>(null);
   let crds = $state<CrdEntryDto[]>([]);
-  let loading = $state(true);
+  let loading = $state(false);
   let error = $state<string | null>(null);
 
   let editorOpen = $state(false);
@@ -42,7 +88,24 @@
   let editorEntry = $state<CrdEntryDto | null>(null);
   let deleteTarget = $state<{ kind: CrdKindParam; entry: CrdEntryDto } | null>(null);
 
+  const canManageCurrentCrd = $derived.by(() => {
+    if (session.isAdmin) return true;
+    if (activeTab === 'templates') return session.can('templates.manage');
+    if (activeTab === 'quotas') return session.can('quotas.manage');
+    if (activeTab === 'network-policies') return session.can('network_policies.manage');
+    return false;
+  });
+
   async function loadTab(): Promise<void> {
+    if (activeTab === 'access') {
+      error = null;
+      loading = false;
+      return;
+    }
+    if (visibleTabs.length === 0) {
+      loading = false;
+      return;
+    }
     loading = true;
     error = null;
     try {
@@ -62,6 +125,7 @@
 
   $effect(() => {
     void activeTab;
+    void visibleTabs.length;
     void loadTab();
   });
 
@@ -191,7 +255,7 @@
   {#if entry.gitops.managed}
     <Status tone="warning">GitOps ({entry.gitops.manager ?? 'managed'})</Status>
   {:else}
-    <Status quiet>UI managed</Status>
+    <Status tone="info" quiet>UI managed</Status>
   {/if}
 {/snippet}
 
@@ -199,20 +263,13 @@
   <PageHeader
     breadcrumbs={[{ label: 'Keto' }, { label: 'Admin console' }]}
     title="Admin console"
-    description="Cluster utilization, active sessions across all users, and GitOps-aware CRD management."
-    bind:activeTab
-    ontabchange={(v) => (activeTab = v as AdminTab)}
-    tabs={[
-      { value: 'sessions', label: 'Live sessions' },
-      { value: 'capacity', label: 'Cluster & GPU' },
-      { value: 'templates', label: 'Templates' },
-      { value: 'quotas', label: 'Quotas' },
-      { value: 'network-policies', label: 'Network policies' }
-    ]}
+    description="Cluster utilization, active sessions, GitOps-aware CRD management, and Authentik group RBAC."
   >
     {#snippet actions()}
-      <Button icon="refresh" loading={loading} onclick={loadTab}>Refresh</Button>
-      {#if activeTab === 'templates' || activeTab === 'quotas' || activeTab === 'network-policies'}
+      {#if activeTab !== 'access'}
+        <Button icon="refresh" loading={loading} onclick={loadTab}>Refresh</Button>
+      {/if}
+      {#if (activeTab === 'templates' || activeTab === 'quotas' || activeTab === 'network-policies') && canManageCurrentCrd}
         <Button
           variant="primary"
           icon="plus"
@@ -225,13 +282,30 @@
     {/snippet}
   </PageHeader>
 
+  {#if visibleTabs.length > 0}
+    <div style="padding: 0 var(--space-6); border-bottom: 1px solid var(--border-subtle)">
+      <SubNav items={visibleTabs} active={activeTab} onchange={switchTab} />
+    </div>
+  {/if}
+
   {#if loading}
     <LoadingBar />
   {/if}
 
-  {#if error}
+  {#if visibleTabs.length === 0}
+    <div class="u-main-body">
+      <EmptyState
+        title="No admin permissions"
+        description="Your account does not hold permissions for admin console tabs."
+      />
+    </div>
+  {:else if error}
     <div class="u-main-body">
       <ErrorState title="Admin request failed" description={error} onretry={loadTab} />
+    </div>
+  {:else if activeTab === 'access'}
+    <div class="u-main-body">
+      <AccessManager {api} canManage={session.canManageAccess} />
     </div>
   {:else if activeTab === 'sessions'}
     <div class="u-main-body">
@@ -286,14 +360,16 @@
           description="Create a custom resource or sync one via GitOps."
         >
           {#snippet action()}
-            <Button
-              size="sm"
-              variant="primary"
-              icon="plus"
-              onclick={() => openCreateCrd(activeTab as CrdKindParam)}
-            >
-              Create {activeTab}
-            </Button>
+            {#if canManageCurrentCrd}
+              <Button
+                size="sm"
+                variant="primary"
+                icon="plus"
+                onclick={() => openCreateCrd(activeTab as CrdKindParam)}
+              >
+                Create {activeTab}
+              </Button>
+            {/if}
           {/snippet}
         </EmptyState>
       {:else}
@@ -310,9 +386,9 @@
                 variant="ghost"
                 onclick={() => openEditCrd(activeTab as CrdKindParam, entry)}
               >
-                {entry.gitops.managed ? 'View YAML' : 'Edit'}
+                {entry.gitops.managed || !canManageCurrentCrd ? 'View YAML' : 'Edit'}
               </Button>
-              {#if !entry.gitops.managed}
+              {#if !entry.gitops.managed && canManageCurrentCrd}
                 <Button
                   size="sm"
                   variant="danger"

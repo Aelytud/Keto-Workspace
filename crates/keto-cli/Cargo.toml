@@ -20,6 +20,7 @@ kronos-telemetry.workspace = true
 kronos-http.workspace = true
 kronos-config.workspace = true
 kronos-auth.workspace = true
+kronos-rbac.workspace = true
 keto-operator.workspace = true
 keto-proxy.workspace = true
 keto-server.workspace = true

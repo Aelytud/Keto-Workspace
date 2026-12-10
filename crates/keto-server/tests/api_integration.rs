@@ -8,15 +8,15 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
-use keto_core::Config;
 use keto_core::{
-    AccessSpec, ContainerSpec, LifecycleSpec, PersistenceMode, PersistenceSpec, QuotaLimits,
-    QuotaScope, QuotaScopeType, ResourceQuantities, WorkspaceNetworkPolicy,
+    AccessSpec, Config, ContainerSpec, LifecycleSpec, PersistenceMode, PersistenceSpec,
+    QuotaLimits, QuotaScope, QuotaScopeType, ResourceQuantities, WorkspaceNetworkPolicy,
     WorkspaceNetworkPolicySpec, WorkspaceQuota, WorkspaceQuotaSpec, WorkspaceResourcesSpec,
-    WorkspaceTemplate, WorkspaceTemplateSpec,
+    WorkspaceTemplate, WorkspaceTemplateSpec, build_rbac_service, rbac::DEFAULT_ACCESS_PERMISSIONS,
 };
 use keto_server::{ControlPlaneStore, InMemoryControlPlaneStore, ServerState};
 use kronos_auth::Auth;
+use kronos_rbac::MemoryRbacStore;
 use tower::ServiceExt;
 
 async fn setup_app() -> (axum::Router, InMemoryControlPlaneStore) {
@@ -24,7 +24,20 @@ async fn setup_app() -> (axum::Router, InMemoryControlPlaneStore) {
     cfg.auth.roles = BTreeMap::from([("admin".to_string(), vec!["admins".to_string()])]);
     cfg.auth.forward_auth.enabled = true;
     cfg.auth.forward_auth.trusted_proxies = vec!["127.0.0.1/32".parse().unwrap()];
+    let rbac = build_rbac_service(Arc::new(MemoryRbacStore::new()), &cfg);
+    rbac.ensure_defaults().await.unwrap();
+    rbac.upsert_group(
+        "workspace-users",
+        Some("Test workspace users".to_string()),
+        DEFAULT_ACCESS_PERMISSIONS
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+    )
+    .await
+    .unwrap();
     let auth = Auth::builder(cfg.auth.clone(), &cfg.server)
+        .permission_resolver(Arc::new(rbac.clone()))
         .build()
         .unwrap();
     let server = kronos_http::Server::new(cfg.server.clone());
@@ -97,6 +110,7 @@ async fn setup_app() -> (axum::Router, InMemoryControlPlaneStore) {
         Arc::new(cfg),
         Arc::new(store.clone()),
         keto_server::SelkiesTokenClient::new(),
+        rbac,
     );
 
     // The production stack: Kronos middleware + auth + Keto routes.
@@ -421,4 +435,74 @@ async fn token_mode_mints_owner_token_in_stream_url() {
         stream_url.contains("#token=own-"),
         "expected owner token fragment in {stream_url}"
     );
+}
+
+#[tokio::test]
+async fn admin_bypasses_allowed_groups_and_unseen_groups_auto_discover() {
+    let (app, _store) = setup_app().await;
+
+    // `grp-keto-admin` can inspect and launch `admin-ops` (even though allowedGroups lists only `admins`).
+    let resp = app
+        .clone()
+        .oneshot(req_as(
+            "keto-adm",
+            "grp-keto-admin",
+            "GET",
+            "/api/v1/templates",
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let tpls = read_json(resp).await;
+    let names: Vec<&str> = tpls
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(names.contains(&"admin-ops"), "{names:?}");
+
+    // Unknown `grp-keto-contractor` starts with 0 permissions -> 403 on /api/v1/templates,
+    // and is auto-discovered for admins to configure.
+    let resp = app
+        .clone()
+        .oneshot(req_as(
+            "contractor",
+            "grp-keto-contractor",
+            "GET",
+            "/api/v1/templates",
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+    let resp = app
+        .clone()
+        .oneshot(req_as(
+            "keto-adm",
+            "grp-keto-admin",
+            "PUT",
+            "/api/v1/rbac/groups/grp-keto-contractor",
+            Some(serde_json::json!({
+                "description": "Contractors",
+                "permissions": ["templates.read", "workspaces.read", "workspaces.launch"]
+            })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let resp = app
+        .oneshot(req_as(
+            "contractor",
+            "grp-keto-contractor",
+            "GET",
+            "/api/v1/templates",
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
 }

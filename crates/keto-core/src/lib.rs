@@ -1,12 +1,15 @@
+pub mod access_group;
 pub mod config;
 pub mod constants;
 pub mod export;
 pub mod network_policy;
 pub mod quantity;
 pub mod quota;
+pub mod rbac;
 pub mod template;
 pub mod workspace;
 
+pub use access_group::{AccessGroup, AccessGroupSpec};
 pub use config::{
     Config, KubernetesConfig, LeaderElectionConfig, OperatorConfig, ProxyConfig, ProxyRoutingMode,
     StreamRoutingMode, StreamsConfig, WebRtcConfig,
@@ -29,6 +32,7 @@ pub use quantity::{
     parse_duration, sanitize_k8s_name,
 };
 pub use quota::{QuotaLimits, QuotaScope, QuotaScopeType, WorkspaceQuota, WorkspaceQuotaSpec};
+pub use rbac::{build_rbac_service, default_rbac_config};
 pub use template::{
     AccessSpec, ContainerSecuritySpec, ContainerSpec, EnvVarSpec, GpuSpec, LifecycleSpec,
     PersistenceMode, PersistenceSpec, ResourceQuantities, SelkiesSpec, TolerationSpec,
@@ -223,9 +227,10 @@ status:
         assert!(yaml.contains("workspaces.keto.io"));
         assert!(yaml.contains("workspacequotas.keto.io"));
         assert!(yaml.contains("workspacenetworkpolicies.keto.io"));
+        assert!(yaml.contains("accessgroups.keto.io"));
 
         let files = render_crd_files().unwrap();
-        assert_eq!(files.len(), 4);
+        assert_eq!(files.len(), 5);
         std::thread::sleep(std::time::Duration::from_millis(5));
         let files_second = render_crd_files().unwrap();
         assert_eq!(files, files_second);

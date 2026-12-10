@@ -100,6 +100,17 @@
         "routing_mode": "both"
       }
     },
+    "rbac": {
+      "$ref": "#/$defs/RbacConfig",
+      "default": {
+        "admin_groups": [
+          "grp-keto-admin"
+        ],
+        "default_access_group": "grp-keto-access",
+        "default_admin_group": "grp-keto-admin",
+        "group_prefix": "grp-keto-"
+      }
+    },
     "server": {
       "description": "Control-plane API (`keto server`) and the admin port of every role.",
       "$ref": "#/$defs/ServerConfig",
@@ -604,6 +615,38 @@
         "subdomain",
         "path"
       ]
+    },
+    "RbacConfig": {
+      "description": "Configuration for group naming conventions and bootstrap/builtin groups.",
+      "type": "object",
+      "properties": {
+        "admin_groups": {
+          "description": "Authentik group names treated as full-permission bootstrap administrators.",
+          "type": "array",
+          "default": [
+            "grp-app-admin"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "default_access_group": {
+          "description": "Built-in standard user group seeded at startup (e.g. `grp-halcyon-access`).",
+          "type": "string",
+          "default": "grp-app-access"
+        },
+        "default_admin_group": {
+          "description": "Built-in administrator group seeded at startup (e.g. `grp-halcyon-admin`).",
+          "type": "string",
+          "default": "grp-app-admin"
+        },
+        "group_prefix": {
+          "description": "Prefix used to auto-discover Authentik groups belonging to this service (e.g. `grp-halcyon-`).",
+          "type": "string",
+          "default": "grp-app-"
+        }
+      },
+      "additionalProperties": false
     },
     "ServerConfig": {
       "description": "`server:` section of every application config.",

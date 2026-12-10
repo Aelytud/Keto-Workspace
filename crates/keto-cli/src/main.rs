@@ -4,12 +4,12 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
-use keto_core::Config;
+use keto_core::{Config, build_rbac_service};
 use keto_operator::run_operator;
 use keto_proxy::{
     ActivityTracker, KubeActivityReporter, KubeWorkspaceCache, ProxyState, run_proxy,
 };
-use keto_server::{KubeControlPlaneStore, SelkiesTokenClient, ServerState};
+use keto_server::{KubeControlPlaneStore, KubeRbacStore, SelkiesTokenClient, ServerState};
 use kronos_auth::Auth;
 use kronos_config::{AppConfig as _, Source};
 use kronos_http::{CancellationToken, Server};
@@ -107,9 +107,22 @@ async fn run(source: Source, roles: &[Role]) -> anyhow::Result<()> {
     let kube = kube::Client::try_default()
         .await
         .context("failed to initialize the Kubernetes client")?;
+    let rbac = build_rbac_service(
+        Arc::new(KubeRbacStore::new(
+            kube.clone(),
+            &cfg.kubernetes.system_namespace,
+        )),
+        &cfg,
+    );
+    if roles.contains(&Role::Api) {
+        rbac.ensure_defaults()
+            .await
+            .context("failed to initialize RBAC AccessGroup CRDs")?;
+    }
     let auth = if roles.iter().any(|r| matches!(r, Role::Api | Role::Proxy)) {
         Some(
             Auth::builder(cfg.auth.clone(), &cfg.server)
+                .permission_resolver(Arc::new(rbac.clone()))
                 .build()
                 .context("failed to initialize authentication")?,
         )
@@ -154,7 +167,7 @@ async fn run(source: Source, roles: &[Role]) -> anyhow::Result<()> {
             ns.system_namespace.clone(),
             ns.workspaces_namespace.clone(),
         ));
-        let state = ServerState::new(Arc::clone(&cfg), store, SelkiesTokenClient::new());
+        let state = ServerState::new(Arc::clone(&cfg), store, SelkiesTokenClient::new(), rbac);
         let api = auth.context("auth")?.install(keto_server::router(state));
         let shutdown = shutdown.clone();
         tasks.spawn(async move { server.serve(api, shutdown).await.context("api") });

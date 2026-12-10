@@ -13,7 +13,7 @@ use url::Url;
 use crate::{DEFAULT_SYSTEM_NAMESPACE, DEFAULT_WORKSPACES_NAMESPACE};
 
 /// Root configuration. See `docs/configuration.md`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// Control-plane API (`keto server`) and the admin port of every role.
@@ -21,11 +21,28 @@ pub struct Config {
     /// Shared by the API and the stream proxy. Set `session.cookie_domain` to the parent domain
     /// when streams run on `*.<streams.base_domain>` so the session reaches the proxy.
     pub auth: AuthConfig,
+    #[serde(default = "crate::rbac::default_rbac_config")]
+    pub rbac: kronos_rbac::RbacConfig,
     pub telemetry: TelemetryConfig,
     pub kubernetes: KubernetesConfig,
     pub streams: StreamsConfig,
     pub operator: OperatorConfig,
     pub proxy: ProxyConfig,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            server: ServerConfig::default(),
+            auth: AuthConfig::default(),
+            rbac: crate::rbac::default_rbac_config(),
+            telemetry: TelemetryConfig::default(),
+            kubernetes: KubernetesConfig::default(),
+            streams: StreamsConfig::default(),
+            operator: OperatorConfig::default(),
+            proxy: ProxyConfig::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

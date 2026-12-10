@@ -17,6 +17,7 @@ fn example(name: &str) -> String {
             .join(name),
     )
     .unwrap()
+    .replace("\r\n", "\n")
 }
 
 #[test]

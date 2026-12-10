@@ -12,22 +12,31 @@
     PageHeader,
     Section,
     Segmented,
+    SessionDock,
     Skeleton,
     Status,
-    Table,
+    WorkspaceTile,
+    errorMessage,
     pushToast,
     type MetaItem,
-    type TableColumn,
+    type RailIconName,
+    type SessionDockItem,
     type Tone
   } from '@aelytud/kronos-ui';
   import { ketoApi } from '$lib/api/keto.js';
-  import { errorMessage } from '@aelytud/kronos-ui';
-  import { getQuota, refreshQuota } from '$lib/state/session.svelte.js';
-  import type { CatalogTemplateDto, TemplateAvailabilityStatus } from '$lib/types/keto.js';
+  import { getQuota, refreshQuota, session } from '$lib/state/session.svelte.js';
+  import type {
+    CatalogTemplateDto,
+    TemplateAvailabilityStatus,
+    WorkspaceDto,
+    WorkspacePhase
+  } from '$lib/types/keto.js';
 
   const quota = $derived(getQuota());
+  const canLaunch = $derived(session.isAdmin || session.can('workspaces.launch'));
 
   let templates = $state<CatalogTemplateDto[]>([]);
+  let workspaces = $state<WorkspaceDto[]>([]);
   let loading = $state(true);
   let error = $state<string | null>(null);
   let launchingName = $state<string | null>(null);
@@ -39,10 +48,15 @@
     loading = true;
     error = null;
     try {
-      const [list] = await Promise.all([ketoApi.getTemplates(), refreshQuota()]);
-      templates = list;
-      if (!selectedName && list[0]) {
-        selectedName = list[0].name;
+      const [tplList, wsList] = await Promise.all([
+        ketoApi.getTemplates(),
+        ketoApi.getWorkspaces(),
+        refreshQuota()
+      ]);
+      templates = tplList;
+      workspaces = wsList;
+      if (!selectedName && tplList[0]) {
+        selectedName = tplList[0].name;
       }
     } catch (err) {
       error = errorMessage(err);
@@ -83,18 +97,54 @@
     filteredTemplates.find((t) => t.name === selectedName) ?? filteredTemplates[0] ?? null
   );
 
+  function phaseTone(phase: WorkspacePhase): Tone | undefined {
+    if (phase === 'Ready') return 'success';
+    if (phase === 'Failed') return 'danger';
+    if (phase === 'Stopped' || phase === 'Stopping') return undefined;
+    return 'warning';
+  }
+
+  function formatIdleRemaining(ws: WorkspaceDto): string | undefined {
+    if (!ws.status.idleShutdownAt) return undefined;
+    const ms = new Date(ws.status.idleShutdownAt).getTime() - Date.now();
+    if (Number.isNaN(ms) || ms <= 0) return undefined;
+    const mins = Math.round(ms / 60_000);
+    if (mins < 60) return `idle shutdown in ${mins}m`;
+    const hrs = Math.floor(mins / 60);
+    const rem = mins % 60;
+    return `idle shutdown in ${hrs}h ${rem}m`;
+  }
+
+  const activeDockItems = $derived.by<SessionDockItem[]>(() =>
+    workspaces
+      .filter((w) => w.spec.desiredState === 'Running')
+      .map((w) => ({
+        id: w.name,
+        name: w.name,
+        templateName: w.template?.displayName || w.spec.templateRef,
+        phase: w.status.phase,
+        tone: phaseTone(w.status.phase),
+        idleText: formatIdleRemaining(w),
+        canOpen: w.status.phase === 'Ready',
+        canExtend: w.status.phase === 'Ready',
+        canStop: w.status.phase !== 'Stopping' && w.status.phase !== 'Stopped'
+      }))
+  );
+
   const headerMeta = $derived.by<MetaItem[]>(() => {
-    const items: MetaItem[] = [{ value: templates.length, label: 'templates' }];
+    const items: MetaItem[] = [
+      { value: activeDockItems.length, label: 'active' },
+      { value: templates.length, label: 'templates' }
+    ];
     const q = quota;
     if (q) {
       const lim = q.effective?.limits;
-      items.push({
-        value:
-          lim?.maxConcurrentWorkspaces !== undefined
-            ? `${q.usage.concurrentWorkspaces} / ${lim.maxConcurrentWorkspaces}`
-            : q.usage.concurrentWorkspaces,
-        label: 'sessions'
-      });
+      if (lim?.maxConcurrentWorkspaces !== undefined) {
+        items.push({
+          value: `${q.usage.concurrentWorkspaces} / ${lim.maxConcurrentWorkspaces}`,
+          label: 'quota'
+        });
+      }
       items.push({
         value: `${(q.usage.totalCpuMillicores / 1000).toFixed(1)} vCPU`,
         label: 'used'
@@ -122,7 +172,29 @@
     return a.status;
   }
 
+  function tileIcon(t: CatalogTemplateDto): RailIconName {
+    const raw = (t.spec.icon ?? '').trim().toLowerCase();
+    const cat = t.spec.category.toLowerCase();
+    if (raw === 'terminal' || raw === 'globe' || raw === 'code' || raw === 'monitor' || raw === 'container' || raw === 'gamepad' || raw === 'box') {
+      return raw;
+    }
+    if (cat.includes('browser') || cat.includes('web')) return 'globe';
+    if (cat.includes('dev') || cat.includes('code') || cat.includes('ide')) return 'code';
+    if (cat.includes('game')) return 'gamepad';
+    if (cat.includes('desktop')) return 'monitor';
+    return 'terminal';
+  }
+
+  function tileResources(t: CatalogTemplateDto): string {
+    const base = `${t.spec.resources.limits.cpu} CPU · ${t.spec.resources.limits.memory}`;
+    if (t.spec.resources.gpu) {
+      return `${base} · ${t.spec.resources.gpu.count}x GPU`;
+    }
+    return base;
+  }
+
   async function handleLaunch(templateName: string): Promise<void> {
+    if (!canLaunch) return;
     launchingName = templateName;
     error = null;
     try {
@@ -136,53 +208,47 @@
     }
   }
 
-  type TemplateRow = CatalogTemplateDto & Record<string, unknown>;
+  async function handleDockOpen(id: string): Promise<void> {
+    await goto(`/workspace/${encodeURIComponent(id)}`);
+  }
 
-  const columns: TableColumn<TemplateRow>[] = [
-    { key: 'name', label: 'Template', sortable: true, sortValue: (r) => r.spec.displayName, render: nameCell },
-    { key: 'category', label: 'Category', muted: true, sortable: true, text: (r) => r.spec.category },
-    {
-      key: 'persistence',
-      label: 'Storage',
-      muted: true,
-      text: (r) =>
-        r.spec.persistence.mode === 'persistent'
-          ? `Persistent (${r.spec.persistence.size})`
-          : 'Ephemeral'
-    },
-    {
-      key: 'resources',
-      label: 'Limits',
-      mono: true,
-      num: true,
-      text: (r) => `${r.spec.resources.limits.cpu} CPU · ${r.spec.resources.limits.memory}`
-    },
-    { key: 'availability', label: 'Status', render: statusCell }
-  ];
+  async function handleDockExtend(id: string): Promise<void> {
+    try {
+      await ketoApi.extendWorkspace(id);
+      pushToast({ title: `Extended ${id}`, tone: 'success' });
+      workspaces = await ketoApi.getWorkspaces();
+    } catch (err) {
+      error = errorMessage(err);
+    }
+  }
+
+  async function handleDockStop(id: string): Promise<void> {
+    try {
+      await ketoApi.stopWorkspace(id);
+      pushToast({ title: `Stopping ${id}`, tone: 'info' });
+      await loadCatalog();
+    } catch (err) {
+      error = errorMessage(err);
+    }
+  }
 </script>
-
-{#snippet nameCell(r: TemplateRow)}
-  <span class="u-name">{r.spec.displayName}</span>
-{/snippet}
-
-{#snippet statusCell(r: TemplateRow)}
-  <Status tone={availabilityTone(r.availability.status)}>{availabilityLabel(r)}</Status>
-{/snippet}
 
 <div class="u-main-col">
   <PageHeader
     breadcrumbs={[{ label: 'Keto' }, { label: 'Catalog' }]}
     title="Workspace catalog"
+    description="Launch ephemeral browsers, cloud desktops, and GPU developer environments."
     meta={headerMeta}
   >
     {#snippet actions()}
       <Button icon="refresh" loading={loading} onclick={loadCatalog}>Refresh</Button>
+      <Button href="/workspaces" icon="layers" variant="secondary">My workspaces</Button>
       {#if selectedTemplate}
         <Button
           variant="primary"
           shortcut="c"
           loading={launchingName === selectedTemplate.name}
-          disabled={selectedTemplate.availability.status === 'NodeOffline'}
+          disabled={!canLaunch || selectedTemplate.availability.status === 'NodeOffline'}
           onclick={() => selectedTemplate && handleLaunch(selectedTemplate.name)}
         >
           Launch {selectedTemplate.spec.displayName}
@@ -201,6 +267,15 @@
         title="Failed to load catalog"
         description={error}
         onretry={loadCatalog}
+      />
+    {/if}
+
+    {#if activeDockItems.length > 0}
+      <SessionDock
+        items={activeDockItems}
+        onopen={handleDockOpen}
+        onextend={handleDockExtend}
+        onstop={handleDockStop}
       />
     {/if}
 
@@ -240,25 +315,25 @@
         {/snippet}
       </EmptyState>
     {:else}
-      <Table
-        {columns}
-        rows={filteredTemplates as TemplateRow[]}
-        rowKey={(r) => r.name}
-        selected={selectedTemplate?.name ?? null}
-        onrowclick={(r) => (selectedName = r.name)}
-      >
-        {#snippet rowActions(r)}
-          <Button
-            size="sm"
-            variant="ghost"
-            icon="external"
-            label="Launch"
-            loading={launchingName === r.name}
-            disabled={r.availability.status === 'NodeOffline'}
-            onclick={() => handleLaunch(r.name)}
+      <div class="keto-catalog-grid">
+        {#each filteredTemplates as tpl (tpl.name)}
+          <WorkspaceTile
+            name={tpl.spec.displayName}
+            description={tpl.spec.description || tpl.spec.container.image}
+            category={tpl.spec.category}
+            icon={tileIcon(tpl)}
+            persistence={tpl.spec.persistence.mode}
+            resources={tileResources(tpl)}
+            statusLabel={availabilityLabel(tpl)}
+            statusTone={availabilityTone(tpl.availability.status)}
+            selected={selectedTemplate?.name === tpl.name}
+            launching={launchingName === tpl.name}
+            disabled={!canLaunch || tpl.availability.status === 'NodeOffline'}
+            onselect={() => (selectedName = tpl.name)}
+            onlaunch={() => handleLaunch(tpl.name)}
           />
-        {/snippet}
-      </Table>
+        {/each}
+      </div>
     {/if}
   </div>
 </div>
@@ -279,7 +354,7 @@
         variant="primary"
         size="sm"
         loading={launchingName === selectedTemplate.name}
-        disabled={selectedTemplate.availability.status === 'NodeOffline'}
+        disabled={!canLaunch || selectedTemplate.availability.status === 'NodeOffline'}
         onclick={() => handleLaunch(selectedTemplate.name)}
       >
         Launch workspace
@@ -317,6 +392,11 @@
           { label: 'Persistence', value: selectedTemplate.spec.persistence.mode },
           { label: 'Idle timeout', value: selectedTemplate.spec.lifecycle.idleTimeout, mono: true },
           {
+            label: 'Network policy',
+            value: selectedTemplate.spec.networkPolicyRef || 'internet-only (default)',
+            mono: true
+          },
+          {
             label: 'Managed by',
             value: selectedTemplate.gitops.managed
               ? `GitOps (${selectedTemplate.gitops.manager ?? 'sync'})`
@@ -335,3 +415,11 @@
     {/if}
   </Inspector>
 {/if}
+
+<style>
+  .keto-catalog-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: var(--space-3);
+  }
+</style>

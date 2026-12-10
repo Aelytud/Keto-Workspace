@@ -56,8 +56,8 @@
     prepull: false,
     idleTimeout: '30m',
     maxDuration: '12h',
-    allowedGroupsCsv: 'workspace-users, admins',
-    networkPolicyRef: 'internet-only'
+    allowedGroupsCsv: '',
+    networkPolicyRef: ''
   });
 
   let quota = $state({

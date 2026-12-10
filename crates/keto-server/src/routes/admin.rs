@@ -54,11 +54,29 @@ pub struct UpsertCrdRequest {
     pub object: Option<serde_json::Value>,
 }
 
-fn require_admin(principal: &Principal) -> Result<(), ApiError> {
-    if !principal.is_admin() {
-        return Err(ApiError::forbidden("Admin privileges required".to_string()));
+fn require_perm(principal: &Principal, perm: &str) -> Result<(), ApiError> {
+    if principal.is_admin() || principal.has_permission(perm) {
+        return Ok(());
     }
-    Ok(())
+    Err(ApiError::forbidden(format!("Missing permission '{perm}'")))
+}
+
+fn require_any_perm(principal: &Principal, perms: &[&str]) -> Result<(), ApiError> {
+    if principal.is_admin() || principal.has_any_permission(perms) {
+        return Ok(());
+    }
+    Err(ApiError::forbidden(format!(
+        "Requires one of: {}",
+        perms.join(", ")
+    )))
+}
+
+fn require_crd_manage(principal: &Principal, kind: CrdKind) -> Result<(), ApiError> {
+    match kind {
+        CrdKind::Templates => require_perm(principal, "templates.manage"),
+        CrdKind::Quotas => require_perm(principal, "quotas.manage"),
+        CrdKind::NetworkPolicies => require_perm(principal, "network_policies.manage"),
+    }
 }
 
 /// `GET /api/v1/admin/workspaces` – Lists all workspaces across all users.
@@ -66,7 +84,7 @@ pub async fn list_all_workspaces(
     State(state): State<ServerState>,
     principal: Principal,
 ) -> Result<Json<Vec<WorkspaceDto>>, ApiError> {
-    require_admin(&principal)?;
+    require_perm(&principal, "workspaces.manage")?;
 
     let templates: BTreeMap<String, WorkspaceTemplate> = state
         .store
@@ -96,7 +114,7 @@ pub async fn force_stop_workspace(
     principal: Principal,
     Path(id): Path<String>,
 ) -> Result<Json<WorkspaceDto>, ApiError> {
-    require_admin(&principal)?;
+    require_perm(&principal, "workspaces.manage")?;
 
     let ws = state
         .store
@@ -125,7 +143,7 @@ pub async fn get_cluster_capacity(
     State(state): State<ServerState>,
     principal: Principal,
 ) -> Result<Json<ClusterCapacity>, ApiError> {
-    require_admin(&principal)?;
+    require_perm(&principal, "capacity.read")?;
 
     let nodes = state.store.list_nodes().await?;
     let pods = state.store.list_workspace_pods().await?;
@@ -138,8 +156,19 @@ pub async fn list_crds(
     principal: Principal,
     Path(kind_raw): Path<String>,
 ) -> Result<Json<Vec<CrdEntryDto>>, ApiError> {
-    require_admin(&principal)?;
     let kind = CrdKind::parse(&kind_raw)?;
+    match kind {
+        CrdKind::Templates => {
+            require_any_perm(&principal, &["templates.read", "templates.manage"])?;
+        }
+        CrdKind::Quotas => require_any_perm(&principal, &["quotas.read", "quotas.manage"])?,
+        CrdKind::NetworkPolicies => {
+            require_any_perm(
+                &principal,
+                &["network_policies.read", "network_policies.manage"],
+            )?;
+        }
+    }
     let sys_ns = &state.config.kubernetes.system_namespace;
 
     let items = match kind {
@@ -176,8 +205,8 @@ pub async fn create_crd(
     Path(kind_raw): Path<String>,
     Json(req): Json<UpsertCrdRequest>,
 ) -> Result<(StatusCode, Json<CrdEntryDto>), ApiError> {
-    require_admin(&principal)?;
     let kind = CrdKind::parse(&kind_raw)?;
+    require_crd_manage(&principal, kind)?;
     let dto = upsert_crd_inner(&state, kind, None, req).await?;
     Ok((StatusCode::CREATED, Json(dto)))
 }
@@ -189,8 +218,8 @@ pub async fn update_crd(
     Path((kind_raw, name)): Path<(String, String)>,
     Json(req): Json<UpsertCrdRequest>,
 ) -> Result<Json<CrdEntryDto>, ApiError> {
-    require_admin(&principal)?;
     let kind = CrdKind::parse(&kind_raw)?;
+    require_crd_manage(&principal, kind)?;
     let dto = upsert_crd_inner(&state, kind, Some(&name), req).await?;
     Ok(Json(dto))
 }
@@ -201,8 +230,8 @@ pub async fn delete_crd(
     principal: Principal,
     Path((kind_raw, name)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin(&principal)?;
     let kind = CrdKind::parse(&kind_raw)?;
+    require_crd_manage(&principal, kind)?;
 
     match kind {
         CrdKind::Templates => {

@@ -4,13 +4,10 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import {
-    Button,
+    Callout,
     KronosShell,
-    Status,
     ToastViewport,
-    UserRow,
     getKronosTheme,
-    type AelytudAppEntry,
     type CommandGroup,
     type NavGroupDef,
     type StatusLineSegment
@@ -38,12 +35,33 @@
   const isStreamView = $derived(currentPath.startsWith('/workspace/'));
   const activeTheme = $derived(getKronosTheme());
 
-  const apps: AelytudAppEntry[] = [
-    { id: 'autoland', name: 'Autoland', href: '#autoland', icon: 'home', description: 'Portal' },
-    { id: 'keto', name: 'Keto', href: '/', icon: 'terminal', description: 'Workspaces' },
-    { id: 'halcyon', name: 'Halcyon', href: '#halcyon', icon: 'server', description: 'Game panel' },
-    { id: 'homemanager', name: 'Homemanager', href: '#homemanager', icon: 'activity', description: 'Smart home' }
-  ];
+  const canOpenAdmin = $derived(
+    session.isAdmin ||
+      session.canAny(
+        'workspaces.manage',
+        'templates.read',
+        'templates.manage',
+        'quotas.read',
+        'quotas.manage',
+        'network_policies.read',
+        'network_policies.manage',
+        'capacity.read',
+        'rbac.read',
+        'rbac.manage'
+      )
+  );
+
+  const hasNoPermissions = $derived(
+    Boolean(
+      session.user &&
+        !session.isAdmin &&
+        (session.user.permissions?.length ?? 0) === 0
+    )
+  );
+
+  const ketoGroups = $derived(
+    (session.user?.groups ?? []).filter((g) => g.startsWith('grp-keto-'))
+  );
 
   const navGroups = $derived.by<NavGroupDef[]>(() => {
     const workspaceItems = [
@@ -56,7 +74,7 @@
         count: quota?.usage.concurrentWorkspaces
       }
     ];
-    if (session.isAdmin) {
+    if (canOpenAdmin) {
       workspaceItems.push({
         label: 'Admin console',
         href: '/admin',
@@ -79,17 +97,6 @@
       {
         title: 'Workspaces',
         items: workspaceItems
-      },
-      {
-        title: 'Preferences',
-        items: [
-          {
-            label: 'Appearance',
-            href: '/appearance',
-            active: currentPath === '/appearance',
-            shortcut: 'g t'
-          }
-        ]
       }
     ];
   });
@@ -97,11 +104,17 @@
   const commandGroups = $derived.by<CommandGroup[]>(() => {
     const nav = [
       { label: 'Catalog', shortcut: 'g c', onRun: () => void goto('/') },
-      { label: 'My workspaces', shortcut: 'g w', onRun: () => void goto('/workspaces') },
-      { label: 'Appearance', shortcut: 'g t', onRun: () => void goto('/appearance') }
+      { label: 'My workspaces', shortcut: 'g w', onRun: () => void goto('/workspaces') }
     ];
-    if (session.isAdmin) {
+    if (canOpenAdmin) {
       nav.push({ label: 'Admin console', shortcut: 'g a', onRun: () => void goto('/admin') });
+    }
+    if (session.canViewAccess) {
+      nav.push({
+        label: 'Access & permissions',
+        shortcut: 'g p',
+        onRun: () => void goto('/admin?tab=access')
+      });
     }
     const groups: CommandGroup[] = [{ title: 'Go to', items: nav }];
     if (session.user && session.user.method !== 'dev') {
@@ -118,10 +131,9 @@
       { text: '1:catalog', active: currentPath === '/', href: '/' },
       { text: '2:workspaces', active: currentPath === '/workspaces', href: '/workspaces' }
     ];
-    if (session.isAdmin) {
+    if (canOpenAdmin) {
       segs.push({ text: '3:admin', active: currentPath === '/admin', href: '/admin' });
     }
-    segs.push({ text: '4:appearance', active: currentPath === '/appearance', href: '/appearance' });
     return segs;
   });
 
@@ -138,7 +150,6 @@
     segs.push({ text: activeTheme });
     return segs;
   });
-
 </script>
 
 {#if onLogin}
@@ -153,33 +164,28 @@
     appId="keto"
     appName="keto"
     appSub="workspaces"
-    {apps}
+    showRail={false}
     {navGroups}
     {commandGroups}
     principal={session.shellPrincipal}
-    settingsHref="/appearance"
+    accessHref={session.canViewAccess ? '/admin?tab=access' : undefined}
+    onSignOut={() => void session.logout()}
     {statusLeft}
     {statusRight}
   >
-    {#snippet sidebarFooter()}
-      {#if session.user}
-        <div class="user-box">
-          <UserRow
-            name={session.name}
-            email={session.user.email ?? undefined}
-            onclick={() => void goto('/appearance')}
-          />
-          <div class="user-meta">
-            {#if session.isAdmin}
-              <Status tone="info" quiet>Admin</Status>
-            {/if}
-            {#if session.user.method !== 'dev'}
-              <Button size="sm" variant="ghost" onclick={() => void session.logout()}>Sign out</Button>
-            {/if}
-          </div>
-        </div>
-      {/if}
-    {/snippet}
+    {#if hasNoPermissions}
+      <div class="no-perm-banner">
+        <Callout tone="warning" word="No permissions">
+          Your account currently has no workspace permissions assigned.
+          {#if ketoGroups.length > 0}
+            Your Authentik groups (<span class="u-mono">{ketoGroups.join(', ')}</span>) have been discovered — ask an administrator in
+            <span class="u-mono">Access & Permissions</span> to grant permissions.
+          {:else}
+            Ask an administrator to add your user to a <span class="u-mono">grp-keto-*</span> group in Authentik.
+          {/if}
+        </Callout>
+      </div>
+    {/if}
 
     {@render children()}
   </KronosShell>
@@ -195,16 +201,7 @@
     color: var(--ink);
   }
 
-  .user-box {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .user-meta {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0 10px;
+  .no-perm-banner {
+    padding: var(--space-3) var(--space-6) 0;
   }
 </style>

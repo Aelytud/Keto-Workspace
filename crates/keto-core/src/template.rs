@@ -74,6 +74,22 @@ fn default_category() -> String {
 }
 
 impl WorkspaceTemplateSpec {
+    /// Checks whether a principal is allowed to see and launch this template.
+    /// Principals with `templates.manage` or `workspaces.manage` bypass `allowedGroups`.
+    #[must_use]
+    pub fn allows_principal_with_manage(
+        &self,
+        uid: &str,
+        username: &str,
+        groups: &[String],
+        can_manage: bool,
+    ) -> bool {
+        if can_manage {
+            return true;
+        }
+        self.allows_principal(uid, username, groups)
+    }
+
     /// Checks whether a principal with `uid`, `username`, and `groups` is allowed to see and launch this template.
     #[must_use]
     pub fn allows_principal(&self, uid: &str, username: &str, groups: &[String]) -> bool {

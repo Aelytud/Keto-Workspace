@@ -2,13 +2,12 @@ use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomRe
 use kube::CustomResourceExt;
 use thiserror::Error;
 
-use crate::{Workspace, WorkspaceNetworkPolicy, WorkspaceQuota, WorkspaceTemplate};
+use crate::{AccessGroup, Workspace, WorkspaceNetworkPolicy, WorkspaceQuota, WorkspaceTemplate};
 
-/// Error returned while serializing CRD YAML manifests.
 #[derive(Debug, Error)]
 pub enum ExportError {
     #[error("failed to serialize CRD YAML: {0}")]
-    Serialize(#[from] serde_yaml_ng::Error),
+    Yaml(#[from] serde_yaml_ng::Error),
 }
 
 /// Returns all Keto `CustomResourceDefinitions` in deterministic order.
@@ -19,6 +18,7 @@ pub fn all_crds() -> Vec<CustomResourceDefinition> {
         Workspace::crd(),
         WorkspaceQuota::crd(),
         WorkspaceNetworkPolicy::crd(),
+        AccessGroup::crd(),
     ]
 }
 
@@ -44,6 +44,7 @@ pub fn render_crd_files() -> Result<Vec<(String, String)>, ExportError> {
             "workspacenetworkpolicies.yaml",
             WorkspaceNetworkPolicy::crd(),
         ),
+        ("accessgroups.yaml", AccessGroup::crd()),
     ];
 
     let mut files = Vec::with_capacity(entries.len());

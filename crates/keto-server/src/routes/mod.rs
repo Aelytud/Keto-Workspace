@@ -33,6 +33,7 @@ pub struct ServerState {
     pub config: Arc<Config>,
     pub store: Arc<dyn ControlPlaneStore>,
     pub selkies: SelkiesTokenClient,
+    pub rbac: kronos_rbac::RbacService,
     pub owner_tokens: Arc<DashMap<String, OwnerTokenEntry>>,
 }
 
@@ -43,11 +44,13 @@ impl ServerState {
         config: Arc<Config>,
         store: Arc<dyn ControlPlaneStore>,
         selkies: SelkiesTokenClient,
+        rbac: kronos_rbac::RbacService,
     ) -> Self {
         Self {
             config,
             store,
             selkies,
+            rbac,
             owner_tokens: Arc::new(DashMap::new()),
         }
     }
@@ -77,6 +80,7 @@ impl From<QuotaError> for ApiError {
 
 /// The `/api/v1` router (wrap with `Auth::install` and serve with `kronos_http::Server`).
 pub fn router(state: ServerState) -> Router {
+    let rbac_service = state.rbac.clone();
     let api_routes = Router::new()
         .route("/quota", get(user::get_quota))
         .route("/templates", get(user::list_templates))
@@ -118,7 +122,10 @@ pub fn router(state: ServerState) -> Router {
             put(admin::update_crd).delete(admin::delete_crd),
         );
 
-    Router::new().nest("/api/v1", api_routes).with_state(state)
+    Router::new()
+        .nest("/api/v1", api_routes)
+        .with_state(state)
+        .merge(kronos_rbac::router(rbac_service))
 }
 
 pub(crate) fn is_workspace_owner(principal: &Principal, ws: &Workspace) -> bool {
