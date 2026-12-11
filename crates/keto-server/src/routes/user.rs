@@ -86,12 +86,49 @@ pub struct ShareQuery {
     pub share: Option<String>,
 }
 
-/// `GET /api/v1/me` – Returns authenticated user identity, auth mode, and current quota usage.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogsQuery {
+    pub tail_lines: Option<i64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceLogsResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pod_name: Option<String>,
+    pub logs: String,
+}
+
+fn require_any_workspace_perm(principal: &Principal, perms: &[&str]) -> Result<(), ApiError> {
+    if principal.is_admin()
+        || principal.has_permission("workspaces.manage")
+        || principal.has_any_permission(perms)
+    {
+        return Ok(());
+    }
+    Err(ApiError::forbidden(format!(
+        "Missing required permission (one of: {})",
+        perms.join(", ")
+    )))
+}
+
+fn truncate_slug(slug: &str, max_len: usize) -> String {
+    let trimmed: String = slug.chars().take(max_len).collect();
+    let trimmed = trimmed.trim_end_matches('-');
+    if trimmed.is_empty() {
+        "x".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 /// `GET /api/v1/quota` – Effective quota and current usage of the signed-in user.
 pub async fn get_quota(
     State(state): State<ServerState>,
     principal: Principal,
 ) -> Result<Json<QuotaResponse>, ApiError> {
+    require_any_workspace_perm(&principal, &["workspaces.read", "quotas.read"])?;
     let quotas = state.store.list_quotas().await?;
     let workspaces = state.store.list_workspaces().await?;
     let templates: BTreeMap<String, WorkspaceTemplate> = state
@@ -164,11 +201,12 @@ pub async fn list_templates(
     Ok(Json(items))
 }
 
-/// `GET /api/v1/workspaces` – Returns all workspaces owned by the signed-in user.
+/// `GET /api/v1/workspaces` – Returns workspaces owned by or explicitly shared with the signed-in user.
 pub async fn list_workspaces(
     State(state): State<ServerState>,
     principal: Principal,
 ) -> Result<Json<Vec<WorkspaceDto>>, ApiError> {
+    require_any_workspace_perm(&principal, &["workspaces.read"])?;
     let templates: BTreeMap<String, WorkspaceTemplate> = state
         .store
         .list_templates()
@@ -177,20 +215,48 @@ pub async fn list_workspaces(
         .filter_map(|t| t.metadata.name.clone().map(|n| (n, t)))
         .collect();
 
-    let mut workspaces = state.store.list_workspaces().await?;
-    workspaces.retain(|w| is_workspace_owner(&principal, w));
-    workspaces.sort_by(|a, b| a.metadata.name.cmp(&b.metadata.name));
+    let now = Utc::now();
+    let mut visible: Vec<(Workspace, Option<(String, ShareRole)>)> = Vec::new();
+    for ws in state.store.list_workspaces().await? {
+        if is_workspace_owner(&principal, &ws) {
+            visible.push((ws, None));
+        } else {
+            let share_info = ws.spec.shares.iter().find_map(|s| {
+                if s.expires_at > now
+                    && !s.allowed_users.is_empty()
+                    && s.allowed_users
+                        .iter()
+                        .any(|u| u == &principal.username || u == &principal.subject)
+                {
+                    Some((s.id.clone(), s.role))
+                } else {
+                    None
+                }
+            });
+            if let Some(info) = share_info {
+                visible.push((ws, Some(info)));
+            }
+        }
+    }
+    visible.sort_by(|a, b| a.0.metadata.name.cmp(&b.0.metadata.name));
 
-    let mut dtos = Vec::with_capacity(workspaces.len());
-    for ws in workspaces {
+    let mut dtos = Vec::with_capacity(visible.len());
+    for (ws, share_info) in visible {
         let tpl = templates.get(&ws.spec.template_ref);
-        let owner_tok = ensure_owner_selkies_token(&state, &ws, tpl, false).await;
+        let (share_tok, share_role, owner_tok) = match share_info {
+            Some((tok, role)) => (Some(tok), Some(role), None),
+            None => (
+                None,
+                None,
+                ensure_owner_selkies_token(&state, &ws, tpl, false).await,
+            ),
+        };
         dtos.push(compute_workspace_dto(
             &state.config,
             &ws,
             tpl,
-            None,
-            None,
+            share_tok.as_deref(),
+            share_role,
             owner_tok.as_deref(),
         ));
     }
@@ -229,6 +295,18 @@ pub async fn create_workspace(
             req.template_ref
         )));
     }
+
+    if state.user_launch_locks.len() > 4096 {
+        state
+            .user_launch_locks
+            .retain(|_, v| std::sync::Arc::strong_count(v) > 1);
+    }
+    let user_lock = state
+        .user_launch_locks
+        .entry(principal.subject.clone())
+        .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+        .clone();
+    let _launch_guard = user_lock.lock().await;
 
     let all_workspaces = state.store.list_workspaces().await?;
     let all_templates: BTreeMap<String, WorkspaceTemplate> = state
@@ -303,17 +381,19 @@ pub async fn create_workspace(
     let short_id = &Uuid::new_v4().simple().to_string()[..6];
     let user_slug = sanitize_k8s_name(&principal.username);
     let tpl_slug = sanitize_k8s_name(&req.template_ref);
-    let ws_name = sanitize_k8s_name(&format!("ws-{user_slug}-{tpl_slug}-{short_id}"));
+    let u_part = truncate_slug(&user_slug, 20);
+    let t_part = truncate_slug(&tpl_slug, 22);
+    let ws_name = sanitize_k8s_name(&format!("ws-{u_part}-{t_part}-{short_id}"));
 
     let ephemeral = tpl.spec.persistence.mode == PersistenceMode::Ephemeral;
     let pvc_name = if ephemeral {
         None
     } else if tpl.spec.allows_multiple_instances() && !existing_for_tpl.is_empty() {
         Some(sanitize_k8s_name(&format!(
-            "pvc-{user_slug}-{tpl_slug}-{short_id}"
+            "pvc-{u_part}-{t_part}-{short_id}"
         )))
     } else {
-        Some(sanitize_k8s_name(&format!("pvc-{user_slug}-{tpl_slug}")))
+        Some(sanitize_k8s_name(&format!("pvc-{u_part}-{t_part}")))
     };
 
     let labels = BTreeMap::from([
@@ -369,6 +449,7 @@ pub async fn get_workspace(
     Query(query): Query<ShareQuery>,
     headers: HeaderMap,
 ) -> Result<Json<WorkspaceDto>, ApiError> {
+    require_any_workspace_perm(&principal, &["workspaces.read"])?;
     let ws = state
         .store
         .get_workspace(&id)
@@ -400,12 +481,86 @@ pub async fn get_workspace(
     )))
 }
 
+/// `POST /api/v1/workspaces/:id/start` – Starts a stopped workspace or retries a failed one.
+pub async fn start_workspace(
+    State(state): State<ServerState>,
+    principal: Principal,
+    Path(id): Path<String>,
+) -> Result<Json<WorkspaceDto>, ApiError> {
+    require_any_workspace_perm(&principal, &["workspaces.launch"])?;
+    let user_lock = state
+        .user_launch_locks
+        .entry(principal.subject.clone())
+        .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+        .clone();
+    let _launch_guard = user_lock.lock().await;
+
+    let ws = require_owned_workspace(&state, &principal, &id).await?;
+    let phase = ws.status.as_ref().map(|s| s.phase);
+    if ws.metadata.deletion_timestamp.is_some() {
+        return Err(ApiError::conflict(
+            "Workspace is currently terminating".to_string(),
+        ));
+    }
+
+    let tpl = state
+        .store
+        .get_template(&ws.spec.template_ref)
+        .await?
+        .ok_or_else(|| {
+            ApiError::not_found(format!("Template '{}' not found", ws.spec.template_ref))
+        })?;
+
+    if ws.spec.desired_state == DesiredState::Stopped
+        || matches!(
+            phase,
+            Some(WorkspacePhase::Stopped | WorkspacePhase::Failed)
+        )
+    {
+        let all_workspaces = state.store.list_workspaces().await?;
+        let all_templates: BTreeMap<String, WorkspaceTemplate> = state
+            .store
+            .list_templates()
+            .await?
+            .into_iter()
+            .filter_map(|t| t.metadata.name.clone().map(|n| (n, t)))
+            .collect();
+        let quotas = state.store.list_quotas().await?;
+        let effective_quota = resolve_effective_quota(&principal, &quotas);
+        let usage = evaluate_quota_usage(&principal, &all_workspaces, &all_templates);
+        check_launch_quota(&tpl, ws.spec.ephemeral, &usage, effective_quota.as_ref())?;
+
+        let updated = state.store.reset_workspace_for_start(&id).await?;
+        state.owner_tokens.remove(&id);
+        let owner_tok = ensure_owner_selkies_token(&state, &updated, Some(&tpl), false).await;
+        return Ok(Json(compute_workspace_dto(
+            &state.config,
+            &updated,
+            Some(&tpl),
+            None,
+            None,
+            owner_tok.as_deref(),
+        )));
+    }
+
+    let owner_tok = ensure_owner_selkies_token(&state, &ws, Some(&tpl), false).await;
+    Ok(Json(compute_workspace_dto(
+        &state.config,
+        &ws,
+        Some(&tpl),
+        None,
+        None,
+        owner_tok.as_deref(),
+    )))
+}
+
 /// `POST /api/v1/workspaces/:id/stop` – Stops a running workspace (preserving PVC if persistent).
 pub async fn stop_workspace(
     State(state): State<ServerState>,
     principal: Principal,
     Path(id): Path<String>,
 ) -> Result<Json<WorkspaceDto>, ApiError> {
+    require_any_workspace_perm(&principal, &["workspaces.launch"])?;
     let ws = require_owned_workspace(&state, &principal, &id).await?;
     let updated = state
         .store
@@ -423,13 +578,63 @@ pub async fn stop_workspace(
     )))
 }
 
+/// `POST /api/v1/workspaces/:id/restart` – Deletes the workspace Pod so the operator recreates it cleanly.
+pub async fn restart_workspace(
+    State(state): State<ServerState>,
+    principal: Principal,
+    Path(id): Path<String>,
+) -> Result<Json<WorkspaceDto>, ApiError> {
+    require_any_workspace_perm(&principal, &["workspaces.launch"])?;
+    let ws = require_owned_workspace(&state, &principal, &id).await?;
+    let phase = ws.status.as_ref().map(|s| s.phase);
+    if ws.spec.desired_state == DesiredState::Stopped
+        || ws.metadata.deletion_timestamp.is_some()
+        || matches!(
+            phase,
+            Some(WorkspacePhase::Stopped | WorkspacePhase::Failed)
+        )
+    {
+        return Err(ApiError::conflict(
+            "Workspace must be running to restart its pod".to_string(),
+        ));
+    }
+
+    state.store.restart_workspace_pod(&id).await?;
+    state.owner_tokens.remove(&id);
+    let refreshed = state.store.get_workspace(&id).await?.unwrap_or(ws);
+    let tpl = state
+        .store
+        .get_template(&refreshed.spec.template_ref)
+        .await?;
+    Ok(Json(compute_workspace_dto(
+        &state.config,
+        &refreshed,
+        tpl.as_ref(),
+        None,
+        None,
+        None,
+    )))
+}
+
 /// `POST /api/v1/workspaces/:id/extend` – Resets the idle countdown for an active workspace.
 pub async fn extend_workspace(
     State(state): State<ServerState>,
     principal: Principal,
     Path(id): Path<String>,
 ) -> Result<Json<WorkspaceDto>, ApiError> {
+    require_any_workspace_perm(&principal, &["workspaces.launch"])?;
     let ws = require_owned_workspace(&state, &principal, &id).await?;
+    let phase = ws.status.as_ref().map(|s| s.phase);
+    if ws.spec.desired_state == DesiredState::Stopped
+        || matches!(
+            phase,
+            Some(WorkspacePhase::Stopped | WorkspacePhase::Failed)
+        )
+    {
+        return Err(ApiError::conflict(
+            "Cannot extend a stopped or failed workspace".to_string(),
+        ));
+    }
     let tpl = state.store.get_template(&ws.spec.template_ref).await?;
     let idle_dur = tpl
         .as_ref()
@@ -461,6 +666,7 @@ pub async fn reset_workspace_pvc(
     principal: Principal,
     Path(id): Path<String>,
 ) -> Result<Json<WorkspaceDto>, ApiError> {
+    require_any_workspace_perm(&principal, &["workspaces.launch"])?;
     let ws = require_owned_workspace(&state, &principal, &id).await?;
     if ws.spec.ephemeral {
         return Err(ApiError::bad_request(
@@ -500,10 +706,46 @@ pub async fn delete_workspace(
     principal: Principal,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
+    require_any_workspace_perm(&principal, &["workspaces.launch"])?;
     let _ws = require_owned_workspace(&state, &principal, &id).await?;
     state.owner_tokens.remove(&id);
     state.store.delete_workspace(&id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /api/v1/workspaces/:id/logs` – Fetches recent container logs for the workspace Pod.
+pub async fn get_workspace_logs(
+    State(state): State<ServerState>,
+    principal: Principal,
+    Path(id): Path<String>,
+    Query(query): Query<LogsQuery>,
+) -> Result<Json<WorkspaceLogsResponse>, ApiError> {
+    require_any_workspace_perm(&principal, &["workspaces.read"])?;
+    let ws = state
+        .store
+        .get_workspace(&id)
+        .await?
+        .ok_or_else(|| ApiError::not_found(format!("Workspace '{id}' not found")))?;
+    if !is_workspace_owner(&principal, &ws)
+        && !principal.is_admin()
+        && !principal.has_permission("workspaces.manage")
+    {
+        return Err(ApiError::forbidden(format!(
+            "Workspace '{id}' is owned by another user"
+        )));
+    }
+    let Some(pod_name) = ws.status.as_ref().and_then(|s| s.pod_name.as_deref()) else {
+        return Ok(Json(WorkspaceLogsResponse {
+            pod_name: None,
+            logs: String::new(),
+        }));
+    };
+    let tail = query.tail_lines.unwrap_or(200).clamp(1, 5000);
+    let logs = state.store.get_pod_logs(pod_name, tail).await?;
+    Ok(Json(WorkspaceLogsResponse {
+        pod_name: Some(pod_name.to_string()),
+        logs,
+    }))
 }
 
 /// `GET /api/v1/workspaces/:id/events` – Server-Sent Events stream of live workspace lifecycle updates.
@@ -514,6 +756,7 @@ pub async fn workspace_events(
     Query(query): Query<ShareQuery>,
     headers: HeaderMap,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    require_any_workspace_perm(&principal, &["workspaces.read"])?;
     let ws = state
         .store
         .get_workspace(&id)
@@ -559,6 +802,10 @@ pub async fn workspace_events(
             let eff_share = eff_share.clone();
             async move {
                 let update = msg.ok()?;
+                if update.deleted {
+                    let data = serde_json::json!({ "name": update.workspace_id }).to_string();
+                    return Some(Ok(Event::default().event("deleted").data(data)));
+                }
                 let owner_tok = if eff_share.is_none() {
                     ensure_owner_selkies_token(&state, &update.workspace, tpl.as_ref(), false).await
                 } else {

@@ -35,6 +35,7 @@ pub struct ServerState {
     pub selkies: SelkiesTokenClient,
     pub rbac: kronos_rbac::RbacService,
     pub owner_tokens: Arc<DashMap<String, OwnerTokenEntry>>,
+    pub user_launch_locks: Arc<DashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl ServerState {
@@ -52,6 +53,7 @@ impl ServerState {
             selkies,
             rbac,
             owner_tokens: Arc::new(DashMap::new()),
+            user_launch_locks: Arc::new(DashMap::new()),
         }
     }
 }
@@ -92,12 +94,15 @@ pub fn router(state: ServerState) -> Router {
             "/workspaces/{id}",
             get(user::get_workspace).delete(user::delete_workspace),
         )
+        .route("/workspaces/{id}/start", post(user::start_workspace))
         .route("/workspaces/{id}/stop", post(user::stop_workspace))
+        .route("/workspaces/{id}/restart", post(user::restart_workspace))
         .route("/workspaces/{id}/extend", post(user::extend_workspace))
         .route(
             "/workspaces/{id}/reset-pvc",
             post(user::reset_workspace_pvc),
         )
+        .route("/workspaces/{id}/logs", get(user::get_workspace_logs))
         .route("/workspaces/{id}/events", get(user::workspace_events))
         .route(
             "/workspaces/{id}/shares",
@@ -108,6 +113,10 @@ pub fn router(state: ServerState) -> Router {
             delete(shares::revoke_share),
         )
         .route("/admin/workspaces", get(admin::list_all_workspaces))
+        .route(
+            "/admin/workspaces/{id}",
+            delete(admin::delete_any_workspace),
+        )
         .route(
             "/admin/workspaces/{id}/force-stop",
             post(admin::force_stop_workspace),
@@ -132,6 +141,22 @@ pub(crate) fn is_workspace_owner(principal: &Principal, ws: &Workspace) -> bool 
     ws.spec.owner.uid == principal.subject || ws.spec.owner.username == principal.username
 }
 
+/// Deterministically derives an owner Selkies token from the workspace's master token and name
+/// so all `keto-server` replicas agree on the same `own-` token without cross-replica state.
+fn derive_owner_token(master_token: &str, ws_name: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in master_token
+        .as_bytes()
+        .iter()
+        .chain(b":")
+        .chain(ws_name.as_bytes())
+    {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("own-{hash:016x}")
+}
+
 /// Ensures an owner Selkies token exists (and is synced with the Pod when Ready) for `tokenMode: true`.
 pub(crate) async fn ensure_owner_selkies_token(
     state: &ServerState,
@@ -139,23 +164,77 @@ pub(crate) async fn ensure_owner_selkies_token(
     tpl: Option<&WorkspaceTemplate>,
     force_sync: bool,
 ) -> Option<String> {
-    let tpl = tpl?;
-    if !tpl.spec.selkies.token_mode {
-        return None;
+    match sync_workspace_tokens_inner(state, ws, tpl, force_sync).await {
+        Ok(tok) => tok,
+        Err(boxed) => Some(boxed.0),
     }
-    let ws_name = ws.metadata.name.as_deref()?;
+}
+
+/// Ensures an owner Selkies token exists and propagates Selkies sync failures for `Ready` pods.
+pub(crate) async fn sync_workspace_tokens(
+    state: &ServerState,
+    ws: &Workspace,
+    tpl: Option<&WorkspaceTemplate>,
+    force_sync: bool,
+) -> Result<Option<String>, ApiError> {
+    sync_workspace_tokens_inner(state, ws, tpl, force_sync)
+        .await
+        .map_err(|boxed| boxed.1)
+}
+
+async fn sync_workspace_tokens_inner(
+    state: &ServerState,
+    ws: &Workspace,
+    tpl: Option<&WorkspaceTemplate>,
+    force_sync: bool,
+) -> Result<Option<String>, Box<(String, ApiError)>> {
+    let Some(tpl) = tpl else {
+        return Ok(None);
+    };
+    if !tpl.spec.selkies.token_mode {
+        return Ok(None);
+    }
+    let Some(ws_name) = ws.metadata.name.as_deref() else {
+        return Ok(None);
+    };
     let now = Utc::now();
 
+    if state.owner_tokens.len() > 2048 {
+        state.owner_tokens.retain(|_, v| v.expires_at > now);
+    }
+
+    let secret_name = ws.status.as_ref().and_then(|s| s.secret_name.as_deref());
+    let master_token = match secret_name {
+        Some(name) => state
+            .store
+            .get_selkies_master_token(name)
+            .await
+            .ok()
+            .flatten(),
+        None => None,
+    };
+
     let (token, prev_fp) = {
+        let derived = master_token
+            .as_deref()
+            .map(|mt| derive_owner_token(mt, ws_name));
         let mut entry = state
             .owner_tokens
             .entry(ws_name.to_string())
             .or_insert_with(|| OwnerTokenEntry {
-                token: format!("own-{}", &Uuid::new_v4().simple().to_string()[..12]),
+                token: derived.clone().unwrap_or_else(|| {
+                    format!("own-{}", &Uuid::new_v4().simple().to_string()[..12])
+                }),
                 expires_at: now + Duration::hours(12),
                 last_sync_fingerprint: None,
             });
-        if entry.expires_at <= now {
+        if let Some(ref deterministic) = derived {
+            if entry.token != *deterministic {
+                entry.token.clone_from(deterministic);
+                entry.last_sync_fingerprint = None;
+            }
+            entry.expires_at = now + Duration::hours(12);
+        } else if entry.expires_at <= now {
             entry.token = format!("own-{}", &Uuid::new_v4().simple().to_string()[..12]);
             entry.expires_at = now + Duration::hours(12);
             entry.last_sync_fingerprint = None;
@@ -165,16 +244,15 @@ pub(crate) async fn ensure_owner_selkies_token(
 
     if let Some(status) = ws.status.as_ref()
         && status.phase == WorkspacePhase::Ready
-        && let (Some(secret_name), Some(svc_name)) = (
-            status.secret_name.as_deref(),
+        && let (Some(secret_name), Some(svc_name), Some(master_token)) = (
+            secret_name,
             status.service_name.as_deref(),
+            master_token.as_deref(),
         )
     {
         let share_ids: Vec<&str> = ws.spec.shares.iter().map(|s| s.id.as_str()).collect();
         let fp = format!("{}:{}:{}", secret_name, svc_name, share_ids.join(","));
-        if (force_sync || prev_fp.as_deref() != Some(fp.as_str()))
-            && let Ok(Some(master_token)) = state.store.get_selkies_master_token(secret_name).await
-        {
+        if force_sync || prev_fp.as_deref() != Some(fp.as_str()) {
             let port = tpl.spec.selkies.port;
             let base_url = format!(
                 "http://{svc_name}.{}.svc.cluster.local:{port}",
@@ -182,7 +260,7 @@ pub(crate) async fn ensure_owner_selkies_token(
             );
             match state
                 .selkies
-                .sync_tokens(&base_url, &master_token, Some(&token), &ws.spec.shares)
+                .sync_tokens(&base_url, master_token, Some(&token), &ws.spec.shares)
                 .await
             {
                 Ok(()) => {
@@ -192,12 +270,16 @@ pub(crate) async fn ensure_owner_selkies_token(
                 }
                 Err(err) => {
                     warn!(workspace = ws_name, error = %err, "failed to sync Selkies tokens");
+                    return Err(Box::new((
+                        token,
+                        ApiError::bad_gateway(format!("failed to sync Selkies tokens: {err}")),
+                    )));
                 }
             }
         }
     }
 
-    Some(token)
+    Ok(Some(token))
 }
 
 pub(crate) fn compute_workspace_dto(

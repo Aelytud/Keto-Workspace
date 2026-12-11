@@ -144,9 +144,10 @@ pub fn extract_share_token(headers: &HeaderMap, uri: &Uri, workspace_id: &str) -
         return Some(val.to_string());
     }
 
-    if let Some(cookie_hdr) = headers
-        .get(axum::http::header::COOKIE)
-        .and_then(|v| v.to_str().ok())
+    for cookie_hdr in headers
+        .get_all(axum::http::header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
     {
         let cookie_name = format!("keto_share_{workspace_id}");
         for part in cookie_hdr.split(';') {
@@ -160,4 +161,21 @@ pub fn extract_share_token(headers: &HeaderMap, uri: &Uri, workspace_id: &str) -
     }
 
     None
+}
+
+/// Removes `share=...` query parameters before forwarding a URI upstream.
+#[must_use]
+pub fn strip_share_query_param(path_and_query: &str) -> String {
+    let Some((path, query)) = path_and_query.split_once('?') else {
+        return path_and_query.to_string();
+    };
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|kv| !kv.is_empty() && !kv.starts_with("share=") && *kv != "share")
+        .collect();
+    if kept.is_empty() {
+        path.to_string()
+    } else {
+        format!("{path}?{}", kept.join("&"))
+    }
 }

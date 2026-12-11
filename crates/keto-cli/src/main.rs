@@ -1,6 +1,7 @@
 use std::io::BufRead as _;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
@@ -120,9 +121,12 @@ async fn run(source: Source, roles: &[Role]) -> anyhow::Result<()> {
             .context("failed to initialize RBAC AccessGroup CRDs")?;
     }
     let auth = if roles.iter().any(|r| matches!(r, Role::Api | Role::Proxy)) {
+        let mut builder = Auth::builder(cfg.auth.clone(), &cfg.server);
+        if roles.contains(&Role::Api) {
+            builder = builder.permission_resolver(Arc::new(rbac.clone()));
+        }
         Some(
-            Auth::builder(cfg.auth.clone(), &cfg.server)
-                .permission_resolver(Arc::new(rbac.clone()))
+            builder
                 .build()
                 .context("failed to initialize authentication")?,
         )
@@ -144,6 +148,25 @@ async fn run(source: Source, roles: &[Role]) -> anyhow::Result<()> {
             ns.system_namespace.clone(),
             ns.workspaces_namespace.clone(),
         ));
+        let cache_ready = Arc::new(AtomicBool::new(false));
+        {
+            let cache = Arc::clone(&cache);
+            let cache_ready = Arc::clone(&cache_ready);
+            tokio::spawn(async move {
+                cache.wait_until_ready().await;
+                cache_ready.store(true, Ordering::Release);
+            });
+        }
+        server.health().add_check("proxy-cache", move || {
+            let cache_ready = Arc::clone(&cache_ready);
+            async move {
+                if cache_ready.load(Ordering::Acquire) {
+                    Ok(())
+                } else {
+                    Err("workspace reflector cache syncing".to_string())
+                }
+            }
+        });
         let reporter = Arc::new(KubeActivityReporter::new(
             kube.clone(),
             &ns.system_namespace,

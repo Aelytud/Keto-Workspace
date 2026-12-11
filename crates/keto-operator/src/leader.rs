@@ -157,7 +157,8 @@ pub async fn wait_until_leader(
     }
 }
 
-/// Renews the leader lease continuously; returns when leadership is lost or shutdown occurs.
+/// Renews the leader lease continuously; tolerates transient API errors until the lease
+/// duration expires (`renewDeadline`), returning only when leadership is lost or shutdown occurs.
 pub async fn renew_leader_loop(
     client: Client,
     namespace: String,
@@ -166,20 +167,42 @@ pub async fn renew_leader_loop(
     shutdown: CancellationToken,
 ) {
     let interval = Duration::from_secs(config.renew_interval_secs.max(2));
+    let deadline =
+        Duration::from_secs(u64::try_from(config.lease_duration_secs.max(5)).unwrap_or(30));
+    let mut last_renewed = std::time::Instant::now();
+
     loop {
+        let sleep_dur = if last_renewed.elapsed() > interval {
+            Duration::from_secs(2)
+        } else {
+            interval
+        };
         tokio::select! {
-            () = tokio::time::sleep(interval) => {}
+            () = tokio::time::sleep(sleep_dur) => {}
             () = shutdown.cancelled() => return,
         }
         match try_acquire_or_renew(&client, &namespace, &config, &identity).await {
-            Ok(true) => {}
+            Ok(true) => {
+                last_renewed = std::time::Instant::now();
+            }
             Ok(false) => {
                 warn!(lease = %config.lease_name, %identity, "lost operator leader lease");
                 return;
             }
             Err(err) => {
-                warn!(lease = %config.lease_name, error = %err, "failed to renew leader lease");
-                return;
+                if last_renewed.elapsed() >= deadline {
+                    warn!(
+                        lease = %config.lease_name,
+                        error = %err,
+                        "failed to renew leader lease before lease duration expired; stepping down"
+                    );
+                    return;
+                }
+                warn!(
+                    lease = %config.lease_name,
+                    error = %err,
+                    "transient error renewing leader lease; retrying"
+                );
             }
         }
     }

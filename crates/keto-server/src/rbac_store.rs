@@ -7,7 +7,7 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use keto_core::{AccessGroup, AccessGroupSpec, sanitize_k8s_name};
 use kronos_rbac::{PermissionGroup, RbacStore};
 use kube::Client;
-use kube::api::{Api, DeleteParams, ListParams, PostParams};
+use kube::api::{Api, DeleteParams, ListParams, Patch, PatchParams};
 
 const UPDATED_AT_ANNOTATION: &str = "kronos.aelytud.dev/updated-at";
 
@@ -85,28 +85,23 @@ impl RbacStore for KubeRbacStore {
             auto_discovered: group.auto_discovered,
         };
 
-        let saved = if let Some(mut existing) = self.api.get_opt(&key).await? {
-            existing
-                .metadata
-                .annotations
-                .get_or_insert_with(Default::default)
-                .extend(annotations);
-            existing.spec = spec;
-            self.api
-                .replace(&key, &PostParams::default(), &existing)
-                .await?
-        } else {
-            let doc = AccessGroup {
-                metadata: ObjectMeta {
-                    name: Some(key),
-                    namespace: Some(self.namespace.clone()),
-                    annotations: Some(annotations),
-                    ..Default::default()
-                },
-                spec,
-            };
-            self.api.create(&PostParams::default(), &doc).await?
+        let doc = AccessGroup {
+            metadata: ObjectMeta {
+                name: Some(key.clone()),
+                namespace: Some(self.namespace.clone()),
+                annotations: Some(annotations),
+                ..Default::default()
+            },
+            spec,
         };
+        let saved = self
+            .api
+            .patch(
+                &key,
+                &PatchParams::apply("keto-server").force(),
+                &Patch::Apply(&doc),
+            )
+            .await?;
         Ok(Self::from_cr(saved))
     }
 

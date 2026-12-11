@@ -5,30 +5,35 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ws::{
-    Message as AxumWsMsg, Utf8Bytes as AxumUtf8Bytes, WebSocket, WebSocketUpgrade,
+    CloseFrame as AxumCloseFrame, Message as AxumWsMsg, Utf8Bytes as AxumUtf8Bytes, WebSocket,
+    WebSocketUpgrade,
 };
 use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
 use axum::http::header::{self, HeaderName, HeaderValue};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use chrono::Utc;
 use futures::{SinkExt, StreamExt};
-use keto_core::Config;
+use keto_core::{Config, ShareRole};
 use kronos_auth::Auth;
 use kronos_http::{ApiError, CancellationToken};
 use metrics::{Counter, counter};
 use reqwest::Client as HttpClient;
-use tokio_tungstenite::connect_async;
+use tokio_tungstenite::connect_async_tls_with_config;
 use tokio_tungstenite::tungstenite::Message as TungsteniteMsg;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame as TungsteniteCloseFrame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tracing::{debug, info, warn};
 
 use crate::activity::{ActivityReporter, ActivityTracker};
-use crate::authz::{AuthzError, authorize_access};
+use crate::authz::{AccessGrant, AuthzError, authorize_access};
 use crate::cache::{CachedWorkspace, UpstreamCredentials, WorkspaceLookup};
-use crate::routing::{MatchedRoutingMode, RouteTarget, extract_share_token, extract_target};
+use crate::routing::{
+    MatchedRoutingMode, RouteTarget, extract_share_token, extract_target, strip_share_query_param,
+};
 
 const HOP_BY_HOP_HEADERS: &[&str] = &[
     "connection",
@@ -53,7 +58,8 @@ pub struct ProxyState {
 }
 
 impl ProxyState {
-    /// Constructs a [`ProxyState`] with a custom `reqwest` client (disabling automatic redirects).
+    /// Constructs a [`ProxyState`] with a custom `reqwest` client (disabling automatic redirects
+    /// and allowing self-signed in-cluster upstream TLS certificates).
     pub fn new(
         config: Arc<Config>,
         auth: Auth,
@@ -62,6 +68,7 @@ impl ProxyState {
     ) -> anyhow::Result<Self> {
         let http_client = HttpClient::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .danger_accept_invalid_certs(true)
             .connect_timeout(Duration::from_secs(10))
             .build()?;
 
@@ -176,16 +183,29 @@ async fn proxy_handler(State(state): State<ProxyState>, req: Request) -> Respons
     };
 
     let share_token = extract_share_token(&parts.headers, &parts.uri, &workspace_id);
-    if let Err(err) = authorize_access(
+    let grant = match authorize_access(
         &principal,
         &cached.workspace,
         share_token.as_deref(),
         Utc::now(),
     ) {
-        counter!("keto_proxy_authz_denied_total").increment(1);
-        return authz_error_response(&err);
-    }
+        Ok(g) => g,
+        Err(err) => {
+            counter!("keto_proxy_authz_denied_total").increment(1);
+            return authz_error_response(&err, &parts.headers);
+        }
+    };
 
+    let read_only_viewer =
+        matches!(
+            grant,
+            AccessGrant::Shared {
+                role: ShareRole::Viewer,
+                ..
+            }
+        ) && !matches!(cached.credentials, UpstreamCredentials::TokenMode { .. });
+
+    let clean_upstream_path = strip_share_query_param(&upstream_path_and_query);
     let is_query_share = parts
         .uri
         .query()
@@ -198,16 +218,33 @@ async fn proxy_handler(State(state): State<ProxyState>, req: Request) -> Respons
         .is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
 
     if is_ws_request {
+        let requested_protocols: Vec<String> = parts
+            .headers
+            .get_all(header::SEC_WEBSOCKET_PROTOCOL)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|s| s.split(','))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+
         let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &state).await {
             Ok(u) => u,
             Err(err) => return err.into_response(),
         };
-        let upstream_ws_url = format!("{}{}", cached.upstream_ws_base, upstream_path_and_query);
+        let upgrade = if requested_protocols.is_empty() {
+            upgrade
+        } else {
+            upgrade.protocols(requested_protocols)
+        };
+
+        let upstream_ws_url = format!("{}{}", cached.upstream_ws_base, clean_upstream_path);
         let ws_req = match build_upstream_ws_request(
             &upstream_ws_url,
             &parts.headers,
             &cached,
             &state.auth,
+            matched_mode,
         ) {
             Ok(r) => r,
             Err(err) => {
@@ -221,27 +258,62 @@ async fn proxy_handler(State(state): State<ProxyState>, req: Request) -> Respons
         };
 
         let tracker = state.activity.clone();
+        let lookup = state.lookup.clone();
         let ws_id = workspace_id.clone();
 
         return upgrade.on_upgrade(move |client_socket| async move {
             let _guard = tracker.connect(&ws_id);
-            if let Err(err) = tunnel_websocket(client_socket, ws_req, &ws_id).await {
+            if let Err(err) = tunnel_websocket(
+                client_socket,
+                ws_req,
+                &ws_id,
+                grant,
+                lookup,
+                read_only_viewer,
+            )
+            .await
+            {
                 debug!(workspace = %ws_id, error = %err, "websocket tunnel closed");
             }
         });
     }
 
+    if read_only_viewer
+        && matches!(
+            parts.method,
+            Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+        )
+    {
+        return ApiError::forbidden("viewer share links are read-only").into_response();
+    }
+
     state.activity.touch(&workspace_id);
 
+    let secure_cookie = state.config.streams.scheme.eq_ignore_ascii_case("https")
+        || parts
+            .headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("https"));
+
     let req = Request::from_parts(parts, body);
-    let mut resp = forward_http(&state, req, &cached, &upstream_path_and_query).await;
+    let mut resp = forward_http(
+        &state,
+        req,
+        &cached,
+        &clean_upstream_path,
+        &workspace_id,
+        matched_mode,
+    )
+    .await;
     if is_query_share && let Some(ref token) = share_token {
         let cookie_path = match matched_mode {
             MatchedRoutingMode::Path => format!("/s/{workspace_id}/"),
             MatchedRoutingMode::Subdomain => "/".to_string(),
         };
+        let secure_attr = if secure_cookie { "; Secure" } else { "" };
         let cookie_val = format!(
-            "keto_share_{workspace_id}={token}; Path={cookie_path}; HttpOnly; SameSite=Lax"
+            "keto_share_{workspace_id}={token}; Path={cookie_path}; HttpOnly; SameSite=Lax{secure_attr}"
         );
         if let Ok(hdr_val) = HeaderValue::from_str(&cookie_val) {
             resp.headers_mut().append(header::SET_COOKIE, hdr_val);
@@ -255,14 +327,19 @@ async fn forward_http(
     req: Request,
     cached: &CachedWorkspace,
     upstream_path_and_query: &str,
+    workspace_id: &str,
+    matched_mode: MatchedRoutingMode,
 ) -> Response {
     let upstream_url = format!("{}{}", cached.upstream_http_base, upstream_path_and_query);
-    let method = reqwest::Method::from_bytes(req.method().as_str().as_bytes())
-        .unwrap_or(reqwest::Method::GET);
+    let method = Method::from_bytes(req.method().as_str().as_bytes()).unwrap_or(Method::GET);
 
     let mut upstream_req = state.http_client.request(method, &upstream_url);
-    let sanitized_headers =
-        sanitize_upstream_headers(req.headers(), &cached.credentials, &state.auth);
+    let sanitized_headers = sanitize_upstream_headers_for_target(
+        req.headers(),
+        &cached.credentials,
+        &state.auth,
+        (matched_mode == MatchedRoutingMode::Path).then_some(cached.upstream_http_base.as_str()),
+    );
     for (name, value) in &sanitized_headers {
         if let (Ok(rname), Ok(rval)) = (
             HeaderName::from_bytes(name.as_str().as_bytes()),
@@ -286,12 +363,34 @@ async fn forward_http(
     let status =
         StatusCode::from_u16(upstream_resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let mut builder = Response::builder().status(status);
+    let path_prefix = format!("/s/{workspace_id}/");
     for (name, value) in upstream_resp.headers() {
         let lower = name.as_str().to_ascii_lowercase();
         if HOP_BY_HOP_HEADERS.contains(&lower.as_str()) {
             continue;
         }
-        if let (Ok(aname), Ok(aval)) = (
+
+        let rewritten_val: Option<HeaderValue> =
+            if matched_mode == MatchedRoutingMode::Path && lower == "location" {
+                value.to_str().ok().and_then(|loc| {
+                    if loc.starts_with('/') && !loc.starts_with(&path_prefix) {
+                        HeaderValue::from_str(&format!("/s/{workspace_id}{loc}")).ok()
+                    } else {
+                        None
+                    }
+                })
+            } else if matched_mode == MatchedRoutingMode::Path && lower == "set-cookie" {
+                value.to_str().ok().and_then(|sc| {
+                    rewrite_set_cookie_path(sc, &path_prefix)
+                        .and_then(|r| HeaderValue::from_str(&r).ok())
+                })
+            } else {
+                None
+            };
+
+        if let Some(aval) = rewritten_val {
+            builder = builder.header(name.clone(), aval);
+        } else if let (Ok(aname), Ok(aval)) = (
             HeaderName::from_bytes(name.as_str().as_bytes()),
             HeaderValue::from_bytes(value.as_bytes()),
         ) {
@@ -313,14 +412,42 @@ async fn forward_http(
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
+fn rewrite_set_cookie_path(raw: &str, path_prefix: &str) -> Option<String> {
+    let mut changed = false;
+    let parts: Vec<String> = raw
+        .split(';')
+        .map(|part| {
+            let trimmed = part.trim();
+            if let Some((k, v)) = trimmed.split_once('=')
+                && k.trim().eq_ignore_ascii_case("Path")
+            {
+                let p = v.trim();
+                if p.starts_with('/') && !p.starts_with(path_prefix) {
+                    changed = true;
+                    let tail = p.trim_start_matches('/');
+                    return format!("Path={path_prefix}{tail}");
+                }
+            }
+            trimmed.to_string()
+        })
+        .collect();
+    changed.then(|| parts.join("; "))
+}
+
 fn build_upstream_ws_request(
     upstream_ws_url: &str,
     inbound_headers: &HeaderMap,
     cached: &CachedWorkspace,
     auth: &Auth,
+    matched_mode: MatchedRoutingMode,
 ) -> anyhow::Result<tokio_tungstenite::tungstenite::http::Request<()>> {
     let mut ws_req = upstream_ws_url.into_client_request()?;
-    let sanitized = sanitize_upstream_headers(inbound_headers, &cached.credentials, auth);
+    let sanitized = sanitize_upstream_headers_for_target(
+        inbound_headers,
+        &cached.credentials,
+        auth,
+        (matched_mode == MatchedRoutingMode::Path).then_some(cached.upstream_http_base.as_str()),
+    );
 
     for (name, value) in &sanitized {
         if let (Ok(tname), Ok(tval)) = (
@@ -345,8 +472,11 @@ async fn tunnel_websocket(
     client_ws: WebSocket,
     upstream_req: tokio_tungstenite::tungstenite::http::Request<()>,
     workspace_id: &str,
+    grant: AccessGrant,
+    lookup: Arc<dyn WorkspaceLookup>,
+    read_only_viewer: bool,
 ) -> anyhow::Result<()> {
-    let (upstream_ws, _) = connect_async(upstream_req).await?;
+    let (upstream_ws, _) = connect_async_tls_with_config(upstream_req, None, false, None).await?;
     let (mut client_tx, mut client_rx) = client_ws.split();
     let (mut upstream_tx, mut upstream_rx) = upstream_ws.split();
 
@@ -359,6 +489,9 @@ async fn tunnel_websocket(
                 Ok(m) => m,
                 Err(err) => return Err(anyhow::anyhow!("client ws read error: {err}")),
             };
+            if read_only_viewer && matches!(msg, AxumWsMsg::Text(_) | AxumWsMsg::Binary(_)) {
+                continue;
+            }
             in_bytes.increment(axum_msg_len(&msg) as u64);
             let converted = axum_to_tungstenite(msg);
             let is_close = matches!(converted, TungsteniteMsg::Close(_));
@@ -388,6 +521,32 @@ async fn tunnel_websocket(
         Ok::<(), anyhow::Error>(())
     };
 
+    let share_monitor = async {
+        let AccessGrant::Shared { ref share_id, .. } = grant else {
+            return std::future::pending::<()>().await;
+        };
+        let mut ticker = tokio::time::interval(Duration::from_secs(10));
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            let now = Utc::now();
+            let valid = lookup.get(workspace_id).await.is_some_and(|c| {
+                c.workspace
+                    .status
+                    .as_ref()
+                    .is_some_and(|s| s.phase == keto_core::WorkspacePhase::Ready)
+                    && c.workspace
+                        .spec
+                        .shares
+                        .iter()
+                        .any(|s| s.id == *share_id && s.expires_at > now)
+            });
+            if !valid {
+                break;
+            }
+        }
+    };
+
     tokio::select! {
         r = client_to_upstream => {
             if let Err(err) = r {
@@ -398,6 +557,15 @@ async fn tunnel_websocket(
             if let Err(err) = r {
                 debug!(workspace = workspace_id, error = %err, "upstream->client loop ended");
             }
+        }
+        () = share_monitor => {
+            info!(workspace = workspace_id, "closing websocket after share revocation or expiry");
+            let _ = client_tx
+                .send(AxumWsMsg::Close(Some(AxumCloseFrame {
+                    code: 1008,
+                    reason: "share grant revoked or expired".into(),
+                })))
+                .await;
         }
     }
 
@@ -426,7 +594,10 @@ fn axum_to_tungstenite(msg: AxumWsMsg) -> TungsteniteMsg {
         AxumWsMsg::Binary(b) => TungsteniteMsg::Binary(b),
         AxumWsMsg::Ping(p) => TungsteniteMsg::Ping(p),
         AxumWsMsg::Pong(p) => TungsteniteMsg::Pong(p),
-        AxumWsMsg::Close(_) => TungsteniteMsg::Close(None),
+        AxumWsMsg::Close(frame) => TungsteniteMsg::Close(frame.map(|f| TungsteniteCloseFrame {
+            code: CloseCode::from(f.code),
+            reason: f.reason.as_str().into(),
+        })),
     }
 }
 
@@ -436,26 +607,41 @@ fn tungstenite_to_axum(msg: TungsteniteMsg) -> Option<AxumWsMsg> {
         TungsteniteMsg::Binary(b) => Some(AxumWsMsg::Binary(b)),
         TungsteniteMsg::Ping(p) => Some(AxumWsMsg::Ping(p)),
         TungsteniteMsg::Pong(p) => Some(AxumWsMsg::Pong(p)),
-        TungsteniteMsg::Close(_) => Some(AxumWsMsg::Close(None)),
+        TungsteniteMsg::Close(frame) => Some(AxumWsMsg::Close(frame.map(|f| AxumCloseFrame {
+            code: u16::from(f.code),
+            reason: AxumUtf8Bytes::from(f.reason.as_str()),
+        }))),
         TungsteniteMsg::Frame(_) => None,
     }
 }
 
-/// Strips hop-by-hop headers, identity headers, Kronos auth cookies and share credentials,
-/// then injects only the per-session upstream credential.
+/// Strips hop-by-hop headers, `Authorization`, identity headers, Kronos auth cookies and share
+/// credentials, merges multiple `Cookie` headers (HTTP/2), and injects only the per-session
+/// upstream credential.
 #[must_use]
 pub fn sanitize_upstream_headers(
     inbound: &HeaderMap,
     credentials: &UpstreamCredentials,
     auth: &Auth,
 ) -> HeaderMap {
+    sanitize_upstream_headers_for_target(inbound, credentials, auth, None)
+}
+
+fn sanitize_upstream_headers_for_target(
+    inbound: &HeaderMap,
+    credentials: &UpstreamCredentials,
+    auth: &Auth,
+    rewrite_origin: Option<&str>,
+) -> HeaderMap {
     let mut out = HeaderMap::new();
     let identity_headers = auth.identity_headers();
+    let mut merged_cookies: Vec<String> = Vec::new();
 
     for (name, value) in inbound {
         let lower = name.as_str().to_ascii_lowercase();
         if HOP_BY_HOP_HEADERS.contains(&lower.as_str())
             || lower == "host"
+            || lower == "authorization"
             || lower == "x-keto-share"
             || lower.starts_with("x-authentik-")
             || lower.starts_with("sec-websocket-")
@@ -464,28 +650,38 @@ pub fn sanitize_upstream_headers(
             continue;
         }
 
+        if lower == "origin" && rewrite_origin.is_some() {
+            continue;
+        }
+
         if lower == "cookie" {
             if let Ok(raw) = value.to_str() {
-                let filtered: Vec<&str> = raw
-                    .split(';')
-                    .map(str::trim)
-                    .filter(|pair| {
-                        let key = pair.split('=').next().unwrap_or("").trim();
-                        !key.is_empty()
-                            && !auth.is_auth_cookie(key)
-                            && !key.starts_with("keto_share_")
-                    })
-                    .collect();
-                if !filtered.is_empty()
-                    && let Ok(val) = HeaderValue::from_str(&filtered.join("; "))
-                {
-                    out.insert(header::COOKIE, val);
+                for pair in raw.split(';').map(str::trim) {
+                    let key = pair.split('=').next().unwrap_or("").trim();
+                    if !key.is_empty()
+                        && !auth.is_auth_cookie(key)
+                        && !key.starts_with("keto_share_")
+                    {
+                        merged_cookies.push(pair.to_string());
+                    }
                 }
             }
             continue;
         }
 
         out.append(name.clone(), value.clone());
+    }
+
+    if !merged_cookies.is_empty()
+        && let Ok(val) = HeaderValue::from_str(&merged_cookies.join("; "))
+    {
+        out.insert(header::COOKIE, val);
+    }
+
+    if let Some(origin) = rewrite_origin
+        && let Ok(val) = HeaderValue::from_str(origin)
+    {
+        out.insert(header::ORIGIN, val);
     }
 
     if let UpstreamCredentials::Basic { username, password } = credentials {
@@ -498,7 +694,25 @@ pub fn sanitize_upstream_headers(
     out
 }
 
-fn authz_error_response(err: &AuthzError) -> Response {
+fn authz_error_response(err: &AuthzError, headers: &HeaderMap) -> Response {
+    let wants_html = headers
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("text/html"));
+
+    if wants_html && let AuthzError::WorkspaceNotReady(ws, phase) = err {
+        let escaped_ws = escape_html(ws);
+        let html = format!(
+            "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"3\"><title>Starting {escaped_ws}</title></head><body style=\"font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;display:grid;place-items:center;min-height:100vh;margin:0\"><div style=\"text-align:center;max-width:440px;padding:2rem\"><h1>Workspace is starting</h1><p><code>{escaped_ws}</code> is currently <strong>{phase:?}</strong>. This page refreshes automatically.</p></div></body></html>"
+        );
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+            html,
+        )
+            .into_response();
+    }
+
     let api = match err {
         AuthzError::WorkspaceNotReady(..) => {
             ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "workspace_not_ready")
@@ -508,4 +722,19 @@ fn authz_error_response(err: &AuthzError) -> Response {
         }
     };
     api.detail(err.to_string()).into_response()
+}
+
+fn escape_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#x27;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }

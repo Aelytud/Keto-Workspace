@@ -177,6 +177,16 @@ spec:
               podName:
                 nullable: true
                 type: string
+              proxyConnections:
+                additionalProperties:
+                  format: uint32
+                  minimum: 0.0
+                  type: integer
+                type: object
+              readyAt:
+                format: date-time
+                nullable: true
+                type: string
               recentEvents:
                 default: []
                 items:

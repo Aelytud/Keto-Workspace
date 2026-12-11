@@ -127,6 +127,8 @@ pub struct ContainerSpec {
     pub image: String,
     #[serde(default = "default_pull_policy")]
     pub image_pull_policy: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub image_pull_secrets: Vec<String>,
     #[serde(default = "default_shm_size")]
     pub shm_size: String,
     #[serde(default)]
@@ -147,10 +149,22 @@ fn default_shm_size() -> String {
     "1Gi".to_string()
 }
 
+/// Preset security profile applied to workspace containers.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum SecurityPreset {
+    #[default]
+    Custom,
+    S6Desktop,
+    NonRoot,
+}
+
 /// Security context overrides for containers requiring specific Linux capabilities (e.g. s6-overlay).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ContainerSecuritySpec {
+    #[serde(default)]
+    pub preset: SecurityPreset,
     #[serde(default)]
     pub allow_privilege_escalation: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -159,6 +173,8 @@ pub struct ContainerSecuritySpec {
     pub run_as_user: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_as_group: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fs_group: Option<i64>,
     #[serde(default)]
     pub add_capabilities: Vec<String>,
 }
@@ -172,6 +188,7 @@ pub struct EnvVarSpec {
 }
 
 /// Selkies 2.x streaming configuration.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SelkiesSpec {
@@ -185,6 +202,12 @@ pub struct SelkiesSpec {
     pub default_codec: String,
     #[serde(default = "default_true")]
     pub multi_monitor: bool,
+    #[serde(default)]
+    pub upstream_tls: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readiness_http_path: Option<String>,
+    #[serde(default)]
+    pub liveness_probe_enabled: bool,
 }
 
 impl Default for SelkiesSpec {
@@ -195,6 +218,9 @@ impl Default for SelkiesSpec {
             webrtc_enabled: false,
             default_codec: default_codec(),
             multi_monitor: true,
+            upstream_tls: false,
+            readiness_http_path: None,
+            liveness_probe_enabled: false,
         }
     }
 }

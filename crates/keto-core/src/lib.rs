@@ -35,8 +35,8 @@ pub use quota::{QuotaLimits, QuotaScope, QuotaScopeType, WorkspaceQuota, Workspa
 pub use rbac::{build_rbac_service, default_rbac_config};
 pub use template::{
     AccessSpec, ContainerSecuritySpec, ContainerSpec, EnvVarSpec, GpuSpec, LifecycleSpec,
-    PersistenceMode, PersistenceSpec, ResourceQuantities, SelkiesSpec, TolerationSpec,
-    WorkspaceResourcesSpec, WorkspaceTemplate, WorkspaceTemplateSpec,
+    PersistenceMode, PersistenceSpec, ResourceQuantities, SecurityPreset, SelkiesSpec,
+    TolerationSpec, WorkspaceResourcesSpec, WorkspaceTemplate, WorkspaceTemplateSpec,
 };
 pub use workspace::{
     DesiredState, ShareGrant, ShareRole, Workspace, WorkspaceCondition, WorkspaceEvent,
@@ -71,6 +71,9 @@ mod tests {
         assert_eq!(parse_bytes("2Gi").unwrap(), 2 * 1024 * 1024 * 1024);
         assert_eq!(parse_bytes("1.5Gi").unwrap(), 1_610_612_736);
         assert_eq!(parse_bytes("20G").unwrap(), 20_000_000_000);
+        assert_eq!(parse_bytes("1e3").unwrap(), 1000);
+        assert_eq!(parse_bytes("1.5e3Mi").unwrap(), 1500 * 1024 * 1024);
+        assert_eq!(parse_cpu_millicores("500e-3").unwrap(), 500);
         assert!(parse_bytes("").is_err());
         assert!(parse_bytes("-5Gi").is_err());
         assert!(parse_bytes("5Xi").is_err());
@@ -121,7 +124,7 @@ spec:
   tags: ["linux", "debian"]
   sortOrder: 10
   container:
-    image: "ghcr.io/linuxserver/webtop:debiantrixie"
+    image: "lscr.io/linuxserver/webtop:debian-xfce"
     imagePullPolicy: IfNotPresent
     shmSize: "1Gi"
     env:
@@ -234,6 +237,12 @@ status:
         std::thread::sleep(std::time::Duration::from_millis(5));
         let files_second = render_crd_files().unwrap();
         assert_eq!(files, files_second);
+    }
+
+    #[test]
+    fn network_policy_defaults_blocked_cidrs_when_omitted() {
+        let np: WorkspaceNetworkPolicySpec = serde_json::from_str("{}").unwrap();
+        assert_eq!(np.blocked_cidrs, default_blocked_cidrs());
     }
 
     #[test]

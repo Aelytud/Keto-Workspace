@@ -69,10 +69,7 @@ pub fn parse_bytes(input: &str) -> Result<u64, QuantityError> {
         return Err(QuantityError::Negative(s.to_string()));
     }
 
-    let split_idx = s
-        .find(|c: char| !c.is_ascii_digit() && c != '.')
-        .unwrap_or(s.len());
-    let (num_part, suffix) = s.split_at(split_idx);
+    let (num_part, suffix) = split_quantity_number_and_suffix(s);
     if num_part.is_empty() {
         return Err(QuantityError::Invalid(s.to_string()));
     }
@@ -94,7 +91,7 @@ pub fn parse_bytes(input: &str) -> Result<u64, QuantityError> {
         _ => return Err(QuantityError::Invalid(s.to_string())),
     };
 
-    if !num_part.contains('.') {
+    if !num_part.contains('.') && !num_part.contains(['e', 'E']) {
         let base = num_part
             .parse::<u64>()
             .map_err(|_| QuantityError::Invalid(s.to_string()))?;
@@ -115,6 +112,45 @@ pub fn parse_bytes(input: &str) -> Result<u64, QuantityError> {
     }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // finite, >= 0, <= u64::MAX
     Ok(bytes as u64)
+}
+
+fn split_quantity_number_and_suffix(s: &str) -> (&str, &str) {
+    let bytes = s.as_bytes();
+    let mut idx = 0;
+    let mut saw_digit = false;
+    let mut saw_dot = false;
+
+    while idx < bytes.len() {
+        let b = bytes[idx];
+        if b.is_ascii_digit() {
+            saw_digit = true;
+            idx += 1;
+        } else if b == b'.' && !saw_dot {
+            saw_dot = true;
+            idx += 1;
+        } else if (b == b'e' || b == b'E') && saw_digit {
+            let next_is_exp = bytes.get(idx + 1).is_some_and(|n| {
+                n.is_ascii_digit()
+                    || ((*n == b'+' || *n == b'-')
+                        && bytes.get(idx + 2).is_some_and(u8::is_ascii_digit))
+            });
+            if !next_is_exp {
+                break;
+            }
+            idx += 1;
+            if matches!(bytes.get(idx), Some(b'+' | b'-')) {
+                idx += 1;
+            }
+            while idx < bytes.len() && bytes[idx].is_ascii_digit() {
+                idx += 1;
+            }
+            break;
+        } else {
+            break;
+        }
+    }
+
+    s.split_at(idx)
 }
 
 /// Parses a duration string (e.g., `"30m"`, `"12h"`, `"1h30m"`, `"90s"`, `"2d"`).

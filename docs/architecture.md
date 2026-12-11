@@ -92,7 +92,7 @@ spec:
   sortOrder: 10
 
   container:
-    image: "ghcr.io/linuxserver/webtop:debiantrixie"
+    image: "lscr.io/linuxserver/webtop:debian-xfce"
     imagePullPolicy: IfNotPresent
     shmSize: "1Gi" # mounted as a memory-backed emptyDir at /dev/shm
     env:

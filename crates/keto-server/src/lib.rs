@@ -88,6 +88,7 @@ mod tests {
                     command: vec![],
                     args: vec![],
                     env: vec![],
+                    image_pull_secrets: vec![],
                     security: keto_core::ContainerSecuritySpec::default(),
                 },
                 selkies: SelkiesSpec::default(),

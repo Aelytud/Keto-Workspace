@@ -30,7 +30,7 @@ pub struct WorkspaceNetworkPolicySpec {
     pub mode: NetworkPolicyMode,
     #[serde(default = "default_true")]
     pub allow_dns: bool,
-    #[serde(default)]
+    #[serde(default = "default_blocked_cidrs")]
     pub blocked_cidrs: Vec<String>,
     #[serde(default)]
     pub allowed_egress: Vec<CustomEgressRule>,

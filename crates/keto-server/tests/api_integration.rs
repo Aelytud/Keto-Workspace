@@ -54,6 +54,7 @@ async fn setup_app() -> (axum::Router, InMemoryControlPlaneStore) {
 
     // Persistent template (allowUserReset = true)
     let mut tpl_desktop = sample_tpl("debian-desktop", true, true);
+    tpl_desktop.spec.selkies.token_mode = true;
     tpl_desktop.spec.access = AccessSpec {
         allowed_groups: vec!["workspace-users".to_string()],
         allowed_users: vec![],
@@ -138,6 +139,7 @@ fn sample_tpl(name: &str, persistent: bool, allow_reset: bool) -> WorkspaceTempl
                 command: vec![],
                 args: vec![],
                 env: vec![],
+                image_pull_secrets: vec![],
                 security: keto_core::ContainerSecuritySpec::default(),
             },
             selkies: keto_core::SelkiesSpec::default(),
@@ -323,6 +325,28 @@ async fn catalog_quota_reset_sharing_admin_and_gitops_protection() {
         .unwrap();
     assert_eq!(resp_bob.status(), StatusCode::OK);
 
+    // Bob sees the explicitly shared workspace in GET /api/v1/workspaces
+    let resp_bob_list = app
+        .clone()
+        .oneshot(req_as(
+            "bob",
+            "workspace-users",
+            "GET",
+            "/api/v1/workspaces",
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_bob_list.status(), StatusCode::OK);
+    let bob_ws_list = read_json(resp_bob_list).await;
+    let shared_entry = bob_ws_list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["name"].as_str() == Some(ws_name.as_str()))
+        .expect("shared workspace should appear in bob's list");
+    assert_eq!(shared_entry["shareRole"].as_str(), Some("Viewer"));
+
     // Revoke share -> Bob immediately forbidden
     let resp_revoke = app
         .clone()
@@ -505,4 +529,88 @@ async fn admin_bypasses_allowed_groups_and_unseen_groups_auto_discover() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn stop_extend_start_and_viewer_token_mode_guards() {
+    let (app, _store) = setup_app().await;
+
+    // Launch non-token-mode ephemeral workspace (`firefox-ephemeral`)
+    let resp_launch = app
+        .clone()
+        .oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "POST",
+            "/api/v1/workspaces",
+            Some(serde_json::json!({ "templateRef": "firefox-ephemeral" })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_launch.status(), StatusCode::CREATED);
+    let ws = read_json(resp_launch).await;
+    let ws_name = ws["name"].as_str().unwrap().to_string();
+
+    // Viewer share is rejected when selkies.tokenMode is false -> 400 Bad Request
+    let resp_viewer = app
+        .clone()
+        .oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "POST",
+            &format!("/api/v1/workspaces/{ws_name}/shares"),
+            Some(serde_json::json!({
+                "role": "Viewer",
+                "expiresInMinutes": 60,
+                "allowedUsers": ["bob"]
+            })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_viewer.status(), StatusCode::BAD_REQUEST);
+
+    // Stop the workspace
+    let resp_stop = app
+        .clone()
+        .oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "POST",
+            &format!("/api/v1/workspaces/{ws_name}/stop"),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_stop.status(), StatusCode::OK);
+    let stopped_ws = read_json(resp_stop).await;
+    assert_eq!(stopped_ws["spec"]["desiredState"].as_str(), Some("Stopped"));
+
+    // Extend while stopped -> 409 Conflict
+    let resp_extend = app
+        .clone()
+        .oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "POST",
+            &format!("/api/v1/workspaces/{ws_name}/extend"),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_extend.status(), StatusCode::CONFLICT);
+
+    // Start resets desiredState back to Running
+    let resp_start = app
+        .oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "POST",
+            &format!("/api/v1/workspaces/{ws_name}/start"),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_start.status(), StatusCode::OK);
+    let started_ws = read_json(resp_start).await;
+    assert_eq!(started_ws["spec"]["desiredState"].as_str(), Some("Running"));
 }

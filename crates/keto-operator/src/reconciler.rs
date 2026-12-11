@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -7,12 +7,13 @@ use futures::StreamExt;
 use k8s_openapi::api::apps::v1::DaemonSet;
 use k8s_openapi::api::core::v1::{Event as K8sEvent, PersistentVolumeClaim, Pod, Secret, Service};
 use k8s_openapi::api::networking::v1::NetworkPolicy;
-use keto_core::Config;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use keto_core::{
-    ANNOTATION_RESET_PVC, DesiredState, FINALIZER_WORKSPACE, LABEL_WORKSPACE,
-    LABEL_WORKSPACE_NAMESPACE, NetworkPolicyMode, PREPULL_DAEMONSET_NAME, PersistenceMode,
-    Workspace, WorkspaceEvent, WorkspaceNetworkPolicy, WorkspaceNetworkPolicySpec, WorkspacePhase,
-    WorkspaceStatus, WorkspaceTemplate, default_blocked_cidrs,
+    ANNOTATION_RESET_PVC, COMPONENT_PREPULL, Config, DesiredState, FINALIZER_WORKSPACE,
+    LABEL_K8S_COMPONENT, LABEL_WORKSPACE, LABEL_WORKSPACE_NAMESPACE, NetworkPolicyMode,
+    PREPULL_DAEMONSET_NAME, PersistenceMode, Workspace, WorkspaceEvent, WorkspaceNetworkPolicy,
+    WorkspaceNetworkPolicySpec, WorkspacePhase, WorkspaceStatus, WorkspaceTemplate,
+    default_blocked_cidrs,
 };
 use kronos_http::CancellationToken;
 use kube::api::{Api, DeleteParams, ListParams, Patch, PatchParams, PostParams};
@@ -25,13 +26,15 @@ use thiserror::Error;
 use tracing::{error, info, warn};
 
 use crate::leader::{renew_leader_loop, resolve_holder_identity, wait_until_leader};
-use crate::lifecycle::{derive_phase, evaluate_timeouts, jiff_to_chrono, ready_condition};
+use crate::lifecycle::{
+    derive_phase_and_reason, evaluate_timeouts, jiff_to_chrono, ready_condition,
+};
 use crate::metrics::{
     record_cold_start_seconds, record_reconcile, record_reconcile_error,
     set_active_workspaces_count,
 };
 use crate::resources::{
-    build_network_policy, build_pod, build_prepull_daemonset, build_pvc, build_service,
+    build_network_policy, build_pod, build_prepull_daemonsets, build_pvc, build_service,
     build_session_secret, generate_session_secret, pvc_name_for, secret_name_for,
 };
 
@@ -72,6 +75,10 @@ pub async fn run_operator(
         if !acquired {
             return Ok(());
         }
+    }
+
+    if let Err(err) = seed_default_network_policies(&client, &ns.system_namespace).await {
+        warn!(error = %err, "failed to seed default WorkspaceNetworkPolicy CRs");
     }
 
     let ws_api: Api<Workspace> = Api::namespaced(client.clone(), &ns.system_namespace);
@@ -152,6 +159,58 @@ pub async fn run_operator(
     Ok(())
 }
 
+async fn seed_default_network_policies(
+    client: &Client,
+    system_namespace: &str,
+) -> Result<(), kube::Error> {
+    let api: Api<WorkspaceNetworkPolicy> = Api::namespaced(client.clone(), system_namespace);
+    let defaults = [
+        WorkspaceNetworkPolicy {
+            metadata: ObjectMeta {
+                name: Some("internet-only".to_string()),
+                namespace: Some(system_namespace.to_string()),
+                ..Default::default()
+            },
+            spec: WorkspaceNetworkPolicySpec {
+                mode: NetworkPolicyMode::InternetOnly,
+                allow_dns: true,
+                blocked_cidrs: default_blocked_cidrs(),
+                allowed_egress: Vec::new(),
+                allow_internet_in_custom_mode: true,
+            },
+        },
+        WorkspaceNetworkPolicy {
+            metadata: ObjectMeta {
+                name: Some("airgapped".to_string()),
+                namespace: Some(system_namespace.to_string()),
+                ..Default::default()
+            },
+            spec: WorkspaceNetworkPolicySpec {
+                mode: NetworkPolicyMode::Airgapped,
+                allow_dns: false,
+                blocked_cidrs: default_blocked_cidrs(),
+                allowed_egress: Vec::new(),
+                allow_internet_in_custom_mode: false,
+            },
+        },
+    ];
+
+    for policy in defaults {
+        let name = policy.metadata.name.as_deref().unwrap_or_default();
+        if api.get_opt(name).await?.is_none() {
+            match api.create(&PostParams::default(), &policy).await {
+                Ok(_) => info!(
+                    network_policy = name,
+                    "seeded default WorkspaceNetworkPolicy"
+                ),
+                Err(kube::Error::Api(ae)) if ae.code == 409 => {}
+                Err(err) => return Err(err),
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn reconcile_workspace(
     ws: Arc<Workspace>,
     ctx: Arc<Context>,
@@ -169,6 +228,33 @@ async fn reconcile_workspace(
     .await
 }
 
+fn update_active_gauge(store: Option<&Store<Workspace>>, exclude_name: Option<&str>) {
+    let Some(store) = store else {
+        return;
+    };
+    let active_count = store
+        .state()
+        .iter()
+        .filter(|w| {
+            if let Some(ex) = exclude_name
+                && w.metadata.name.as_deref() == Some(ex)
+            {
+                return false;
+            }
+            w.status.as_ref().is_some_and(|s| {
+                matches!(
+                    s.phase,
+                    WorkspacePhase::Pending
+                        | WorkspacePhase::PullingImage
+                        | WorkspacePhase::Starting
+                        | WorkspacePhase::Ready
+                )
+            })
+        })
+        .count();
+    set_active_workspaces_count(active_count);
+}
+
 async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, ReconcileError> {
     let ws_name = ws
         .metadata
@@ -179,24 +265,7 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
     let ws_ns = &ctx.config.kubernetes.workspaces_namespace;
     let now = Utc::now();
 
-    if let Some(store) = &ctx.ws_store {
-        let active_count = store
-            .state()
-            .iter()
-            .filter(|w| {
-                w.status.as_ref().is_some_and(|s| {
-                    matches!(
-                        s.phase,
-                        WorkspacePhase::Pending
-                            | WorkspacePhase::PullingImage
-                            | WorkspacePhase::Starting
-                            | WorkspacePhase::Ready
-                    )
-                })
-            })
-            .count();
-        set_active_workspaces_count(active_count);
-    }
+    update_active_gauge(ctx.ws_store.as_ref(), None);
 
     let ws_api: Api<Workspace> = Api::namespaced(ctx.client.clone(), sys_ns);
     let tpl_api: Api<WorkspaceTemplate> = Api::namespaced(ctx.client.clone(), sys_ns);
@@ -208,29 +277,9 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
     let pvc_api: Api<PersistentVolumeClaim> = Api::namespaced(ctx.client.clone(), ws_ns);
     let np_api: Api<NetworkPolicy> = Api::namespaced(ctx.client.clone(), ws_ns);
 
-    let Some(tpl) = tpl_api.get_opt(&ws.spec.template_ref).await? else {
-        let msg = format!("WorkspaceTemplate '{}' not found", ws.spec.template_ref);
-        patch_workspace_status(
-            &ws_api,
-            ws_name,
-            WorkspaceStatus {
-                phase: WorkspacePhase::Failed,
-                observed_generation: ws.metadata.generation,
-                conditions: vec![ready_condition(
-                    WorkspacePhase::Failed,
-                    "TemplateNotFound",
-                    msg,
-                    now,
-                    ws.status.as_ref(),
-                )],
-                ..ws.status.clone().unwrap_or_default()
-            },
-        )
-        .await?;
-        return Ok(Action::requeue(Duration::from_secs(30)));
-    };
+    let prev_status = ws.status.clone().unwrap_or_default();
 
-    // Handle PVC reset annotation safely: stop Pod first, wipe PVC, then clear annotation.
+    // Handle PVC reset annotation safely: stop Pod first, wipe PVC, clear annotation & reset status.
     let reset_requested = ws
         .metadata
         .annotations
@@ -238,16 +287,13 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
         .and_then(|a| a.get(ANNOTATION_RESET_PVC))
         .is_some_and(|v| v == "true");
 
-    if reset_requested
-        && !ws.spec.ephemeral
-        && tpl.spec.persistence.mode == PersistenceMode::Persistent
-    {
+    if reset_requested {
         if pod_api.get_opt(ws_name).await?.is_some() {
             delete_if_exists(&pod_api, ws_name).await?;
             return Ok(Action::requeue(Duration::from_secs(2)));
         }
         let pvc_name = pvc_name_for(&ws);
-        if pvc_api.get_opt(&pvc_name).await?.is_some() {
+        if !ws.spec.ephemeral && pvc_api.get_opt(&pvc_name).await?.is_some() {
             delete_if_exists(&pvc_api, &pvc_name).await?;
             return Ok(Action::requeue(Duration::from_secs(2)));
         }
@@ -261,6 +307,29 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
         ws_api
             .patch(ws_name, &PatchParams::default(), &Patch::Merge(&patch))
             .await?;
+        let reset_status = WorkspaceStatus {
+            phase: WorkspacePhase::Pending,
+            pod_name: None,
+            service_name: None,
+            secret_name: None,
+            node_name: None,
+            active_connections: 0,
+            proxy_connections: BTreeMap::new(),
+            last_activity_at: None,
+            idle_shutdown_at: None,
+            started_at: None,
+            ready_at: None,
+            observed_generation: ws.metadata.generation,
+            conditions: vec![ready_condition(
+                WorkspacePhase::Pending,
+                "PvcReset",
+                "Persistent storage reset; recreating workspace",
+                now,
+                ws.status.as_ref(),
+            )],
+            recent_events: Vec::new(),
+        };
+        patch_workspace_status_if_changed(&ws_api, ws_name, &prev_status, reset_status).await?;
         info!(workspace = ws_name, pvc = %pvc_name, "persistent workspace PVC reset completed");
         return Ok(Action::requeue(Duration::from_secs(1)));
     }
@@ -273,11 +342,10 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
         } else {
             WorkspacePhase::Stopped
         };
-        let prev = ws.status.clone().unwrap_or_default();
         let next_status = WorkspaceStatus {
             phase,
             pod_name: if pod_still_exists {
-                prev.pod_name.clone()
+                prev_status.pod_name.clone()
             } else {
                 None
             },
@@ -285,9 +353,11 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
             secret_name: None,
             node_name: None,
             active_connections: 0,
-            last_activity_at: prev.last_activity_at,
+            proxy_connections: BTreeMap::new(),
+            last_activity_at: prev_status.last_activity_at,
             idle_shutdown_at: None,
             started_at: None,
+            ready_at: None,
             observed_generation: ws.metadata.generation,
             conditions: vec![ready_condition(
                 phase,
@@ -300,9 +370,9 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
                 now,
                 ws.status.as_ref(),
             )],
-            recent_events: prev.recent_events,
+            recent_events: prev_status.recent_events.clone(),
         };
-        patch_workspace_status(&ws_api, ws_name, next_status).await?;
+        patch_workspace_status_if_changed(&ws_api, ws_name, &prev_status, next_status).await?;
         if !pod_still_exists && ws.spec.ephemeral {
             delete_if_exists(&ws_api, ws_name).await?;
             info!(
@@ -318,13 +388,70 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
         });
     }
 
+    // Short-circuit terminal Failed workspaces so runtime objects are not recreated in a loop
+    // and detailed failure conditions (e.g., StartupTimeout, ErrImagePull) are preserved.
+    if prev_status.phase == WorkspacePhase::Failed {
+        delete_ephemeral_runtime_objects(&pod_api, &svc_api, &np_api, &sec_api, ws_name).await?;
+        let conditions = if prev_status.conditions.is_empty() {
+            vec![ready_condition(
+                WorkspacePhase::Failed,
+                "PodFailed",
+                "Workspace Pod failed",
+                now,
+                ws.status.as_ref(),
+            )]
+        } else {
+            prev_status.conditions.clone()
+        };
+        let terminal_status = WorkspaceStatus {
+            phase: WorkspacePhase::Failed,
+            pod_name: None,
+            service_name: None,
+            secret_name: None,
+            node_name: prev_status.node_name.clone(),
+            active_connections: 0,
+            proxy_connections: BTreeMap::new(),
+            last_activity_at: prev_status.last_activity_at,
+            idle_shutdown_at: None,
+            started_at: prev_status.started_at,
+            ready_at: prev_status.ready_at,
+            observed_generation: ws.metadata.generation,
+            conditions,
+            recent_events: prev_status.recent_events.clone(),
+        };
+        patch_workspace_status_if_changed(&ws_api, ws_name, &prev_status, terminal_status).await?;
+        return Ok(Action::await_change());
+    }
+
+    let Some(tpl) = tpl_api.get_opt(&ws.spec.template_ref).await? else {
+        let msg = format!("WorkspaceTemplate '{}' not found", ws.spec.template_ref);
+        let failed_status = WorkspaceStatus {
+            phase: WorkspacePhase::Failed,
+            pod_name: None,
+            service_name: None,
+            secret_name: None,
+            idle_shutdown_at: None,
+            observed_generation: ws.metadata.generation,
+            conditions: vec![ready_condition(
+                WorkspacePhase::Failed,
+                "TemplateNotFound",
+                msg,
+                now,
+                ws.status.as_ref(),
+            )],
+            ..prev_status.clone()
+        };
+        patch_workspace_status_if_changed(&ws_api, ws_name, &prev_status, failed_status).await?;
+        return Ok(Action::requeue(Duration::from_secs(30)));
+    };
+
     // DesiredState::Running
     let policy_spec = match tpl.spec.network_policy_ref.as_deref() {
         Some(ref_name) => {
             if let Some(np) = netpol_crd_api.get_opt(ref_name).await? {
                 np.spec
             } else {
-                tracing::warn!(
+                warn!(
                     network_policy = %ref_name,
                     workspace = %ws_name,
                     "referenced WorkspaceNetworkPolicy not found; falling back to InternetOnly default"
@@ -379,7 +506,14 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
     }
 
     // Reconcile NetworkPolicy and Service via Server-Side Apply
-    let np = build_network_policy(&ws, &tpl, &policy_spec, sys_ns, ws_ns);
+    let np = build_network_policy(
+        &ws,
+        &tpl,
+        &policy_spec,
+        sys_ns,
+        ws_ns,
+        &ctx.config.operator.webrtc,
+    );
     np_api
         .patch(
             ws_name,
@@ -397,28 +531,33 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
         )
         .await?;
 
-    let prev_status = ws.status.clone().unwrap_or_default();
     let existing_pod = pod_api.get_opt(ws_name).await?;
-    let pod = match existing_pod {
-        Some(p) => Some(p),
-        None if prev_status.phase != WorkspacePhase::Failed => {
-            let new_pod = build_pod(
-                &ws,
-                &tpl,
-                &secret_name,
-                sys_ns,
-                ws_ns,
-                &ctx.config.operator.webrtc,
-            );
-            let created = pod_api.create(&PostParams::default(), &new_pod).await?;
-            info!(workspace = ws_name, "created hardened workspace Pod");
-            Some(created)
-        }
-        None => None,
+    let pod = if let Some(p) = existing_pod {
+        Some(p)
+    } else {
+        let new_pod = build_pod(
+            &ws,
+            &tpl,
+            &secret_name,
+            sys_ns,
+            ws_ns,
+            &ctx.config.operator.webrtc,
+            ctx.config.streams.routing_mode,
+        );
+        let created = pod_api.create(&PostParams::default(), &new_pod).await?;
+        info!(workspace = ws_name, "created hardened workspace Pod");
+        Some(created)
     };
 
-    let next_phase = derive_phase(&ws, pod.as_ref(), prev_status.phase);
+    let (next_phase, derived_reason, derived_msg) =
+        derive_phase_and_reason(&ws, pod.as_ref(), prev_status.phase);
     let started_at = prev_status.started_at.or(Some(now));
+    let ready_at = if next_phase == WorkspacePhase::Ready {
+        prev_status.ready_at.or(Some(now))
+    } else {
+        prev_status.ready_at
+    };
+
     if prev_status.phase != WorkspacePhase::Ready
         && next_phase == WorkspacePhase::Ready
         && let Some(start) = started_at
@@ -438,6 +577,7 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
 
     let mut status_for_eval = prev_status.clone();
     status_for_eval.started_at = started_at;
+    status_for_eval.ready_at = ready_at;
     let mut ws_for_eval = (*ws).clone();
     ws_for_eval.status = Some(status_for_eval);
 
@@ -465,43 +605,39 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
 
     let (final_phase, cond_reason, cond_msg) = if eval.mark_failed {
         delete_ephemeral_runtime_objects(&pod_api, &svc_api, &np_api, &sec_api, ws_name).await?;
+        let detail = recent_events
+            .last()
+            .filter(|e| e.event_type.as_deref() == Some("Warning") && !e.message.is_empty())
+            .map_or_default(|e| format!(" ({}: {})", e.reason, e.message));
         (
             WorkspacePhase::Failed,
-            "StartupTimeout",
-            eval.failure_reason
-                .unwrap_or_else(|| "Workspace startup timed out".to_string()),
+            "StartupTimeout".to_string(),
+            format!(
+                "{}{detail}",
+                eval.failure_reason
+                    .unwrap_or_else(|| "Workspace startup timed out".to_string())
+            ),
+        )
+    } else if next_phase == WorkspacePhase::Failed {
+        delete_ephemeral_runtime_objects(&pod_api, &svc_api, &np_api, &sec_api, ws_name).await?;
+        (WorkspacePhase::Failed, derived_reason, derived_msg)
+    } else if next_phase == WorkspacePhase::Ready {
+        (
+            WorkspacePhase::Ready,
+            "SelkiesHealthy".to_string(),
+            format!(
+                "Selkies endpoint reachable on port {}",
+                tpl.spec.selkies.port
+            ),
         )
     } else {
-        match next_phase {
-            WorkspacePhase::Ready => (
-                WorkspacePhase::Ready,
-                "SelkiesHealthy",
-                format!(
-                    "Selkies endpoint reachable on port {}",
-                    tpl.spec.selkies.port
-                ),
-            ),
-            WorkspacePhase::PullingImage => (
-                WorkspacePhase::PullingImage,
-                "PullingImage",
-                "Pulling workspace container image".to_string(),
-            ),
-            WorkspacePhase::Starting => (
-                WorkspacePhase::Starting,
-                "StartingContainer",
-                "Container running; waiting for Selkies readiness".to_string(),
-            ),
-            WorkspacePhase::Failed => (
-                WorkspacePhase::Failed,
-                "PodFailed",
-                "Workspace Pod failed".to_string(),
-            ),
-            other => (
-                other,
-                "Pending",
-                "Waiting for Kubernetes Pod scheduling".to_string(),
-            ),
-        }
+        (next_phase, derived_reason, derived_msg)
+    };
+
+    let active_connections = if prev_status.proxy_connections.is_empty() {
+        prev_status.active_connections
+    } else {
+        prev_status.proxy_connections.values().copied().sum()
     };
 
     let next_status = WorkspaceStatus {
@@ -522,10 +658,16 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
             Some(secret_name)
         },
         node_name,
-        active_connections: prev_status.active_connections,
+        active_connections,
+        proxy_connections: prev_status.proxy_connections.clone(),
         last_activity_at: prev_status.last_activity_at,
-        idle_shutdown_at: eval.next_idle_shutdown_at,
+        idle_shutdown_at: if final_phase == WorkspacePhase::Failed {
+            None
+        } else {
+            eval.next_idle_shutdown_at
+        },
         started_at,
+        ready_at,
         observed_generation: ws.metadata.generation,
         conditions: vec![ready_condition(
             final_phase,
@@ -537,8 +679,12 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
         recent_events,
     };
 
-    patch_workspace_status(&ws_api, ws_name, next_status).await?;
-    Ok(Action::requeue(eval.requeue_after))
+    patch_workspace_status_if_changed(&ws_api, ws_name, &prev_status, next_status).await?;
+    if final_phase == WorkspacePhase::Failed {
+        Ok(Action::await_change())
+    } else {
+        Ok(Action::requeue(eval.requeue_after))
+    }
 }
 
 async fn cleanup_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, ReconcileError> {
@@ -557,10 +703,22 @@ async fn cleanup_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, 
 
     delete_ephemeral_runtime_objects(&pod_api, &svc_api, &np_api, &sec_api, ws_name).await?;
 
-    if ws.spec.ephemeral {
+    // Only persistent workspaces own a PVC; never delete another workspace's PVC from an ephemeral instance.
+    if !ws.spec.ephemeral {
         let pvc_name = pvc_name_for(&ws);
-        delete_if_exists(&pvc_api, &pvc_name).await?;
+        let referenced_by_other = ctx.ws_store.as_ref().is_some_and(|store| {
+            store.state().iter().any(|other| {
+                other.metadata.name.as_deref() != Some(ws_name)
+                    && !other.spec.ephemeral
+                    && pvc_name_for(other) == pvc_name
+            })
+        });
+        if !referenced_by_other {
+            delete_if_exists(&pvc_api, &pvc_name).await?;
+        }
     }
+
+    update_active_gauge(ctx.ws_store.as_ref(), Some(ws_name));
 
     info!(
         workspace = ws_name,
@@ -596,12 +754,16 @@ where
     }
 }
 
-async fn patch_workspace_status(
+async fn patch_workspace_status_if_changed(
     api: &Api<Workspace>,
     name: &str,
-    status: WorkspaceStatus,
+    prev: &WorkspaceStatus,
+    next: WorkspaceStatus,
 ) -> Result<(), kube::Error> {
-    let payload = serde_json::json!({ "status": status });
+    if prev == &next {
+        return Ok(());
+    }
+    let payload = serde_json::json!({ "status": next });
     api.patch_status(name, &PatchParams::default(), &Patch::Merge(&payload))
         .await?;
     Ok(())
@@ -656,23 +818,39 @@ async fn reconcile_prepull(
     );
 
     let templates = tpl_api.list(&ListParams::default()).await?;
-    match build_prepull_daemonset(
+    let desired = build_prepull_daemonsets(
         &templates.items,
         &ctx.config.kubernetes.workspaces_namespace,
         &ctx.config.operator.prepull_pause_image,
-    ) {
-        Some(ds) => {
-            ds_api
-                .patch(
-                    PREPULL_DAEMONSET_NAME,
-                    &PatchParams::apply("keto-operator").force(),
-                    &Patch::Apply(&ds),
-                )
-                .await?;
+    );
+
+    let mut desired_names = BTreeSet::new();
+    for ds in desired {
+        let Some(name) = ds.metadata.name.clone() else {
+            continue;
+        };
+        desired_names.insert(name.clone());
+        ds_api
+            .patch(
+                &name,
+                &PatchParams::apply("keto-operator").force(),
+                &Patch::Apply(&ds),
+            )
+            .await?;
+    }
+
+    let existing = ds_api
+        .list(&ListParams::default().labels(&format!("{LABEL_K8S_COMPONENT}={COMPONENT_PREPULL}")))
+        .await?;
+    for ds in existing.items {
+        if let Some(name) = ds.metadata.name.as_deref()
+            && !desired_names.contains(name)
+        {
+            delete_if_exists(&ds_api, name).await?;
         }
-        None => {
-            delete_if_exists(&ds_api, PREPULL_DAEMONSET_NAME).await?;
-        }
+    }
+    if !desired_names.contains(PREPULL_DAEMONSET_NAME) {
+        delete_if_exists(&ds_api, PREPULL_DAEMONSET_NAME).await?;
     }
 
     Ok(Action::requeue(Duration::from_secs(300)))
