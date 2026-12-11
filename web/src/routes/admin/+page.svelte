@@ -3,8 +3,9 @@
   import { page } from '$app/state';
   import {
     AccessManager,
-    BarList,
+    BarGauge,
     Button,
+    ChartPanel,
     ConfirmDialog,
     EmptyState,
     ErrorState,
@@ -18,7 +19,7 @@
     Table,
     errorMessage,
     pushToast,
-    type BarListItem,
+    type BarGaugeItem,
     type KpiItem,
     type SubNavItem,
     type TableColumn
@@ -213,9 +214,11 @@
 
   const capacityKpis = $derived.by<KpiItem[]>(() => {
     if (!capacity) return [];
+    const allReady = capacity.readyNodes === capacity.nodes.length;
     return [
       {
         label: 'Ready nodes',
+        color: allReady ? undefined : 'amber',
         value: `${capacity.readyNodes} / ${capacity.nodes.length}`
       },
       {
@@ -231,12 +234,36 @@
     ];
   });
 
-  const gpuBars = $derived.by<BarListItem[]>(() =>
+  const cpuNodeGauges = $derived.by<BarGaugeItem[]>(() =>
+    (capacity?.nodes ?? []).map((n) => ({
+      label: n.name,
+      value: Number((n.cpuRequestedMillicores / 1000).toFixed(2)),
+      max: Math.max(1, Number((n.cpuAllocatableMillicores / 1000).toFixed(2))),
+      display: `${(n.cpuRequestedMillicores / 1000).toFixed(1)} / ${(n.cpuAllocatableMillicores / 1000).toFixed(1)} vCPU`,
+      warnAt: 0.8,
+      dangerAt: 0.95
+    }))
+  );
+
+  const memNodeGauges = $derived.by<BarGaugeItem[]>(() =>
+    (capacity?.nodes ?? []).map((n) => ({
+      label: n.name,
+      value: Number((n.memoryRequestedBytes / 1024 ** 3).toFixed(2)),
+      max: Math.max(1, Number((n.memoryAllocatableBytes / 1024 ** 3).toFixed(2))),
+      display: `${formatGiB(n.memoryRequestedBytes)} / ${formatGiB(n.memoryAllocatableBytes)}`,
+      warnAt: 0.8,
+      dangerAt: 0.95
+    }))
+  );
+
+  const gpuBars = $derived.by<BarGaugeItem[]>(() =>
     (capacity?.gpus ?? []).map((g) => ({
       label: g.resourceName,
       value: g.allocated,
-      display: `${g.available} free / ${g.total} total`,
-      main: g.available > 0
+      max: Math.max(1, g.total),
+      display: `${g.allocated} used · ${g.available} free / ${g.total}`,
+      warnAt: 0.8,
+      dangerAt: 0.95
     }))
   );
 </script>
@@ -340,12 +367,20 @@
         <Panel title="Cluster utilization">
           <KpiStrip items={capacityKpis} />
         </Panel>
+        <div class="k-charts-2">
+          <ChartPanel title="Node CPU allocation" description="Requested vCPU vs allocatable node capacity">
+            <BarGauge items={cpuNodeGauges} />
+          </ChartPanel>
+          <ChartPanel title="Node memory allocation" description="Requested GiB vs allocatable node memory">
+            <BarGauge items={memNodeGauges} />
+          </ChartPanel>
+        </div>
         {#if gpuBars.length > 0}
-          <Panel title="Cluster GPU pools">
-            <BarList items={gpuBars} />
-          </Panel>
+          <ChartPanel title="Cluster GPU pools" description="Allocated accelerators across node pools">
+            <BarGauge items={gpuBars} />
+          </ChartPanel>
         {/if}
-        <Panel title="Nodes">
+        <Panel title="Nodes" flush>
           <Table columns={nodeColumns} rows={capacity.nodes as NodeRow[]} rowKey={(n) => n.name} />
         </Panel>
       </div>

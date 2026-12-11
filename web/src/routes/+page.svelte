@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import {
+    Badge,
     Button,
     Callout,
     EmptyState,
@@ -133,16 +134,18 @@
 
   const headerMeta = $derived.by<MetaItem[]>(() => {
     const items: MetaItem[] = [
-      { value: activeDockItems.length, label: 'active' },
+      { value: activeDockItems.length, label: 'active', tone: activeDockItems.length > 0 ? 'success' : undefined },
       { value: templates.length, label: 'templates' }
     ];
     const q = quota;
     if (q) {
       const lim = q.effective?.limits;
       if (lim?.maxConcurrentWorkspaces !== undefined) {
+        const ratio = lim.maxConcurrentWorkspaces > 0 ? q.usage.concurrentWorkspaces / lim.maxConcurrentWorkspaces : 0;
         items.push({
           value: `${q.usage.concurrentWorkspaces} / ${lim.maxConcurrentWorkspaces}`,
-          label: 'quota'
+          label: 'quota',
+          tone: ratio >= 1 ? 'danger' : ratio >= 0.8 ? 'warning' : 'info'
         });
       }
       items.push({
@@ -245,7 +248,7 @@
       <Button href="/workspaces" icon="layers" variant="secondary">My workspaces</Button>
       {#if selectedTemplate}
         <Button
-          variant="primary"
+          variant="success"
           shortcut="c"
           loading={launchingName === selectedTemplate.name}
           disabled={!canLaunch || selectedTemplate.availability.status === 'NodeOffline'}
@@ -351,7 +354,7 @@
 
     {#snippet actions()}
       <Button
-        variant="primary"
+        variant="success"
         size="sm"
         loading={launchingName === selectedTemplate.name}
         disabled={!canLaunch || selectedTemplate.availability.status === 'NodeOffline'}
@@ -360,6 +363,15 @@
         Launch workspace
       </Button>
     {/snippet}
+
+    {#if selectedTemplate.spec.resources.gpu}
+      <div style="display: flex; flex-wrap: wrap; gap: 6px">
+        <Badge tone="violet" dot>
+          {selectedTemplate.spec.resources.gpu.count}x {selectedTemplate.spec.resources.gpu.resourceName}
+        </Badge>
+        <Badge tone="sky">{selectedTemplate.spec.persistence.mode}</Badge>
+      </div>
+    {/if}
 
     {#if selectedTemplate.availability.reason}
       <Callout

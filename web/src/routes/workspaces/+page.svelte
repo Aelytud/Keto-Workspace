@@ -11,12 +11,15 @@
     LoadingBar,
     PageHeader,
     Section,
+    Segmented,
+    SessionCard,
     Skeleton,
     Status,
     Table,
     Timeline,
     pushToast,
     type MetaItem,
+    type RailIconName,
     type TableColumn,
     type TimelineItem,
     type Tone
@@ -33,6 +36,7 @@
   let error = $state<string | null>(null);
   let busyId = $state<string | null>(null);
   let search = $state('');
+  let viewMode = $state<'cards' | 'table'>('cards');
   let selectedName = $state<string | null>(null);
   let resetTargetId = $state<string | null>(null);
   let deleteTargetId = $state<string | null>(null);
@@ -62,6 +66,30 @@
     if (phase === 'Failed') return 'danger';
     if (phase === 'Stopped' || phase === 'Stopping') return undefined;
     return 'warning';
+  }
+
+  function sessionState(phase: WorkspacePhase): 'starting' | 'running' | 'stopping' | 'stopped' | 'error' {
+    if (phase === 'Ready') return 'running';
+    if (phase === 'Failed') return 'error';
+    if (phase === 'Stopping') return 'stopping';
+    if (phase === 'Stopped') return 'stopped';
+    return 'starting';
+  }
+
+  function wsIcon(ws: WorkspaceDto): RailIconName {
+    const raw = (ws.template?.icon ?? '').trim().toLowerCase();
+    const cat = (ws.template?.category ?? ws.spec.templateRef).toLowerCase();
+    if (raw === 'terminal' || raw === 'globe' || raw === 'code' || raw === 'monitor' || raw === 'container' || raw === 'gamepad' || raw === 'box') {
+      return raw;
+    }
+    if (cat.includes('browser') || cat.includes('firefox') || cat.includes('chrome')) return 'globe';
+    if (cat.includes('code') || cat.includes('dev') || cat.includes('ide')) return 'code';
+    if (cat.includes('game')) return 'gamepad';
+    return 'monitor';
+  }
+
+  function wsHue(seed: string): number {
+    return [...seed].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 19);
   }
 
   const filtered = $derived.by(() => {
@@ -237,6 +265,14 @@
 
     <div class="u-toolbar">
       <Input icon="search" placeholder="Filter workspaces" hotkey="/" bind:value={search} />
+      <Segmented
+        items={[
+          { value: 'cards', label: 'Cards' },
+          { value: 'table', label: 'Table' }
+        ]}
+        value={viewMode}
+        onchange={(v) => (viewMode = v === 'table' ? 'table' : 'cards')}
+      />
       <span class="u-spacer"></span>
       <span class="u-muted" style:font-size="13px">{filtered.length} shown</span>
     </div>
@@ -253,6 +289,76 @@
           <Button href="/" variant="primary" size="sm">Browse catalog</Button>
         {/snippet}
       </EmptyState>
+    {:else if viewMode === 'cards'}
+      <div class="k-session-grid">
+        {#each filtered as ws (ws.name)}
+          <SessionCard
+            name={ws.name}
+            detail={ws.template?.displayName || ws.spec.templateRef}
+            state={sessionState(ws.status.phase)}
+            icon={wsIcon(ws)}
+            hue={wsHue(ws.template?.displayName || ws.name)}
+            started={ws.status.startedAt ? new Date(ws.status.startedAt).getTime() : undefined}
+            facts={[
+              ws.spec.ephemeral ? 'Ephemeral' : 'Persistent',
+              ws.status.nodeName || 'Scheduling',
+              `${ws.status.activeConnections} conn${ws.status.activeConnections === 1 ? '' : 's'}`
+            ]}
+            openLabel={ws.status.phase === 'Ready' ? 'Connect' : 'Open stream'}
+            onopen={() => void goto(`/workspace/${encodeURIComponent(ws.name)}`)}
+          >
+            {#snippet actions()}
+              {#if ws.spec.desiredState === 'Running'}
+                <Button
+                  size="sm"
+                  variant="success"
+                  icon="external"
+                  href={`/workspace/${encodeURIComponent(ws.name)}`}
+                >
+                  Connect
+                </Button>
+                {#if ws.status.phase === 'Ready'}
+                  <Button
+                    size="sm"
+                    variant="warning"
+                    icon="clock"
+                    loading={busyId === ws.name}
+                    onclick={() => handleExtend(ws.name)}
+                  >
+                    Extend
+                  </Button>
+                {/if}
+                <Button
+                  size="sm"
+                  variant="danger"
+                  icon="power"
+                  loading={busyId === ws.name}
+                  onclick={() => handleStop(ws.name)}
+                >
+                  Stop
+                </Button>
+              {:else}
+                <Button
+                  size="sm"
+                  variant="success"
+                  icon="power"
+                  loading={busyId === ws.name}
+                  onclick={() => handleResume(ws)}
+                >
+                  Start
+                </Button>
+              {/if}
+              <Button
+                size="sm"
+                variant="ghost"
+                onclick={() => (selectedName = ws.name)}
+              >
+                Inspect
+              </Button>
+            {/snippet}
+          </SessionCard>
+        {/each}
+      </div>
     {:else}
       <Table
         {columns}
@@ -299,7 +405,7 @@
       {#if selectedWs.spec.desiredState === 'Running'}
         <Button
           size="sm"
-          variant="primary"
+          variant="success"
           icon="external"
           href={`/workspace/${encodeURIComponent(selectedWs.name)}`}
         >
@@ -308,6 +414,7 @@
         {#if selectedWs.status.phase === 'Ready'}
           <Button
             size="sm"
+            variant="warning"
             icon="clock"
             loading={busyId === selectedWs.name}
             onclick={() => handleExtend(selectedWs.name)}
@@ -317,6 +424,7 @@
         {/if}
         <Button
           size="sm"
+          variant="danger"
           icon="power"
           loading={busyId === selectedWs.name}
           onclick={() => handleStop(selectedWs.name)}
@@ -326,7 +434,7 @@
       {:else}
         <Button
           size="sm"
-          variant="primary"
+          variant="success"
           icon="power"
           loading={busyId === selectedWs.name}
           onclick={() => handleResume(selectedWs)}
