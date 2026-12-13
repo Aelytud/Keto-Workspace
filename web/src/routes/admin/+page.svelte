@@ -14,13 +14,13 @@
     Panel,
     Skeleton,
     Status,
-    SubNav,
+    Tabs,
     Table,
     errorMessage,
     pushToast,
     type BarListItem,
     type KpiItem,
-    type SubNavItem,
+    type TabItem,
     type TableColumn
   } from '@aelytud/kronos-ui';
   import { api } from '$lib/api/client.js';
@@ -37,25 +37,25 @@
 
   type AdminTab = 'sessions' | 'capacity' | 'templates' | 'quotas' | 'network-policies' | 'access';
 
-  const visibleTabs = $derived.by<SubNavItem[]>(() => {
-    const items: SubNavItem[] = [];
+  const visibleTabs = $derived.by<TabItem[]>(() => {
+    const items: TabItem[] = [];
     if (session.isAdmin || session.can('workspaces.manage')) {
-      items.push({ id: 'sessions', label: 'Live sessions', icon: 'layers' });
+      items.push({ value: 'sessions', label: 'Live sessions' });
     }
     if (session.isAdmin || session.can('capacity.read')) {
-      items.push({ id: 'capacity', label: 'Cluster & GPU', icon: 'cpu' });
+      items.push({ value: 'capacity', label: 'Cluster & GPU' });
     }
     if (session.isAdmin || session.canAny('templates.read', 'templates.manage')) {
-      items.push({ id: 'templates', label: 'Templates', icon: 'box' });
+      items.push({ value: 'templates', label: 'Templates' });
     }
     if (session.isAdmin || session.canAny('quotas.read', 'quotas.manage')) {
-      items.push({ id: 'quotas', label: 'Quotas', icon: 'gauge' });
+      items.push({ value: 'quotas', label: 'Quotas' });
     }
     if (session.isAdmin || session.canAny('network_policies.read', 'network_policies.manage')) {
-      items.push({ id: 'network-policies', label: 'Network policies', icon: 'network' });
+      items.push({ value: 'network-policies', label: 'Network policies' });
     }
     if (session.canViewAccess) {
-      items.push({ id: 'access', label: 'Access & Groups', icon: 'shield' });
+      items.push({ value: 'access', label: 'Access & Groups' });
     }
     return items;
   });
@@ -64,7 +64,7 @@
 
   let activeTab = $state<AdminTab>('sessions');
   $effect(() => {
-    const allowedIds = visibleTabs.map((t) => t.id as AdminTab);
+    const allowedIds = visibleTabs.map((t) => t.value as AdminTab);
     if (requestedTab && allowedIds.includes(requestedTab)) {
       activeTab = requestedTab;
     } else if (allowedIds[0] && !allowedIds.includes(activeTab)) {
@@ -284,7 +284,7 @@
 
   {#if visibleTabs.length > 0}
     <div style="padding: 0 var(--space-6); border-bottom: 1px solid var(--border-subtle)">
-      <SubNav items={visibleTabs} active={activeTab} onchange={switchTab} />
+      <Tabs items={visibleTabs} value={activeTab} onchange={switchTab} />
     </div>
   {/if}
 

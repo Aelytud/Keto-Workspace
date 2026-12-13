@@ -101,7 +101,7 @@
       {:else}
         <span class="u-muted" style:font-size="13px">Waiting for Selkies stream readiness…</span>
       {/if}
-      <Button href="/workspaces" variant="ghost" size="sm">Back to workspaces</Button>
+      <Button href="/" variant="ghost" size="sm">Back to the launcher</Button>
     </div>
   </div>
 </div>

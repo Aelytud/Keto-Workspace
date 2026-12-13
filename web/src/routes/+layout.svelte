@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { installKeyNav } from '@aelytud/kronos-ui';
   import '../app.css';
   import type { Snippet } from 'svelte';
   import { goto } from '$app/navigation';
@@ -7,10 +8,10 @@
     Callout,
     KronosShell,
     ToastViewport,
+    DataSourceBanner,
     getKronosTheme,
     type CommandGroup,
     type NavGroupDef,
-    type StatusLineSegment
   } from '@aelytud/kronos-ui';
   import { getQuota, refreshQuota, session } from '$lib/state/session.svelte.js';
 
@@ -33,6 +34,8 @@
 
   const quota = $derived(getQuota());
   const isStreamView = $derived(currentPath.startsWith('/workspace/'));
+  // The start page brings its own slim frame; the shell is for the technical views.
+  const isLauncher = $derived(currentPath === '/');
   const activeTheme = $derived(getKronosTheme());
 
   const canOpenAdmin = $derived(
@@ -64,50 +67,28 @@
   );
 
   const navGroups = $derived.by<NavGroupDef[]>(() => {
-    const workspaceItems = [
-      { label: 'Catalog', href: '/', active: currentPath === '/', shortcut: 'g c' },
+    const groups: NavGroupDef[] = [
       {
-        label: 'My workspaces',
-        href: '/workspaces',
-        active: currentPath === '/workspaces',
-        shortcut: 'g w',
-        count: quota?.usage.concurrentWorkspaces
+        items: [
+          { label: 'Back to launcher', icon: 'arrow-left', href: '/', active: false, shortcut: 'g c' }
+        ]
       }
     ];
     if (canOpenAdmin) {
-      workspaceItems.push({
-        label: 'Admin console',
-        href: '/admin',
-        active: currentPath === '/admin',
-        shortcut: 'g a',
-        count: undefined
+      groups.push({
+        title: 'Admin',
+        items: [{ label: 'Admin', icon: 'settings', href: '/admin', active: currentPath === '/admin', shortcut: 'g a' }]
       });
     }
-
-    return [
-      {
-        items: [
-          {
-            label: 'Search',
-            shortcut: 'mod+k',
-            onClick: () => window.dispatchEvent(new Event('kronos:command'))
-          }
-        ]
-      },
-      {
-        title: 'Workspaces',
-        items: workspaceItems
-      }
-    ];
+    return groups;
   });
 
   const commandGroups = $derived.by<CommandGroup[]>(() => {
     const nav = [
-      { label: 'Catalog', shortcut: 'g c', onRun: () => void goto('/') },
-      { label: 'My workspaces', shortcut: 'g w', onRun: () => void goto('/workspaces') }
+      { label: 'Launcher', shortcut: 'g c', onRun: () => void goto('/') }
     ];
     if (canOpenAdmin) {
-      nav.push({ label: 'Admin console', shortcut: 'g a', onRun: () => void goto('/admin') });
+      nav.push({ label: 'Admin', shortcut: 'g a', onRun: () => void goto('/admin') });
     }
     if (session.canViewAccess) {
       nav.push({
@@ -126,34 +107,19 @@
     return groups;
   });
 
-  const statusLeft = $derived.by<StatusLineSegment[]>(() => {
-    const segs: StatusLineSegment[] = [
-      { text: '1:catalog', active: currentPath === '/', href: '/' },
-      { text: '2:workspaces', active: currentPath === '/workspaces', href: '/workspaces' }
-    ];
-    if (canOpenAdmin) {
-      segs.push({ text: '3:admin', active: currentPath === '/admin', href: '/admin' });
-    }
-    return segs;
-  });
 
-  const statusRight = $derived.by<StatusLineSegment[]>(() => {
-    const segs: StatusLineSegment[] = [];
-    if (quota?.effective?.limits.maxConcurrentWorkspaces !== undefined) {
-      segs.push({
-        text: `sessions ${quota.usage.concurrentWorkspaces}/${quota.effective.limits.maxConcurrentWorkspaces}`
-      });
-    }
-    if (session.user) {
-      segs.push({ text: session.user.method });
-    }
-    segs.push({ text: activeTheme });
-    return segs;
-  });
+
+  // Arrows or WASD move, E or Enter presses, Q closes or goes back.
+  $effect(() => installKeyNav({ onQuit: () => { if (location.pathname !== '/') void goto('/'); } }));
 </script>
+
+<DataSourceBanner />
 
 {#if onLogin}
   {@render children()}
+{:else if isLauncher}
+  {@render children()}
+  <ToastViewport />
 {:else if isStreamView}
   <div class="stream-viewport">
     {@render children()}
@@ -162,17 +128,16 @@
 {:else}
   <KronosShell
     appId="keto"
-    appName="keto"
-    appSub="workspaces"
+    appName="Keto"
+    appSub="Workspaces"
     showRail={false}
     {navGroups}
     {commandGroups}
     principal={session.shellPrincipal}
     accessHref={session.canViewAccess ? '/admin?tab=access' : undefined}
     onSignOut={() => void session.logout()}
-    {statusLeft}
-    {statusRight}
   >
+    {#snippet logo()}<img src="/logo.svg" alt="" width="24" height="24" />{/snippet}
     {#if hasNoPermissions}
       <div class="no-perm-banner">
         <Callout tone="warning" word="No permissions">

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import {
     Button,
@@ -33,7 +34,7 @@
   let error = $state<string | null>(null);
   let busyId = $state<string | null>(null);
   let search = $state('');
-  let selectedName = $state<string | null>(null);
+  let selectedName = $state<string | null>(page.url.searchParams.get('ws'));
   let resetTargetId = $state<string | null>(null);
   let deleteTargetId = $state<string | null>(null);
 
@@ -216,13 +217,13 @@
 
 <div class="u-main-col">
   <PageHeader
-    breadcrumbs={[{ label: 'Keto' }, { label: 'My workspaces' }]}
-    title="My workspaces"
+    breadcrumbs={[{ label: 'Workspaces', href: '/' }, { label: 'Sessions' }]}
+    title="Sessions"
     meta={headerMeta}
   >
     {#snippet actions()}
       <Button icon="refresh" loading={loading} onclick={loadWorkspaces}>Refresh</Button>
-      <Button href="/" variant="primary" icon="plus" shortcut="c">Launch new</Button>
+      <Button href="/" variant="primary" icon="plus" shortcut="c">Launch app</Button>
     {/snippet}
   </PageHeader>
 

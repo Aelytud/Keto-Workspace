@@ -48,7 +48,7 @@
     actionError = null;
     try {
       await ketoApi.stopWorkspace(stream.workspace.name);
-      await goto('/workspaces');
+      await goto('/');
     } catch (err) {
       actionError = errorMessage(err);
     } finally {
@@ -118,7 +118,7 @@
       onstop={handleStop}
       onresetpvc={handleResetPvc}
       onopenshare={() => (shareOpen = true)}
-      ondisconnect={() => void goto('/workspaces')}
+      ondisconnect={() => void goto('/')}
       ontogglefullscreen={handleToggleFullscreen}
       onopensecondarydisplay={handleSecondaryDisplay}
     />

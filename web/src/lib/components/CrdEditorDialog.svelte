@@ -395,7 +395,7 @@
 
 <Dialog
   bind:open
-  title={entry ? `${isGitOps ? 'View' : 'Edit'} ${entry.kind}: ${entry.name}` : `Create ${kind}`}
+  title={entry ? `${isGitOps ? 'View' : 'Edit'} ${entry.kind}: ${entry.name}` : (kind === 'templates' ? 'New machine' : kind === 'quotas' ? 'New quota' : 'New network policy')}
   description="Configure the resource visually or switch to raw Kubernetes YAML."
   maxWidth="720px"
 >
@@ -584,7 +584,7 @@
     <Button variant="ghost" onclick={() => (open = false)}>Close</Button>
     {#if !isGitOps}
       <Button variant="primary" shortcut="mod+s" loading={saving} onclick={handleSave}>
-        Apply CRD
+        {entry ? 'Save' : 'Create'}
       </Button>
     {/if}
   {/snippet}
