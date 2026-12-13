@@ -24,8 +24,9 @@ spec:
       - name: NVIDIA_DRIVER_CAPABILITIES
         value: "all"
     security:
+      preset: s6-desktop
       allowPrivilegeEscalation: false
-      addCapabilities: ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER"]
+      addCapabilities: ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "KILL"]
   selkies:
     port: 3000
     tokenMode: false

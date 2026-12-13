@@ -1,11 +1,12 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use k8s_openapi::api::apps::v1::{DaemonSet, DaemonSetSpec};
 use k8s_openapi::api::core::v1::{
-    Capabilities, Container, EmptyDirVolumeSource, EnvVar, EnvVarSource, PersistentVolumeClaim,
-    PersistentVolumeClaimSpec, Pod, PodSecurityContext, PodSpec, Probe, ResourceRequirements,
-    Secret, SecretKeySelector, SecurityContext, Service, ServicePort, ServiceSpec, TCPSocketAction,
-    Toleration, Volume, VolumeMount, VolumeResourceRequirements,
+    Capabilities, Container, EmptyDirVolumeSource, EnvVar, EnvVarSource, HTTPGetAction,
+    LocalObjectReference, PersistentVolumeClaim, PersistentVolumeClaimSpec, Pod,
+    PodSecurityContext, PodSpec, Probe, ResourceRequirements, Secret, SecretKeySelector,
+    SecurityContext, Service, ServicePort, ServiceSpec, TCPSocketAction, Toleration, Volume,
+    VolumeMount, VolumeResourceRequirements,
 };
 use k8s_openapi::api::networking::v1::{
     IPBlock, NetworkPolicy, NetworkPolicyEgressRule, NetworkPolicyIngressRule, NetworkPolicyPeer,
@@ -18,12 +19,10 @@ use keto_core::{
     COMPONENT_PREPULL, COMPONENT_PROXY, COMPONENT_WORKSPACE, LABEL_K8S_COMPONENT, LABEL_K8S_NAME,
     LABEL_K8S_NAMESPACE_NAME, LABEL_K8S_PART_OF, LABEL_MANAGED_BY, LABEL_OWNER, LABEL_OWNER_UID,
     LABEL_TEMPLATE, LABEL_WORKSPACE, LABEL_WORKSPACE_NAMESPACE, MANAGED_BY_OPERATOR,
-    NetworkPolicyMode, PREPULL_DAEMONSET_NAME, PersistenceMode, Workspace,
-    WorkspaceNetworkPolicySpec, WorkspaceTemplate, sanitize_k8s_name,
+    NetworkPolicyMode, PREPULL_DAEMONSET_NAME, PersistenceMode, SecurityPreset, StreamRoutingMode,
+    WebRtcConfig, Workspace, WorkspaceNetworkPolicySpec, WorkspaceTemplate, sanitize_k8s_name,
 };
 use rand::Rng;
-
-use keto_core::WebRtcConfig;
 
 const DISALLOWED_CAPABILITIES: &[&str] = &[
     "ALL",
@@ -33,6 +32,15 @@ const DISALLOWED_CAPABILITIES: &[&str] = &[
     "SYS_PTRACE",
     "SYS_RAWIO",
     "DAC_READ_SEARCH",
+];
+
+const S6_DESKTOP_CAPABILITIES: &[&str] = &[
+    "CHOWN",
+    "SETUID",
+    "SETGID",
+    "DAC_OVERRIDE",
+    "FOWNER",
+    "KILL",
 ];
 
 /// Generates a cryptographically random 32-byte hex-encoded per-session secret.
@@ -207,6 +215,14 @@ pub fn build_session_secret(
     }
 }
 
+fn upsert_env(env: &mut Vec<EnvVar>, entry: EnvVar) {
+    if let Some(existing) = env.iter_mut().find(|e| e.name == entry.name) {
+        *existing = entry;
+    } else {
+        env.push(entry);
+    }
+}
+
 /// Builds the hardened workspace Pod in `workspaces_namespace`.
 #[must_use]
 pub fn build_pod(
@@ -216,6 +232,7 @@ pub fn build_pod(
     system_namespace: &str,
     workspaces_namespace: &str,
     webrtc: &WebRtcConfig,
+    routing_mode: StreamRoutingMode,
 ) -> Pod {
     let ws_name = ws
         .metadata
@@ -225,80 +242,117 @@ pub fn build_pod(
         .to_string();
     let labels = workspace_labels(ws, system_namespace);
 
-    let mut env: Vec<EnvVar> = tpl
-        .spec
-        .container
-        .env
-        .iter()
-        .map(|e| EnvVar {
-            name: e.name.clone(),
-            value: Some(e.value.clone()),
-            value_from: None,
-        })
-        .collect();
-
-    if tpl.spec.selkies.token_mode {
-        env.push(secret_env_var(
-            "SELKIES_MASTER_TOKEN",
-            secret_name,
-            "SELKIES_MASTER_TOKEN",
-        ));
-    } else {
-        env.push(secret_env_var("CUSTOM_USER", secret_name, "CUSTOM_USER"));
-        env.push(secret_env_var("PASSWORD", secret_name, "PASSWORD"));
+    let mut env: Vec<EnvVar> = Vec::new();
+    for e in &tpl.spec.container.env {
+        upsert_env(
+            &mut env,
+            EnvVar {
+                name: e.name.clone(),
+                value: Some(e.value.clone()),
+                value_from: None,
+            },
+        );
     }
 
-    env.push(EnvVar {
-        name: "SELKIES_ENABLE_WEBRTC".to_string(),
-        value: Some((tpl.spec.selkies.webrtc_enabled && webrtc.enabled).to_string()),
-        value_from: None,
-    });
+    if routing_mode == StreamRoutingMode::Path && !env.iter().any(|e| e.name == "SUBFOLDER") {
+        upsert_env(
+            &mut env,
+            EnvVar {
+                name: "SUBFOLDER".to_string(),
+                value: Some(format!("/s/{ws_name}/")),
+                value_from: None,
+            },
+        );
+    }
+
+    if tpl.spec.selkies.token_mode {
+        upsert_env(
+            &mut env,
+            secret_env_var("SELKIES_MASTER_TOKEN", secret_name, "SELKIES_MASTER_TOKEN"),
+        );
+    } else {
+        upsert_env(
+            &mut env,
+            secret_env_var("CUSTOM_USER", secret_name, "CUSTOM_USER"),
+        );
+        upsert_env(
+            &mut env,
+            secret_env_var("PASSWORD", secret_name, "PASSWORD"),
+        );
+    }
+
+    upsert_env(
+        &mut env,
+        EnvVar {
+            name: "SELKIES_ENABLE_WEBRTC".to_string(),
+            value: Some((tpl.spec.selkies.webrtc_enabled && webrtc.enabled).to_string()),
+            value_from: None,
+        },
+    );
     if tpl.spec.selkies.webrtc_enabled && webrtc.enabled {
         if let Some(host) = webrtc.turn_server.as_deref().filter(|s| !s.is_empty()) {
-            env.push(EnvVar {
-                name: "SELKIES_TURN_HOST".to_string(),
-                value: Some(host.to_string()),
-                value_from: None,
-            });
-            env.push(EnvVar {
-                name: "SELKIES_TURN_PORT".to_string(),
-                value: Some(webrtc.turn_port.to_string()),
-                value_from: None,
-            });
-            env.push(EnvVar {
-                name: "SELKIES_TURN_PROTOCOL".to_string(),
-                value: Some(webrtc.turn_protocol.clone()),
-                value_from: None,
-            });
+            upsert_env(
+                &mut env,
+                EnvVar {
+                    name: "SELKIES_TURN_HOST".to_string(),
+                    value: Some(host.to_string()),
+                    value_from: None,
+                },
+            );
+            upsert_env(
+                &mut env,
+                EnvVar {
+                    name: "SELKIES_TURN_PORT".to_string(),
+                    value: Some(webrtc.turn_port.to_string()),
+                    value_from: None,
+                },
+            );
+            upsert_env(
+                &mut env,
+                EnvVar {
+                    name: "SELKIES_TURN_PROTOCOL".to_string(),
+                    value: Some(webrtc.turn_protocol.clone()),
+                    value_from: None,
+                },
+            );
         }
         if webrtc
             .turn_shared_secret
             .as_deref()
             .is_some_and(|s| !s.is_empty())
         {
-            env.push(secret_env_var(
-                "SELKIES_TURN_SHARED_SECRET",
-                secret_name,
-                "SELKIES_TURN_SHARED_SECRET",
-            ));
+            upsert_env(
+                &mut env,
+                secret_env_var(
+                    "SELKIES_TURN_SHARED_SECRET",
+                    secret_name,
+                    "SELKIES_TURN_SHARED_SECRET",
+                ),
+            );
         }
         if webrtc
             .turn_username
             .as_deref()
             .is_some_and(|s| !s.is_empty())
         {
-            env.push(secret_env_var(
-                "SELKIES_TURN_USERNAME",
-                secret_name,
-                "SELKIES_TURN_USERNAME",
-            ));
+            upsert_env(
+                &mut env,
+                secret_env_var(
+                    "SELKIES_TURN_USERNAME",
+                    secret_name,
+                    "SELKIES_TURN_USERNAME",
+                ),
+            );
         }
     }
-    env.push(EnvVar {
-        name: "SELKIES_ENCODER".to_string(),
-        value: Some(tpl.spec.selkies.default_codec.clone()),
-        value_from: None,
-    });
+    upsert_env(
+        &mut env,
+        EnvVar {
+            name: "SELKIES_ENCODER".to_string(),
+            value: Some(tpl.spec.selkies.default_codec.clone()),
+            value_from: None,
+        },
+    );
 
     let mut requests = BTreeMap::from([
         (
@@ -329,29 +383,48 @@ pub fn build_pod(
         limits.insert(gpu.resource_name.clone(), qty);
     }
 
-    let safe_add_caps: Vec<String> = tpl
-        .spec
-        .container
-        .security
-        .add_capabilities
-        .iter()
-        .map(|c| c.trim().to_ascii_uppercase())
-        .filter(|c| !c.is_empty() && !DISALLOWED_CAPABILITIES.contains(&c.as_str()))
-        .collect();
+    let sec = &tpl.spec.container.security;
+    let mut safe_add_caps = Vec::new();
+    if sec.preset == SecurityPreset::S6Desktop {
+        for cap in S6_DESKTOP_CAPABILITIES {
+            safe_add_caps.push((*cap).to_string());
+        }
+    }
+    for cap in &sec.add_capabilities {
+        let upper = cap.trim().to_ascii_uppercase();
+        if !upper.is_empty()
+            && !DISALLOWED_CAPABILITIES.contains(&upper.as_str())
+            && !safe_add_caps.contains(&upper)
+        {
+            safe_add_caps.push(upper);
+        }
+    }
+
+    let (run_as_non_root, run_as_user, run_as_group, fs_group) = match sec.preset {
+        SecurityPreset::NonRoot => (
+            sec.run_as_non_root.or(Some(true)),
+            sec.run_as_user.or(Some(1000)),
+            sec.run_as_group.or(Some(1000)),
+            sec.fs_group.or(Some(1000)),
+        ),
+        SecurityPreset::S6Desktop | SecurityPreset::Custom => (
+            sec.run_as_non_root,
+            sec.run_as_user,
+            sec.run_as_group,
+            sec.fs_group
+                .or_else(|| (sec.run_as_non_root == Some(true)).then_some(1000)),
+        ),
+    };
 
     let security_context = SecurityContext {
         privileged: Some(false),
-        allow_privilege_escalation: Some(tpl.spec.container.security.allow_privilege_escalation),
-        run_as_non_root: tpl.spec.container.security.run_as_non_root,
-        run_as_user: tpl.spec.container.security.run_as_user,
-        run_as_group: tpl.spec.container.security.run_as_group,
+        allow_privilege_escalation: Some(sec.allow_privilege_escalation),
+        run_as_non_root,
+        run_as_user,
+        run_as_group,
         capabilities: Some(Capabilities {
             drop: Some(vec!["ALL".to_string()]),
-            add: if safe_add_caps.is_empty() {
-                None
-            } else {
-                Some(safe_add_caps)
-            },
+            add: (!safe_add_caps.is_empty()).then_some(safe_add_caps),
         }),
         ..Default::default()
     };
@@ -400,17 +473,58 @@ pub fn build_pod(
     ];
 
     let selkies_port = i32::from(tpl.spec.selkies.port);
-    let readiness_probe = Probe {
+    let readiness_probe = match tpl
+        .spec
+        .selkies
+        .readiness_http_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        Some(path) => Probe {
+            http_get: Some(HTTPGetAction {
+                path: Some(path.to_string()),
+                port: IntOrString::Int(selkies_port),
+                scheme: Some(
+                    if tpl.spec.selkies.upstream_tls {
+                        "HTTPS"
+                    } else {
+                        "HTTP"
+                    }
+                    .to_string(),
+                ),
+                ..Default::default()
+            }),
+            initial_delay_seconds: Some(3),
+            period_seconds: Some(3),
+            timeout_seconds: Some(2),
+            failure_threshold: Some(30),
+            ..Default::default()
+        },
+        None => Probe {
+            tcp_socket: Some(TCPSocketAction {
+                port: IntOrString::Int(selkies_port),
+                host: None,
+            }),
+            initial_delay_seconds: Some(2),
+            period_seconds: Some(3),
+            timeout_seconds: Some(2),
+            failure_threshold: Some(30),
+            ..Default::default()
+        },
+    };
+
+    let liveness_probe = tpl.spec.selkies.liveness_probe_enabled.then(|| Probe {
         tcp_socket: Some(TCPSocketAction {
             port: IntOrString::Int(selkies_port),
             host: None,
         }),
-        initial_delay_seconds: Some(2),
-        period_seconds: Some(3),
-        timeout_seconds: Some(2),
-        failure_threshold: Some(30),
+        initial_delay_seconds: Some(30),
+        period_seconds: Some(15),
+        timeout_seconds: Some(3),
+        failure_threshold: Some(5),
         ..Default::default()
-    };
+    });
 
     let container = Container {
         name: "workspace".to_string(),
@@ -441,6 +555,7 @@ pub fn build_pod(
         security_context: Some(security_context),
         volume_mounts: Some(volume_mounts),
         readiness_probe: Some(readiness_probe),
+        liveness_probe,
         ..Default::default()
     };
 
@@ -469,6 +584,19 @@ pub fn build_pod(
         Some(tpl.spec.resources.node_selector.clone())
     };
 
+    let image_pull_secrets = if tpl.spec.container.image_pull_secrets.is_empty() {
+        None
+    } else {
+        Some(
+            tpl.spec
+                .container
+                .image_pull_secrets
+                .iter()
+                .map(|name| LocalObjectReference { name: name.clone() })
+                .collect(),
+        )
+    };
+
     Pod {
         metadata: ObjectMeta {
             name: Some(ws_name),
@@ -480,7 +608,9 @@ pub fn build_pod(
             automount_service_account_token: Some(false),
             enable_service_links: Some(false),
             restart_policy: Some("Never".to_string()),
+            image_pull_secrets,
             security_context: Some(PodSecurityContext {
+                fs_group,
                 seccomp_profile: Some(k8s_openapi::api::core::v1::SeccompProfile {
                     type_: "RuntimeDefault".to_string(),
                     localhost_profile: None,
@@ -527,12 +657,18 @@ pub fn build_service(
         .unwrap_or("workspace")
         .to_string();
     let selkies_port = i32::from(tpl.spec.selkies.port);
+    let annotations = tpl
+        .spec
+        .selkies
+        .upstream_tls
+        .then(|| BTreeMap::from([("keto.io/upstream-tls".to_string(), "true".to_string())]));
 
     Service {
         metadata: ObjectMeta {
             name: Some(ws_name.clone()),
             namespace: Some(workspaces_namespace.to_string()),
             labels: Some(workspace_labels(ws, system_namespace)),
+            annotations,
             ..Default::default()
         },
         spec: Some(ServiceSpec {
@@ -553,7 +689,7 @@ pub fn build_service(
 
 /// Builds the per-workspace Kubernetes `NetworkPolicy` enforcing Layer 3 isolation.
 ///
-/// Ingress is unconditionally restricted exclusively to `keto-proxy` Pods in `system_namespace`.
+/// Ingress is unconditionally restricted exclusively to `keto-proxy` and `keto-server` Pods in `system_namespace`.
 #[must_use]
 pub fn build_network_policy(
     ws: &Workspace,
@@ -561,6 +697,7 @@ pub fn build_network_policy(
     policy: &WorkspaceNetworkPolicySpec,
     system_namespace: &str,
     workspaces_namespace: &str,
+    webrtc: &WebRtcConfig,
 ) -> NetworkPolicy {
     let ws_name = ws
         .metadata
@@ -570,24 +707,26 @@ pub fn build_network_policy(
         .to_string();
     let selkies_port = i32::from(tpl.spec.selkies.port);
 
-    let ingress_rule = NetworkPolicyIngressRule {
-        from: Some(vec![NetworkPolicyPeer {
-            namespace_selector: Some(LabelSelector {
-                match_labels: Some(BTreeMap::from([(
-                    LABEL_K8S_NAMESPACE_NAME.to_string(),
-                    system_namespace.to_string(),
-                )])),
-                ..Default::default()
-            }),
-            pod_selector: Some(LabelSelector {
-                match_labels: Some(BTreeMap::from([(
-                    LABEL_K8S_COMPONENT.to_string(),
-                    COMPONENT_PROXY.to_string(),
-                )])),
-                ..Default::default()
-            }),
+    let system_peer = |component: &str| NetworkPolicyPeer {
+        namespace_selector: Some(LabelSelector {
+            match_labels: Some(BTreeMap::from([(
+                LABEL_K8S_NAMESPACE_NAME.to_string(),
+                system_namespace.to_string(),
+            )])),
             ..Default::default()
-        }]),
+        }),
+        pod_selector: Some(LabelSelector {
+            match_labels: Some(BTreeMap::from([(
+                LABEL_K8S_COMPONENT.to_string(),
+                component.to_string(),
+            )])),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let ingress_rule = NetworkPolicyIngressRule {
+        from: Some(vec![system_peer(COMPONENT_PROXY), system_peer("server")]),
         ports: Some(vec![NetworkPolicyPort {
             protocol: Some("TCP".to_string()),
             port: Some(IntOrString::Int(selkies_port)),
@@ -604,11 +743,17 @@ pub fn build_network_policy(
             if policy.allow_dns {
                 egress_rules.push(dns_egress_rule());
             }
+            if tpl.spec.selkies.webrtc_enabled && webrtc.enabled {
+                egress_rules.push(coturn_egress_rule(system_namespace, webrtc.turn_port));
+            }
             egress_rules.extend(internet_egress_rules(&policy.blocked_cidrs));
         }
         NetworkPolicyMode::CustomEgress => {
             if policy.allow_dns {
                 egress_rules.push(dns_egress_rule());
+            }
+            if tpl.spec.selkies.webrtc_enabled && webrtc.enabled {
+                egress_rules.push(coturn_egress_rule(system_namespace, webrtc.turn_port));
             }
             for rule in &policy.allowed_egress {
                 let ports = if rule.ports.is_empty() {
@@ -661,6 +806,40 @@ pub fn build_network_policy(
     }
 }
 
+fn coturn_egress_rule(system_namespace: &str, turn_port: u16) -> NetworkPolicyEgressRule {
+    NetworkPolicyEgressRule {
+        to: Some(vec![NetworkPolicyPeer {
+            namespace_selector: Some(LabelSelector {
+                match_labels: Some(BTreeMap::from([(
+                    LABEL_K8S_NAMESPACE_NAME.to_string(),
+                    system_namespace.to_string(),
+                )])),
+                ..Default::default()
+            }),
+            pod_selector: Some(LabelSelector {
+                match_labels: Some(BTreeMap::from([(
+                    LABEL_K8S_COMPONENT.to_string(),
+                    "coturn".to_string(),
+                )])),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }]),
+        ports: Some(vec![
+            NetworkPolicyPort {
+                protocol: Some("UDP".to_string()),
+                port: Some(IntOrString::Int(i32::from(turn_port))),
+                ..Default::default()
+            },
+            NetworkPolicyPort {
+                protocol: Some("TCP".to_string()),
+                port: Some(IntOrString::Int(i32::from(turn_port))),
+                ..Default::default()
+            },
+        ]),
+    }
+}
+
 fn dns_egress_rule() -> NetworkPolicyEgressRule {
     NetworkPolicyEgressRule {
         to: Some(vec![NetworkPolicyPeer {
@@ -682,6 +861,16 @@ fn dns_egress_rule() -> NetworkPolicyEgressRule {
             NetworkPolicyPort {
                 protocol: Some("TCP".to_string()),
                 port: Some(IntOrString::Int(53)),
+                ..Default::default()
+            },
+            NetworkPolicyPort {
+                protocol: Some("UDP".to_string()),
+                port: Some(IntOrString::Int(5353)),
+                ..Default::default()
+            },
+            NetworkPolicyPort {
+                protocol: Some("TCP".to_string()),
+                port: Some(IntOrString::Int(5353)),
                 ..Default::default()
             },
         ]),
@@ -731,34 +920,42 @@ fn internet_egress_rules(blocked_cidrs: &[String]) -> Vec<NetworkPolicyEgressRul
     ]
 }
 
-/// Builds the node image prepuller `DaemonSet` for templates with `prepull: true`.
+/// Builds one isolated prepuller `DaemonSet` per `prepull: true` template, preserving each
+/// template's `nodeSelector`, `tolerations`, and `imagePullSecrets` so a broken image or GPU taint
+/// never stalls unrelated templates.
 #[must_use]
-pub fn build_prepull_daemonset(
+pub fn build_prepull_daemonsets(
     templates: &[WorkspaceTemplate],
     workspaces_namespace: &str,
     pause_image: &str,
-) -> Option<DaemonSet> {
-    let mut unique_images: BTreeSet<(String, String)> = BTreeSet::new();
+) -> Vec<DaemonSet> {
+    let mut out = Vec::new();
     for tpl in templates {
-        if tpl.spec.prepull && !tpl.spec.container.image.trim().is_empty() {
-            unique_images.insert((
-                tpl.spec.container.image.clone(),
-                tpl.spec.container.image_pull_policy.clone(),
-            ));
+        if !tpl.spec.prepull || tpl.spec.container.image.trim().is_empty() {
+            continue;
         }
-    }
+        let Some(tpl_name) = tpl.metadata.name.as_deref() else {
+            continue;
+        };
+        let ds_name = sanitize_k8s_name(&format!("{PREPULL_DAEMONSET_NAME}-{tpl_name}"));
+        let labels = BTreeMap::from([
+            (LABEL_K8S_NAME.to_string(), ds_name.clone()),
+            (
+                LABEL_K8S_COMPONENT.to_string(),
+                COMPONENT_PREPULL.to_string(),
+            ),
+            (LABEL_K8S_PART_OF.to_string(), "keto".to_string()),
+            (
+                LABEL_MANAGED_BY.to_string(),
+                MANAGED_BY_OPERATOR.to_string(),
+            ),
+            ("keto.io/prepull-template".to_string(), tpl_name.to_string()),
+        ]);
 
-    if unique_images.is_empty() {
-        return None;
-    }
-
-    let init_containers: Vec<Container> = unique_images
-        .into_iter()
-        .enumerate()
-        .map(|(idx, (image, pull_policy))| Container {
-            name: format!("prepull-{idx}"),
-            image: Some(image),
-            image_pull_policy: Some(pull_policy),
+        let init_container = Container {
+            name: "prepull".to_string(),
+            image: Some(tpl.spec.container.image.clone()),
+            image_pull_policy: Some(tpl.spec.container.image_pull_policy.clone()),
             command: Some(vec![
                 "/bin/sh".to_string(),
                 "-c".to_string(),
@@ -785,78 +982,91 @@ pub fn build_prepull_daemonset(
                 ..Default::default()
             }),
             ..Default::default()
-        })
-        .collect();
+        };
 
-    let labels = BTreeMap::from([
-        (
-            LABEL_K8S_NAME.to_string(),
-            PREPULL_DAEMONSET_NAME.to_string(),
-        ),
-        (
-            LABEL_K8S_COMPONENT.to_string(),
-            COMPONENT_PREPULL.to_string(),
-        ),
-        (LABEL_K8S_PART_OF.to_string(), "keto".to_string()),
-        (
-            LABEL_MANAGED_BY.to_string(),
-            MANAGED_BY_OPERATOR.to_string(),
-        ),
-    ]);
+        let node_selector = (!tpl.spec.resources.node_selector.is_empty())
+            .then(|| tpl.spec.resources.node_selector.clone());
+        let tolerations = (!tpl.spec.resources.tolerations.is_empty()).then(|| {
+            tpl.spec
+                .resources
+                .tolerations
+                .iter()
+                .map(|t| Toleration {
+                    key: t.key.clone(),
+                    operator: t.operator.clone(),
+                    value: t.value.clone(),
+                    effect: t.effect.clone(),
+                    toleration_seconds: t.toleration_seconds,
+                })
+                .collect()
+        });
+        let image_pull_secrets = (!tpl.spec.container.image_pull_secrets.is_empty()).then(|| {
+            tpl.spec
+                .container
+                .image_pull_secrets
+                .iter()
+                .map(|name| LocalObjectReference { name: name.clone() })
+                .collect()
+        });
 
-    Some(DaemonSet {
-        metadata: ObjectMeta {
-            name: Some(PREPULL_DAEMONSET_NAME.to_string()),
-            namespace: Some(workspaces_namespace.to_string()),
-            labels: Some(labels.clone()),
-            ..Default::default()
-        },
-        spec: DaemonSetSpec {
-            selector: LabelSelector {
-                match_labels: Some(labels.clone()),
+        out.push(DaemonSet {
+            metadata: ObjectMeta {
+                name: Some(ds_name),
+                namespace: Some(workspaces_namespace.to_string()),
+                labels: Some(labels.clone()),
                 ..Default::default()
             },
-            template: k8s_openapi::api::core::v1::PodTemplateSpec {
-                metadata: Some(ObjectMeta {
-                    labels: Some(labels),
+            spec: DaemonSetSpec {
+                selector: LabelSelector {
+                    match_labels: Some(labels.clone()),
                     ..Default::default()
-                }),
-                spec: Some(PodSpec {
-                    automount_service_account_token: Some(false),
-                    enable_service_links: Some(false),
-                    termination_grace_period_seconds: Some(1),
-                    init_containers: Some(init_containers),
-                    containers: vec![Container {
-                        name: "pause".to_string(),
-                        image: Some(pause_image.to_string()),
-                        image_pull_policy: Some("IfNotPresent".to_string()),
-                        resources: Some(ResourceRequirements {
-                            requests: Some(BTreeMap::from([
-                                ("cpu".to_string(), Quantity("5m".to_string())),
-                                ("memory".to_string(), Quantity("8Mi".to_string())),
-                            ])),
-                            limits: Some(BTreeMap::from([
-                                ("cpu".to_string(), Quantity("50m".to_string())),
-                                ("memory".to_string(), Quantity("32Mi".to_string())),
-                            ])),
-                            ..Default::default()
-                        }),
-                        security_context: Some(SecurityContext {
-                            privileged: Some(false),
-                            allow_privilege_escalation: Some(false),
-                            capabilities: Some(Capabilities {
-                                drop: Some(vec!["ALL".to_string()]),
-                                add: None,
+                },
+                template: k8s_openapi::api::core::v1::PodTemplateSpec {
+                    metadata: Some(ObjectMeta {
+                        labels: Some(labels),
+                        ..Default::default()
+                    }),
+                    spec: Some(PodSpec {
+                        automount_service_account_token: Some(false),
+                        enable_service_links: Some(false),
+                        termination_grace_period_seconds: Some(1),
+                        node_selector,
+                        tolerations,
+                        image_pull_secrets,
+                        init_containers: Some(vec![init_container]),
+                        containers: vec![Container {
+                            name: "pause".to_string(),
+                            image: Some(pause_image.to_string()),
+                            image_pull_policy: Some("IfNotPresent".to_string()),
+                            resources: Some(ResourceRequirements {
+                                requests: Some(BTreeMap::from([
+                                    ("cpu".to_string(), Quantity("5m".to_string())),
+                                    ("memory".to_string(), Quantity("8Mi".to_string())),
+                                ])),
+                                limits: Some(BTreeMap::from([
+                                    ("cpu".to_string(), Quantity("50m".to_string())),
+                                    ("memory".to_string(), Quantity("32Mi".to_string())),
+                                ])),
+                                ..Default::default()
+                            }),
+                            security_context: Some(SecurityContext {
+                                privileged: Some(false),
+                                allow_privilege_escalation: Some(false),
+                                capabilities: Some(Capabilities {
+                                    drop: Some(vec!["ALL".to_string()]),
+                                    add: None,
+                                }),
+                                ..Default::default()
                             }),
                             ..Default::default()
-                        }),
+                        }],
                         ..Default::default()
-                    }],
-                    ..Default::default()
-                }),
+                    }),
+                },
+                ..Default::default()
             },
             ..Default::default()
-        },
-        ..Default::default()
-    })
+        });
+    }
+    out
 }

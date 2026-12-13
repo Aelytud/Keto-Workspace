@@ -20,6 +20,228 @@ pub struct TimeoutEvaluation {
     pub requeue_after: std::time::Duration,
 }
 
+/// Derives `(WorkspacePhase, condition_reason, condition_message)` from desired state,
+/// existing Pod status/conditions, and current workspace phase.
+#[must_use]
+pub fn derive_phase_and_reason(
+    ws: &Workspace,
+    pod: Option<&Pod>,
+    current_phase: WorkspacePhase,
+) -> (WorkspacePhase, String, String) {
+    if ws.metadata.deletion_timestamp.is_some() {
+        return (
+            WorkspacePhase::Stopping,
+            "Terminating".to_string(),
+            "Workspace is terminating".to_string(),
+        );
+    }
+
+    match ws.spec.desired_state {
+        DesiredState::Stopped => {
+            if pod.is_some() {
+                (
+                    WorkspacePhase::Stopping,
+                    "WorkspaceStopped".to_string(),
+                    "Stopping workspace Pod".to_string(),
+                )
+            } else {
+                (
+                    WorkspacePhase::Stopped,
+                    "WorkspaceStopped".to_string(),
+                    "Workspace is stopped".to_string(),
+                )
+            }
+        }
+        DesiredState::Running => {
+            let Some(pod) = pod else {
+                if current_phase == WorkspacePhase::Failed {
+                    return (
+                        WorkspacePhase::Failed,
+                        "PodFailed".to_string(),
+                        "Workspace Pod failed".to_string(),
+                    );
+                }
+                return (
+                    WorkspacePhase::Pending,
+                    "Pending".to_string(),
+                    "Waiting for workspace Pod creation".to_string(),
+                );
+            };
+
+            let status = pod.status.as_ref();
+            let pod_phase = status.and_then(|s| s.phase.as_deref()).unwrap_or("Pending");
+
+            if let Some(init_statuses) = status.and_then(|s| s.init_container_statuses.as_ref()) {
+                for cs in init_statuses {
+                    if let Some(waiting) = cs.state.as_ref().and_then(|s| s.waiting.as_ref()) {
+                        let reason = waiting.reason.as_deref().unwrap_or("");
+                        let detail = waiting
+                            .message
+                            .as_deref()
+                            .filter(|m| !m.is_empty())
+                            .unwrap_or("Initializing workspace container");
+                        if matches!(
+                            reason,
+                            "CrashLoopBackOff"
+                                | "CreateContainerConfigError"
+                                | "CreateContainerError"
+                                | "RunContainerError"
+                                | "InvalidImageName"
+                        ) {
+                            return (
+                                WorkspacePhase::Failed,
+                                reason.to_string(),
+                                format!("Init container '{}': {detail}", cs.name),
+                            );
+                        }
+                        if matches!(
+                            reason,
+                            "PodInitializing" | "Pulling" | "ErrImagePull" | "ImagePullBackOff"
+                        ) {
+                            return (
+                                WorkspacePhase::PullingImage,
+                                reason.to_string(),
+                                detail.to_string(),
+                            );
+                        }
+                    }
+                    if let Some(term) = cs.state.as_ref().and_then(|s| s.terminated.as_ref())
+                        && (term.exit_code != 0 || term.reason.as_deref() == Some("OOMKilled"))
+                    {
+                        let reason = term.reason.as_deref().unwrap_or("InitFailed");
+                        let msg = term.message.as_deref().unwrap_or("init container failed");
+                        return (
+                            WorkspacePhase::Failed,
+                            reason.to_string(),
+                            format!(
+                                "Init container '{}' exited ({}): {msg}",
+                                cs.name, term.exit_code
+                            ),
+                        );
+                    }
+                }
+            }
+
+            if let Some(statuses) = status.and_then(|s| s.container_statuses.as_ref()) {
+                for cs in statuses {
+                    if cs.ready {
+                        return (
+                            WorkspacePhase::Ready,
+                            "SelkiesHealthy".to_string(),
+                            "Workspace container is ready".to_string(),
+                        );
+                    }
+                    if let Some(waiting) = cs.state.as_ref().and_then(|s| s.waiting.as_ref()) {
+                        let reason = waiting.reason.as_deref().unwrap_or("");
+                        let detail = waiting.message.as_deref().filter(|m| !m.is_empty());
+                        if matches!(
+                            reason,
+                            "CrashLoopBackOff"
+                                | "CreateContainerConfigError"
+                                | "CreateContainerError"
+                                | "RunContainerError"
+                                | "InvalidImageName"
+                        ) {
+                            return (
+                                WorkspacePhase::Failed,
+                                reason.to_string(),
+                                detail
+                                    .unwrap_or("Workspace container failed to start")
+                                    .to_string(),
+                            );
+                        }
+                        if matches!(reason, "ErrImagePull" | "ImagePullBackOff") {
+                            return (
+                                WorkspacePhase::PullingImage,
+                                reason.to_string(),
+                                detail
+                                    .unwrap_or("Failed to pull workspace container image")
+                                    .to_string(),
+                            );
+                        }
+                        if matches!(reason, "ContainerCreating" | "Pulling") {
+                            return (
+                                WorkspacePhase::PullingImage,
+                                reason.to_string(),
+                                detail
+                                    .unwrap_or("Pulling workspace container image")
+                                    .to_string(),
+                            );
+                        }
+                    }
+                    if let Some(term) = cs.state.as_ref().and_then(|s| s.terminated.as_ref()) {
+                        let reason = term.reason.as_deref().unwrap_or("ContainerTerminated");
+                        if term.exit_code != 0 || reason == "OOMKilled" {
+                            let detail = term
+                                .message
+                                .as_deref()
+                                .filter(|m| !m.is_empty())
+                                .unwrap_or(reason);
+                            return (
+                                WorkspacePhase::Failed,
+                                reason.to_string(),
+                                format!("Container exited ({}): {detail}", term.exit_code),
+                            );
+                        }
+                        return (
+                            WorkspacePhase::Stopped,
+                            reason.to_string(),
+                            "Workspace container exited cleanly".to_string(),
+                        );
+                    }
+                    if cs.state.as_ref().and_then(|s| s.running.as_ref()).is_some() {
+                        return (
+                            WorkspacePhase::Starting,
+                            "StartingContainer".to_string(),
+                            "Container running; waiting for Selkies readiness".to_string(),
+                        );
+                    }
+                }
+            }
+
+            if let Some(cond) = status
+                .and_then(|s| s.conditions.as_ref())
+                .and_then(|conds| {
+                    conds
+                        .iter()
+                        .find(|c| c.type_ == "PodScheduled" && c.status == "False")
+                })
+            {
+                let reason = cond.reason.as_deref().unwrap_or("Unschedulable");
+                let msg = cond
+                    .message
+                    .as_deref()
+                    .unwrap_or("Waiting for Kubernetes node scheduling");
+                return (WorkspacePhase::Pending, reason.to_string(), msg.to_string());
+            }
+
+            if pod_phase == "Failed" {
+                let reason = status
+                    .and_then(|s| s.reason.as_deref())
+                    .unwrap_or("PodFailed");
+                let msg = status
+                    .and_then(|s| s.message.as_deref())
+                    .unwrap_or("Workspace Pod failed");
+                return (WorkspacePhase::Failed, reason.to_string(), msg.to_string());
+            }
+
+            if pod_phase == "Running" {
+                (
+                    WorkspacePhase::Starting,
+                    "StartingContainer".to_string(),
+                    "Container running; waiting for Selkies readiness".to_string(),
+                )
+            } else {
+                (
+                    WorkspacePhase::Pending,
+                    "Pending".to_string(),
+                    "Waiting for Kubernetes Pod scheduling".to_string(),
+                )
+            }
+        }
+    }
+}
+
 /// Derives the next [`WorkspacePhase`] from desired state, existing Pod state, and current status.
 #[must_use]
 pub fn derive_phase(
@@ -27,73 +249,7 @@ pub fn derive_phase(
     pod: Option<&Pod>,
     current_phase: WorkspacePhase,
 ) -> WorkspacePhase {
-    if ws.metadata.deletion_timestamp.is_some() {
-        return WorkspacePhase::Stopping;
-    }
-
-    match ws.spec.desired_state {
-        DesiredState::Stopped => {
-            if pod.is_some() {
-                WorkspacePhase::Stopping
-            } else {
-                WorkspacePhase::Stopped
-            }
-        }
-        DesiredState::Running => {
-            let Some(pod) = pod else {
-                if current_phase == WorkspacePhase::Failed {
-                    return WorkspacePhase::Failed;
-                }
-                return WorkspacePhase::Pending;
-            };
-
-            let status = pod.status.as_ref();
-            let pod_phase = status.and_then(|s| s.phase.as_deref()).unwrap_or("Pending");
-
-            if pod_phase == "Failed" {
-                return WorkspacePhase::Failed;
-            }
-
-            if let Some(statuses) = status.and_then(|s| s.container_statuses.as_ref()) {
-                for cs in statuses {
-                    if cs.ready {
-                        return WorkspacePhase::Ready;
-                    }
-                    if let Some(waiting) = cs.state.as_ref().and_then(|s| s.waiting.as_ref()) {
-                        let reason = waiting.reason.as_deref().unwrap_or("");
-                        if matches!(
-                            reason,
-                            "ContainerCreating" | "Pulling" | "ErrImagePull" | "ImagePullBackOff"
-                        ) {
-                            return WorkspacePhase::PullingImage;
-                        }
-                        if matches!(reason, "CrashLoopBackOff" | "CreateContainerConfigError") {
-                            return WorkspacePhase::Failed;
-                        }
-                    }
-                    if cs.state.as_ref().and_then(|s| s.running.as_ref()).is_some() {
-                        return WorkspacePhase::Starting;
-                    }
-                }
-            }
-
-            if let Some(init_statuses) = status.and_then(|s| s.init_container_statuses.as_ref()) {
-                for cs in init_statuses {
-                    if let Some(waiting) = cs.state.as_ref().and_then(|s| s.waiting.as_ref()) {
-                        let reason = waiting.reason.as_deref().unwrap_or("");
-                        if matches!(reason, "PodInitializing" | "Pulling" | "ImagePullBackOff") {
-                            return WorkspacePhase::PullingImage;
-                        }
-                    }
-                }
-            }
-
-            match pod_phase {
-                "Running" => WorkspacePhase::Starting,
-                _ => WorkspacePhase::Pending,
-            }
-        }
-    }
+    derive_phase_and_reason(ws, pod, current_phase).0
 }
 
 /// Converts a `k8s-openapi` jiff timestamp into a `chrono::DateTime<Utc>`.
@@ -117,7 +273,10 @@ pub fn evaluate_timeouts(
 ) -> TimeoutEvaluation {
     let default_requeue = std::time::Duration::from_secs(default_requeue_secs.max(5));
 
-    if ws.spec.desired_state == DesiredState::Stopped || ws.metadata.deletion_timestamp.is_some() {
+    if ws.spec.desired_state == DesiredState::Stopped
+        || ws.metadata.deletion_timestamp.is_some()
+        || phase == WorkspacePhase::Failed
+    {
         return TimeoutEvaluation {
             should_stop: false,
             stop_reason: None,
@@ -136,11 +295,14 @@ pub fn evaluate_timeouts(
     let startup_timeout = parse_duration(&tpl.spec.lifecycle.startup_timeout)
         .unwrap_or_else(|_| Duration::seconds(DEFAULT_STARTUP_TIMEOUT_SECS));
 
-    // Check startup timeout while workspace is still booting
-    if matches!(
-        phase,
-        WorkspacePhase::Pending | WorkspacePhase::PullingImage | WorkspacePhase::Starting
-    ) {
+    // Only enforce startupTimeout before the workspace has reached Ready for the first time.
+    let never_ready = status.and_then(|s| s.ready_at).is_none();
+    if never_ready
+        && matches!(
+            phase,
+            WorkspacePhase::Pending | WorkspacePhase::PullingImage | WorkspacePhase::Starting
+        )
+    {
         let boot_since = status.and_then(|s| s.started_at).or_else(|| {
             ws.metadata
                 .creation_timestamp
@@ -195,7 +357,13 @@ pub fn evaluate_timeouts(
         }
     }
 
-    let active_connections = status.map_or(0, |s| s.active_connections);
+    let active_connections = status.map_or(0, |s| {
+        if s.proxy_connections.is_empty() {
+            s.active_connections
+        } else {
+            s.proxy_connections.values().copied().sum()
+        }
+    });
     if active_connections > 0 {
         return TimeoutEvaluation {
             should_stop: false,

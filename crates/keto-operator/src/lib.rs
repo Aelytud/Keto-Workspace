@@ -19,14 +19,15 @@ mod tests {
     use keto_core::{
         AccessSpec, ContainerSecuritySpec, ContainerSpec, CustomEgressRule, DesiredState, GpuSpec,
         LifecycleSpec, NetworkPolicyMode, PersistenceMode, PersistenceSpec, PortSpec,
-        ResourceQuantities, SelkiesSpec, Workspace, WorkspaceNetworkPolicySpec, WorkspaceOwner,
-        WorkspacePhase, WorkspaceResourcesSpec, WorkspaceSpec, WorkspaceStatus, WorkspaceTemplate,
-        WorkspaceTemplateSpec, default_blocked_cidrs,
+        ResourceQuantities, SecurityPreset, SelkiesSpec, StreamRoutingMode, Workspace,
+        WorkspaceNetworkPolicySpec, WorkspaceOwner, WorkspacePhase, WorkspaceResourcesSpec,
+        WorkspaceSpec, WorkspaceStatus, WorkspaceTemplate, WorkspaceTemplateSpec,
+        default_blocked_cidrs,
     };
 
-    use crate::lifecycle::{derive_phase, evaluate_timeouts};
+    use crate::lifecycle::{derive_phase, derive_phase_and_reason, evaluate_timeouts};
     use crate::resources::{
-        build_network_policy, build_pod, build_prepull_daemonset, build_pvc, build_service,
+        build_network_policy, build_pod, build_prepull_daemonsets, build_pvc, build_service,
         build_session_secret, generate_session_secret, pvc_name_for, secret_name_for,
     };
     use keto_core::WebRtcConfig;
@@ -46,17 +47,20 @@ mod tests {
                 tags: vec![],
                 sort_order: 1,
                 container: ContainerSpec {
-                    image: "ghcr.io/linuxserver/webtop:debiantrixie".to_string(),
+                    image: "lscr.io/linuxserver/webtop:debian-xfce".to_string(),
                     image_pull_policy: "IfNotPresent".to_string(),
+                    image_pull_secrets: vec![],
                     shm_size: "1Gi".to_string(),
                     command: vec![],
                     args: vec![],
                     env: vec![],
                     security: ContainerSecuritySpec {
+                        preset: SecurityPreset::Custom,
                         allow_privilege_escalation: false,
                         run_as_non_root: None,
                         run_as_user: None,
                         run_as_group: None,
+                        fs_group: None,
                         add_capabilities: vec![
                             "CHOWN".to_string(),
                             "SYS_ADMIN".to_string(), // must be stripped!
@@ -69,6 +73,9 @@ mod tests {
                     webrtc_enabled: false,
                     default_codec: "h264".to_string(),
                     multi_monitor: true,
+                    upstream_tls: false,
+                    readiness_http_path: None,
+                    liveness_probe_enabled: false,
                 },
                 persistence: PersistenceSpec {
                     mode: if persistent {
@@ -148,6 +155,7 @@ mod tests {
             "keto-system",
             "keto-workspaces",
             &WebRtcConfig::default(),
+            StreamRoutingMode::Subdomain,
         );
         let spec = pod.spec.unwrap();
         assert_eq!(spec.automount_service_account_token, Some(false));
@@ -248,13 +256,20 @@ mod tests {
             allowed_egress: vec![],
             allow_internet_in_custom_mode: false,
         };
-        let np_air = build_network_policy(&ws, &tpl, &airgapped, "keto-system", "keto-workspaces");
+        let np_air = build_network_policy(
+            &ws,
+            &tpl,
+            &airgapped,
+            "keto-system",
+            "keto-workspaces",
+            &WebRtcConfig::default(),
+        );
         let spec_air = np_air.spec.unwrap();
         assert_eq!(
             spec_air.egress.unwrap(),
             [] as [k8s_openapi::api::networking::v1::NetworkPolicyEgressRule; 0]
         );
-        assert_eq!(spec_air.ingress.unwrap().len(), 1);
+        assert_eq!(spec_air.ingress.unwrap()[0].from.as_ref().unwrap().len(), 2);
 
         // InternetOnly splits IPv4 and IPv6 blocked CIDRs properly + DNS rule
         let internet = WorkspaceNetworkPolicySpec {
@@ -264,7 +279,14 @@ mod tests {
             allowed_egress: vec![],
             allow_internet_in_custom_mode: true,
         };
-        let np_net = build_network_policy(&ws, &tpl, &internet, "keto-system", "keto-workspaces");
+        let np_net = build_network_policy(
+            &ws,
+            &tpl,
+            &internet,
+            "keto-system",
+            "keto-workspaces",
+            &WebRtcConfig::default(),
+        );
         let egress_net = np_net.spec.unwrap().egress.unwrap();
         assert_eq!(egress_net.len(), 3); // DNS + 0.0.0.0/0 + ::/0
 
@@ -282,13 +304,20 @@ mod tests {
             }],
             allow_internet_in_custom_mode: false,
         };
-        let np_custom = build_network_policy(&ws, &tpl, &custom, "keto-system", "keto-workspaces");
+        let np_custom = build_network_policy(
+            &ws,
+            &tpl,
+            &custom,
+            "keto-system",
+            "keto-workspaces",
+            &WebRtcConfig::default(),
+        );
         let egress_custom = np_custom.spec.unwrap().egress.unwrap();
         assert_eq!(egress_custom.len(), 2); // DNS + custom CIDR
     }
 
     #[test]
-    fn prepull_daemonset_deduplicates_images() {
+    fn prepull_daemonsets_isolate_templates_and_preserve_scheduling() {
         let mut t1 = sample_template(false, false);
         t1.metadata.name = Some("t1".to_string());
         let mut t2 = sample_template(false, false);
@@ -298,9 +327,22 @@ mod tests {
         t3.spec.prepull = false;
         t3.spec.container.image = "other:latest".to_string();
 
-        let ds = build_prepull_daemonset(&[t1, t2, t3], "keto-workspaces", "pause:3.10").unwrap();
-        let inits = ds.spec.template.spec.unwrap().init_containers.unwrap();
-        assert_eq!(inits.len(), 1);
+        let dss = build_prepull_daemonsets(&[t1, t2, t3], "keto-workspaces", "pause:3.10");
+        assert_eq!(dss.len(), 2);
+        assert_eq!(
+            dss[0].metadata.name.as_deref(),
+            Some("keto-image-prepuller-t1")
+        );
+        assert!(
+            dss[0]
+                .spec
+                .template
+                .spec
+                .as_ref()
+                .unwrap()
+                .node_selector
+                .is_some()
+        );
     }
 
     #[test]
@@ -379,7 +421,7 @@ mod tests {
         let eval_idle = evaluate_timeouts(&ws, &tpl, WorkspacePhase::Ready, now, 30);
         assert!(eval_idle.should_stop);
 
-        // Startup timeout marks Failed
+        // Startup timeout marks Failed when never ready, but does NOT fire after ready_at is set
         ws.status = Some(WorkspaceStatus {
             phase: WorkspacePhase::PullingImage,
             started_at: Some(now - Duration::minutes(5)),
@@ -387,6 +429,51 @@ mod tests {
         });
         let eval_startup = evaluate_timeouts(&ws, &tpl, WorkspacePhase::PullingImage, now, 30);
         assert!(eval_startup.mark_failed);
+
+        ws.status = Some(WorkspaceStatus {
+            phase: WorkspacePhase::Starting,
+            started_at: Some(now - Duration::minutes(5)),
+            ready_at: Some(now - Duration::minutes(4)),
+            ..Default::default()
+        });
+        let eval_blip = evaluate_timeouts(&ws, &tpl, WorkspacePhase::Starting, now, 30);
+        assert!(!eval_blip.mark_failed);
+
+        // Failed phase does not compute idle shutdown
+        ws.status = Some(WorkspaceStatus {
+            phase: WorkspacePhase::Failed,
+            started_at: Some(now - Duration::minutes(5)),
+            ..Default::default()
+        });
+        let eval_failed = evaluate_timeouts(&ws, &tpl, WorkspacePhase::Failed, now, 30);
+        assert!(!eval_failed.should_stop);
+        assert!(eval_failed.next_idle_shutdown_at.is_none());
+
+        // ImagePullBackOff surfaces real pull error message
+        let pull_err_pod = Pod {
+            status: Some(PodStatus {
+                phase: Some("Pending".to_string()),
+                container_statuses: Some(vec![ContainerStatus {
+                    name: "workspace".to_string(),
+                    ready: false,
+                    state: Some(ContainerState {
+                        waiting: Some(ContainerStateWaiting {
+                            reason: Some("ImagePullBackOff".to_string()),
+                            message: Some("Back-off pulling image \"bad:tag\"".to_string()),
+                        }),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let (p_phase, p_reason, p_msg) =
+            derive_phase_and_reason(&ws, Some(&pull_err_pod), WorkspacePhase::Pending);
+        assert_eq!(p_phase, WorkspacePhase::PullingImage);
+        assert_eq!(p_reason, "ImagePullBackOff");
+        assert!(p_msg.contains("bad:tag"));
     }
 
     #[test]
@@ -423,8 +510,15 @@ mod tests {
             "keto-system",
             "keto-workspaces",
             &webrtc,
+            StreamRoutingMode::Path,
         );
         let env = pod.spec.unwrap().containers[0].env.clone().unwrap();
+        assert_eq!(
+            env.iter()
+                .find(|e| e.name == "SUBFOLDER")
+                .and_then(|e| e.value.as_deref()),
+            Some("/s/ws-alice-debian-a1b2/")
+        );
         assert_eq!(
             env.iter()
                 .find(|e| e.name == "SELKIES_TURN_HOST")

@@ -24,11 +24,11 @@ keto-server = { path = "crates/keto-server" }
 keto-proxy = { path = "crates/keto-proxy" }
 
 # Kronos platform.
-kronos-telemetry = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.0" }
-kronos-config = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.0" }
-kronos-http = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.0" }
-kronos-auth = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.0" }
-kronos-rbac = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.0" }
+kronos-telemetry = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.1" }
+kronos-config = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.1" }
+kronos-http = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.1" }
+kronos-auth = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.1" }
+kronos-rbac = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.1" }
 
 # Kubernetes
 kube = { version = "5.2", default-features = false, features = ["client", "runtime", "derive", "rustls-tls", "ring", "ws"] }

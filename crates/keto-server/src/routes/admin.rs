@@ -1,12 +1,14 @@
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use keto_core::{
-    DesiredState, GitOpsInfo, WorkspaceNetworkPolicy, WorkspaceQuota, WorkspaceTemplate,
-    detect_gitops_manager, is_valid_dns_label,
+    DesiredState, GitOpsInfo, PersistenceMode, WorkspaceNetworkPolicy, WorkspaceNetworkPolicySpec,
+    WorkspaceQuota, WorkspaceQuotaSpec, WorkspaceTemplate, WorkspaceTemplateSpec,
+    detect_gitops_manager, is_valid_dns_label, parse_bytes, parse_cpu_millicores, parse_duration,
 };
 use kronos_auth::Principal;
 use serde::{Deserialize, Serialize};
@@ -106,6 +108,23 @@ pub async fn list_all_workspaces(
         .collect();
 
     Ok(Json(items))
+}
+
+/// `DELETE /api/v1/admin/workspaces/:id` – Deletes any user's workspace (bypassing owner check).
+pub async fn delete_any_workspace(
+    State(state): State<ServerState>,
+    principal: Principal,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    require_perm(&principal, "workspaces.manage")?;
+    let _ws = state
+        .store
+        .get_workspace(&id)
+        .await?
+        .ok_or_else(|| ApiError::not_found(format!("Workspace '{id}' not found")))?;
+    state.owner_tokens.remove(&id);
+    state.store.delete_workspace(&id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// `POST /api/v1/admin/workspaces/:id/force-stop` – Immediately stops any user's workspace.
@@ -270,9 +289,15 @@ async fn upsert_crd_inner(
             let mut obj: WorkspaceTemplate = parse_crd_payload(req)?;
             let name = validate_crd_name(&mut obj.metadata, expected_name)?;
             if let Some(existing) = state.store.get_template(&name).await? {
+                if expected_name.is_none() {
+                    return Err(ApiError::conflict(format!(
+                        "WorkspaceTemplate '{name}' already exists"
+                    )));
+                }
                 ensure_not_gitops(&existing.metadata)?;
             }
             ensure_not_gitops(&obj.metadata)?;
+            validate_template_spec(&obj.spec)?;
             let saved = state.store.upsert_template(obj).await?;
             serialize_crd_dto("WorkspaceTemplate", &saved.metadata, &saved, sys_ns)
         }
@@ -280,9 +305,15 @@ async fn upsert_crd_inner(
             let mut obj: WorkspaceQuota = parse_crd_payload(req)?;
             let name = validate_crd_name(&mut obj.metadata, expected_name)?;
             if let Some(existing) = state.store.get_quota(&name).await? {
+                if expected_name.is_none() {
+                    return Err(ApiError::conflict(format!(
+                        "WorkspaceQuota '{name}' already exists"
+                    )));
+                }
                 ensure_not_gitops(&existing.metadata)?;
             }
             ensure_not_gitops(&obj.metadata)?;
+            validate_quota_spec(&obj.spec)?;
             let saved = state.store.upsert_quota(obj).await?;
             serialize_crd_dto("WorkspaceQuota", &saved.metadata, &saved, sys_ns)
         }
@@ -290,9 +321,15 @@ async fn upsert_crd_inner(
             let mut obj: WorkspaceNetworkPolicy = parse_crd_payload(req)?;
             let name = validate_crd_name(&mut obj.metadata, expected_name)?;
             if let Some(existing) = state.store.get_network_policy(&name).await? {
+                if expected_name.is_none() {
+                    return Err(ApiError::conflict(format!(
+                        "WorkspaceNetworkPolicy '{name}' already exists"
+                    )));
+                }
                 ensure_not_gitops(&existing.metadata)?;
             }
             ensure_not_gitops(&obj.metadata)?;
+            validate_network_policy_spec(&obj.spec)?;
             let saved = state.store.upsert_network_policy(obj).await?;
             serialize_crd_dto("WorkspaceNetworkPolicy", &saved.metadata, &saved, sys_ns)
         }
@@ -350,6 +387,102 @@ fn ensure_not_gitops(meta: &ObjectMeta) -> Result<(), ApiError> {
             "Resource is GitOps-managed by {mgr} and protected from UI edits ({})",
             info.reason.unwrap_or_default()
         )));
+    }
+    Ok(())
+}
+
+fn validate_template_spec(spec: &WorkspaceTemplateSpec) -> Result<(), ApiError> {
+    if spec.display_name.trim().is_empty() {
+        return Err(ApiError::bad_request(
+            "spec.displayName must not be empty".to_string(),
+        ));
+    }
+    if spec.container.image.trim().is_empty() {
+        return Err(ApiError::bad_request(
+            "spec.container.image must not be empty".to_string(),
+        ));
+    }
+    let req_cpu = parse_cpu_millicores(&spec.resources.requests.cpu)
+        .map_err(|e| ApiError::bad_request(format!("Invalid resources.requests.cpu: {e}")))?;
+    let lim_cpu = parse_cpu_millicores(&spec.resources.limits.cpu)
+        .map_err(|e| ApiError::bad_request(format!("Invalid resources.limits.cpu: {e}")))?;
+    if req_cpu > lim_cpu {
+        return Err(ApiError::bad_request(
+            "resources.requests.cpu cannot exceed resources.limits.cpu".to_string(),
+        ));
+    }
+    let req_mem = parse_bytes(&spec.resources.requests.memory)
+        .map_err(|e| ApiError::bad_request(format!("Invalid resources.requests.memory: {e}")))?;
+    let lim_mem = parse_bytes(&spec.resources.limits.memory)
+        .map_err(|e| ApiError::bad_request(format!("Invalid resources.limits.memory: {e}")))?;
+    if req_mem > lim_mem {
+        return Err(ApiError::bad_request(
+            "resources.requests.memory cannot exceed resources.limits.memory".to_string(),
+        ));
+    }
+    parse_bytes(&spec.container.shm_size)
+        .map_err(|e| ApiError::bad_request(format!("Invalid container.shmSize: {e}")))?;
+    if spec.persistence.mode == PersistenceMode::Persistent {
+        parse_bytes(&spec.persistence.size)
+            .map_err(|e| ApiError::bad_request(format!("Invalid persistence.size: {e}")))?;
+    }
+    parse_duration(&spec.lifecycle.idle_timeout)
+        .map_err(|e| ApiError::bad_request(format!("Invalid lifecycle.idleTimeout: {e}")))?;
+    parse_duration(&spec.lifecycle.idle_warning_before)
+        .map_err(|e| ApiError::bad_request(format!("Invalid lifecycle.idleWarningBefore: {e}")))?;
+    parse_duration(&spec.lifecycle.startup_timeout)
+        .map_err(|e| ApiError::bad_request(format!("Invalid lifecycle.startupTimeout: {e}")))?;
+    parse_duration(&spec.lifecycle.max_duration)
+        .map_err(|e| ApiError::bad_request(format!("Invalid lifecycle.maxDuration: {e}")))?;
+    Ok(())
+}
+
+fn validate_quota_spec(spec: &WorkspaceQuotaSpec) -> Result<(), ApiError> {
+    if let Some(ref cpu) = spec.limits.max_total_cpu {
+        parse_cpu_millicores(cpu)
+            .map_err(|e| ApiError::bad_request(format!("Invalid limits.maxTotalCpu: {e}")))?;
+    }
+    if let Some(ref mem) = spec.limits.max_total_memory {
+        parse_bytes(mem)
+            .map_err(|e| ApiError::bad_request(format!("Invalid limits.maxTotalMemory: {e}")))?;
+    }
+    if let Some(ref storage) = spec.limits.max_total_storage {
+        parse_bytes(storage)
+            .map_err(|e| ApiError::bad_request(format!("Invalid limits.maxTotalStorage: {e}")))?;
+    }
+    Ok(())
+}
+
+fn validate_cidr(raw: &str) -> Result<(), ApiError> {
+    let Some((addr_str, prefix_str)) = raw.split_once('/') else {
+        return Err(ApiError::bad_request(format!(
+            "Invalid CIDR '{raw}': missing '/prefix'"
+        )));
+    };
+    let addr: IpAddr = addr_str
+        .parse()
+        .map_err(|_| ApiError::bad_request(format!("Invalid CIDR IP '{raw}'")))?;
+    let prefix: u8 = prefix_str
+        .parse()
+        .map_err(|_| ApiError::bad_request(format!("Invalid CIDR prefix length '{raw}'")))?;
+    let max_prefix = match addr {
+        IpAddr::V4(_) => 32,
+        IpAddr::V6(_) => 128,
+    };
+    if prefix > max_prefix {
+        return Err(ApiError::bad_request(format!(
+            "Invalid CIDR prefix length in '{raw}' (max {max_prefix})"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_network_policy_spec(spec: &WorkspaceNetworkPolicySpec) -> Result<(), ApiError> {
+    for cidr in &spec.blocked_cidrs {
+        validate_cidr(cidr)?;
+    }
+    for rule in &spec.allowed_egress {
+        validate_cidr(&rule.cidr)?;
     }
     Ok(())
 }

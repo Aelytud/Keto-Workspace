@@ -4,19 +4,21 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use dashmap::DashMap;
-use keto_core::Workspace;
+use keto_core::{Workspace, sanitize_k8s_name};
 use kube::Client;
 use kube::api::{Api, Patch, PatchParams};
 use metrics::gauge;
 use tracing::warn;
 
-/// Persists debounced connection counts and `lastActivityAt` back onto `Workspace` status.
+const STALE_ACTIVITY_SECS: i64 = 600;
+
+/// Persists debounced per-replica connection counts and `lastActivityAt` back onto `Workspace` status.
 #[async_trait]
 pub trait ActivityReporter: Send + Sync {
     async fn report(
         &self,
         workspace_id: &str,
-        active_connections: u32,
+        active_connections: Option<u32>,
         last_activity_at: DateTime<Utc>,
     ) -> anyhow::Result<()>;
 }
@@ -30,23 +32,34 @@ impl ActivityReporter for NoopActivityReporter {
     async fn report(
         &self,
         _workspace_id: &str,
-        _active_connections: u32,
+        _active_connections: Option<u32>,
         _last_activity_at: DateTime<Utc>,
     ) -> anyhow::Result<()> {
         Ok(())
     }
 }
 
-/// Kubernetes API reporter patching `workspaces/status` (`activeConnections`, `lastActivityAt`).
+/// Kubernetes API reporter patching `workspaces/status` (`proxyConnections.<replica>`, `lastActivityAt`).
 pub struct KubeActivityReporter {
     ws_api: Api<Workspace>,
+    replica_id: String,
 }
 
 impl KubeActivityReporter {
     #[must_use]
     pub fn new(client: Client, system_namespace: &str) -> Self {
+        let raw_id = std::env::var("POD_NAME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                std::env::var("HOSTNAME")
+                    .ok()
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .unwrap_or_else(|| format!("proxy-{}", std::process::id()));
         Self {
             ws_api: Api::namespaced(client, system_namespace),
+            replica_id: sanitize_k8s_name(&raw_id),
         }
     }
 }
@@ -56,15 +69,25 @@ impl ActivityReporter for KubeActivityReporter {
     async fn report(
         &self,
         workspace_id: &str,
-        active_connections: u32,
+        active_connections: Option<u32>,
         last_activity_at: DateTime<Utc>,
     ) -> anyhow::Result<()> {
-        let patch = serde_json::json!({
-            "status": {
-                "activeConnections": active_connections,
-                "lastActivityAt": last_activity_at,
-            }
-        });
+        let patch = if let Some(conns) = active_connections {
+            serde_json::json!({
+                "status": {
+                    "proxyConnections": {
+                        self.replica_id.as_str(): conns,
+                    },
+                    "lastActivityAt": last_activity_at,
+                }
+            })
+        } else {
+            serde_json::json!({
+                "status": {
+                    "lastActivityAt": last_activity_at,
+                }
+            })
+        };
         match self
             .ws_api
             .patch_status(workspace_id, &PatchParams::default(), &Patch::Merge(&patch))
@@ -80,6 +103,7 @@ impl ActivityReporter for KubeActivityReporter {
 #[derive(Debug, Clone)]
 struct WorkspaceActivityState {
     connections: u32,
+    connections_dirty: bool,
     last_activity_at: DateTime<Utc>,
     dirty: bool,
 }
@@ -104,11 +128,13 @@ impl ActivityTracker {
             .entry(workspace_id.to_string())
             .and_modify(|s| {
                 s.connections = s.connections.saturating_add(1);
+                s.connections_dirty = true;
                 s.last_activity_at = now;
                 s.dirty = true;
             })
             .or_insert(WorkspaceActivityState {
                 connections: 1,
+                connections_dirty: true,
                 last_activity_at: now,
                 dirty: true,
             });
@@ -119,7 +145,7 @@ impl ActivityTracker {
         }
     }
 
-    /// Records HTTP/stream activity without incrementing connection counts.
+    /// Records HTTP/stream activity without clobbering other replicas' active connection counts.
     pub fn touch(&self, workspace_id: &str) {
         let now = Utc::now();
         self.states
@@ -130,6 +156,7 @@ impl ActivityTracker {
             })
             .or_insert(WorkspaceActivityState {
                 connections: 0,
+                connections_dirty: false,
                 last_activity_at: now,
                 dirty: true,
             });
@@ -141,28 +168,33 @@ impl ActivityTracker {
         self.states.get(workspace_id).map_or(0, |s| s.connections)
     }
 
-    /// Flushes all dirty activity updates to `reporter`.
+    /// Flushes all dirty activity updates to `reporter` and evicts stale idle entries.
     pub async fn flush_dirty(&self, reporter: &dyn ActivityReporter) {
         let mut to_flush = Vec::new();
         for mut entry in self.states.iter_mut() {
             if entry.dirty {
                 entry.dirty = false;
-                to_flush.push((
-                    entry.key().clone(),
-                    entry.connections,
-                    entry.last_activity_at,
-                ));
+                let conn_opt = entry.connections_dirty.then_some(entry.connections);
+                entry.connections_dirty = false;
+                to_flush.push((entry.key().clone(), conn_opt, entry.last_activity_at));
             }
         }
 
-        for (ws_id, conns, ts) in to_flush {
-            if let Err(err) = reporter.report(&ws_id, conns, ts).await {
+        for (ws_id, conn_opt, ts) in to_flush {
+            if let Err(err) = reporter.report(&ws_id, conn_opt, ts).await {
                 warn!(workspace = %ws_id, error = %err, "failed to report workspace activity");
                 if let Some(mut entry) = self.states.get_mut(&ws_id) {
                     entry.dirty = true;
+                    if conn_opt.is_some() {
+                        entry.connections_dirty = true;
+                    }
                 }
             }
         }
+
+        let cutoff = Utc::now() - chrono::Duration::seconds(STALE_ACTIVITY_SECS);
+        self.states
+            .retain(|_, s| s.connections > 0 || s.dirty || s.last_activity_at > cutoff);
     }
 
     /// Runs a background loop periodically flushing dirty workspace activity states.
@@ -191,6 +223,7 @@ impl Drop for ConnectionGuard {
         let now = Utc::now();
         if let Some(mut entry) = self.tracker.states.get_mut(&self.workspace_id) {
             entry.connections = entry.connections.saturating_sub(1);
+            entry.connections_dirty = true;
             entry.last_activity_at = now;
             entry.dirty = true;
         }

@@ -90,10 +90,15 @@ spec:
                   imagePullPolicy:
                     default: IfNotPresent
                     type: string
+                  imagePullSecrets:
+                    items:
+                      type: string
+                    type: array
                   security:
                     default:
                       addCapabilities: []
                       allowPrivilegeEscalation: false
+                      preset: custom
                     description: Security context overrides for containers requiring specific Linux capabilities (e.g. s6-overlay).
                     properties:
                       addCapabilities:
@@ -104,6 +109,18 @@ spec:
                       allowPrivilegeEscalation:
                         default: false
                         type: boolean
+                      fsGroup:
+                        format: int64
+                        nullable: true
+                        type: integer
+                      preset:
+                        default: custom
+                        description: Preset security profile applied to workspace containers.
+                        enum:
+                        - custom
+                        - s6-desktop
+                        - non-root
+                        type: string
                       runAsGroup:
                         format: int64
                         nullable: true
@@ -263,15 +280,20 @@ spec:
               selkies:
                 default:
                   defaultCodec: h264
+                  livenessProbeEnabled: false
                   multiMonitor: true
                   port: 3000
                   tokenMode: false
+                  upstreamTls: false
                   webrtcEnabled: false
                 description: Selkies 2.x streaming configuration.
                 properties:
                   defaultCodec:
                     default: h264
                     type: string
+                  livenessProbeEnabled:
+                    default: false
+                    type: boolean
                   multiMonitor:
                     default: true
                     type: boolean
@@ -281,7 +303,13 @@ spec:
                     maximum: 65535.0
                     minimum: 0.0
                     type: integer
+                  readinessHttpPath:
+                    nullable: true
+                    type: string
                   tokenMode:
+                    default: false
+                    type: boolean
+                  upstreamTls:
                     default: false
                     type: boolean
                   webrtcEnabled:

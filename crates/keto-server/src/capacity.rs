@@ -165,6 +165,9 @@ pub fn compute_cluster_capacity(nodes: &[Node], pods: &[Pod]) -> ClusterCapacity
             continue;
         };
 
+        let mut cpu_sum = 0_u64;
+        let mut mem_sum = 0_u64;
+        let mut gpu_sum: BTreeMap<String, u32> = BTreeMap::new();
         for container in &spec.containers {
             let Some(reqs) = container
                 .resources
@@ -174,22 +177,61 @@ pub fn compute_cluster_capacity(nodes: &[Node], pods: &[Pod]) -> ClusterCapacity
                 continue;
             };
             if let Some(cpu) = reqs.get("cpu") {
-                node_cap.cpu_requested_millicores = node_cap
-                    .cpu_requested_millicores
-                    .saturating_add(parse_cpu_millicores(&cpu.0).unwrap_or(0));
+                cpu_sum = cpu_sum.saturating_add(parse_cpu_millicores(&cpu.0).unwrap_or(0));
             }
             if let Some(mem) = reqs.get("memory") {
-                node_cap.memory_requested_bytes = node_cap
-                    .memory_requested_bytes
-                    .saturating_add(parse_bytes(&mem.0).unwrap_or(0));
+                mem_sum = mem_sum.saturating_add(parse_bytes(&mem.0).unwrap_or(0));
             }
             for (res, qty) in reqs {
                 if is_gpu_resource(res)
                     && let Ok(count) = qty.0.trim().parse::<u32>()
                 {
-                    *node_cap.gpu_allocated.entry(res.clone()).or_insert(0) += count;
+                    *gpu_sum.entry(res.clone()).or_insert(0) += count;
                 }
             }
+        }
+
+        let mut init_cpu_max = 0_u64;
+        let mut init_mem_max = 0_u64;
+        let mut init_gpu_max: BTreeMap<String, u32> = BTreeMap::new();
+        if let Some(init_containers) = spec.init_containers.as_ref() {
+            for container in init_containers {
+                let Some(reqs) = container
+                    .resources
+                    .as_ref()
+                    .and_then(|r| r.requests.as_ref())
+                else {
+                    continue;
+                };
+                if let Some(cpu) = reqs.get("cpu") {
+                    init_cpu_max = init_cpu_max.max(parse_cpu_millicores(&cpu.0).unwrap_or(0));
+                }
+                if let Some(mem) = reqs.get("memory") {
+                    init_mem_max = init_mem_max.max(parse_bytes(&mem.0).unwrap_or(0));
+                }
+                for (res, qty) in reqs {
+                    if is_gpu_resource(res)
+                        && let Ok(count) = qty.0.trim().parse::<u32>()
+                    {
+                        let e = init_gpu_max.entry(res.clone()).or_insert(0);
+                        *e = (*e).max(count);
+                    }
+                }
+            }
+        }
+
+        node_cap.cpu_requested_millicores = node_cap
+            .cpu_requested_millicores
+            .saturating_add(cpu_sum.max(init_cpu_max));
+        node_cap.memory_requested_bytes = node_cap
+            .memory_requested_bytes
+            .saturating_add(mem_sum.max(init_mem_max));
+        for (res, val) in gpu_sum {
+            let effective = val.max(init_gpu_max.remove(&res).unwrap_or(0));
+            *node_cap.gpu_allocated.entry(res).or_insert(0) += effective;
+        }
+        for (res, val) in init_gpu_max {
+            *node_cap.gpu_allocated.entry(res).or_insert(0) += val;
         }
     }
 

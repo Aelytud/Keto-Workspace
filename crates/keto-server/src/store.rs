@@ -5,22 +5,24 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use futures::StreamExt;
 use k8s_openapi::api::core::v1::{Node, Pod, Secret};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use keto_core::{
     ANNOTATION_RESET_PVC, DesiredState, ShareGrant, Workspace, WorkspaceNetworkPolicy,
-    WorkspaceQuota, WorkspaceTemplate,
+    WorkspacePhase, WorkspaceQuota, WorkspaceTemplate,
 };
 use kube::Client;
-use kube::api::{Api, DeleteParams, ListParams, Patch, PatchParams, PostParams};
-use kube::runtime::{WatchStreamExt, watcher};
+use kube::api::{Api, DeleteParams, ListParams, LogParams, Patch, PatchParams, PostParams};
+use kube::runtime::watcher::{self, Event};
 use thiserror::Error;
 use tokio::sync::{RwLock, broadcast};
 use tracing::warn;
 
-/// Broadcast notification emitted whenever a `Workspace` CRD is created or updated.
+/// Broadcast notification emitted whenever a `Workspace` CRD is created, updated, or deleted.
 #[derive(Debug, Clone)]
 pub struct WorkspaceUpdateEvent {
     pub workspace_id: String,
     pub workspace: Workspace,
+    pub deleted: bool,
 }
 
 #[derive(Debug, Error)]
@@ -69,6 +71,9 @@ pub trait ControlPlaneStore: Send + Sync {
         idle_shutdown_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<Workspace, StoreError>;
     async fn request_pvc_reset(&self, name: &str) -> Result<Workspace, StoreError>;
+    async fn reset_workspace_for_start(&self, name: &str) -> Result<Workspace, StoreError>;
+    async fn restart_workspace_pod(&self, name: &str) -> Result<(), StoreError>;
+    async fn get_pod_logs(&self, pod_name: &str, tail_lines: i64) -> Result<String, StoreError>;
     async fn delete_workspace(&self, name: &str) -> Result<(), StoreError>;
 
     async fn list_quotas(&self) -> Result<Vec<WorkspaceQuota>, StoreError>;
@@ -114,19 +119,30 @@ impl KubeControlPlaneStore {
         let ws_api: Api<Workspace> = Api::namespaced(client.clone(), &system_namespace);
 
         tokio::spawn(async move {
-            watcher(ws_api, watcher::Config::default())
+            use kube::runtime::WatchStreamExt as _;
+            watcher::watcher(ws_api, watcher::Config::default())
                 .default_backoff()
-                .applied_objects()
                 .for_each(|res| {
                     match res {
-                        Ok(ws) => {
+                        Ok(Event::Apply(ws) | Event::InitApply(ws)) => {
                             if let Some(id) = ws.metadata.name.clone() {
                                 let _ = tx.send(WorkspaceUpdateEvent {
                                     workspace_id: id,
                                     workspace: ws,
+                                    deleted: false,
                                 });
                             }
                         }
+                        Ok(Event::Delete(ws)) => {
+                            if let Some(id) = ws.metadata.name.clone() {
+                                let _ = tx.send(WorkspaceUpdateEvent {
+                                    workspace_id: id,
+                                    workspace: ws,
+                                    deleted: true,
+                                });
+                            }
+                        }
+                        Ok(Event::Init | Event::InitDone) => {}
                         Err(err) => {
                             warn!(error = %err, "workspace watch stream error in keto-server");
                         }
@@ -180,8 +196,7 @@ impl ControlPlaneStore for KubeControlPlaneStore {
             .name
             .clone()
             .ok_or_else(|| StoreError::Internal("template metadata.name required".into()))?;
-        tpl.metadata.namespace = Some(self.system_namespace.clone());
-        tpl.metadata.managed_fields = None;
+        sanitize_ssa_metadata(&mut tpl.metadata, &self.system_namespace);
         Ok(self
             .templates()
             .patch(
@@ -302,6 +317,56 @@ impl ControlPlaneStore for KubeControlPlaneStore {
             .await?)
     }
 
+    async fn reset_workspace_for_start(&self, name: &str) -> Result<Workspace, StoreError> {
+        let spec_patch = serde_json::json!({
+            "spec": { "desiredState": "Running" }
+        });
+        self.workspaces()
+            .patch(name, &PatchParams::default(), &Patch::Merge(&spec_patch))
+            .await?;
+
+        let status_patch = serde_json::json!({
+            "status": {
+                "phase": "Pending",
+                "startedAt": null,
+                "readyAt": null,
+                "podName": null,
+                "serviceName": null,
+                "secretName": null,
+                "idleShutdownAt": null
+            }
+        });
+        Ok(self
+            .workspaces()
+            .patch_status(name, &PatchParams::default(), &Patch::Merge(&status_patch))
+            .await?)
+    }
+
+    async fn restart_workspace_pod(&self, name: &str) -> Result<(), StoreError> {
+        let pods: Api<Pod> = Api::namespaced(self.client.clone(), &self.workspaces_namespace);
+        match pods.delete(name, &DeleteParams::default()).await {
+            Ok(_) => Ok(()),
+            Err(kube::Error::Api(ae)) if ae.code == 404 => Ok(()),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    async fn get_pod_logs(&self, pod_name: &str, tail_lines: i64) -> Result<String, StoreError> {
+        let pods: Api<Pod> = Api::namespaced(self.client.clone(), &self.workspaces_namespace);
+        let lp = LogParams {
+            tail_lines: Some(tail_lines.clamp(1, 2000)),
+            container: Some("workspace".to_string()),
+            ..Default::default()
+        };
+        match pods.logs(pod_name, &lp).await {
+            Ok(logs) => Ok(logs),
+            Err(kube::Error::Api(ae)) if ae.code == 404 => {
+                Err(StoreError::NotFound(format!("Pod '{pod_name}' not found")))
+            }
+            Err(err) => Err(err.into()),
+        }
+    }
+
     async fn delete_workspace(&self, name: &str) -> Result<(), StoreError> {
         match self
             .workspaces()
@@ -328,8 +393,7 @@ impl ControlPlaneStore for KubeControlPlaneStore {
             .name
             .clone()
             .ok_or_else(|| StoreError::Internal("quota metadata.name required".into()))?;
-        quota.metadata.namespace = Some(self.system_namespace.clone());
-        quota.metadata.managed_fields = None;
+        sanitize_ssa_metadata(&mut quota.metadata, &self.system_namespace);
         Ok(self
             .quotas()
             .patch(
@@ -371,8 +435,7 @@ impl ControlPlaneStore for KubeControlPlaneStore {
             np.metadata.name.clone().ok_or_else(|| {
                 StoreError::Internal("networkPolicy metadata.name required".into())
             })?;
-        np.metadata.namespace = Some(self.system_namespace.clone());
-        np.metadata.managed_fields = None;
+        sanitize_ssa_metadata(&mut np.metadata, &self.system_namespace);
         Ok(self
             .network_policies()
             .patch(
@@ -401,8 +464,16 @@ impl ControlPlaneStore for KubeControlPlaneStore {
     }
 
     async fn list_workspace_pods(&self) -> Result<Vec<Pod>, StoreError> {
-        let api: Api<Pod> = Api::namespaced(self.client.clone(), &self.workspaces_namespace);
-        Ok(api.list(&ListParams::default()).await?.items)
+        let all_api: Api<Pod> = Api::all(self.client.clone());
+        match all_api.list(&ListParams::default()).await {
+            Ok(list) => Ok(list.items),
+            Err(kube::Error::Api(ae)) if ae.code == 403 => {
+                let ns_api: Api<Pod> =
+                    Api::namespaced(self.client.clone(), &self.workspaces_namespace);
+                Ok(ns_api.list(&ListParams::default()).await?.items)
+            }
+            Err(err) => Err(err.into()),
+        }
     }
 
     async fn get_selkies_master_token(
@@ -430,6 +501,15 @@ impl ControlPlaneStore for KubeControlPlaneStore {
     fn subscribe_workspaces(&self) -> broadcast::Receiver<WorkspaceUpdateEvent> {
         self.events_tx.subscribe()
     }
+}
+
+fn sanitize_ssa_metadata(meta: &mut ObjectMeta, namespace: &str) {
+    meta.namespace = Some(namespace.to_string());
+    meta.resource_version = None;
+    meta.uid = None;
+    meta.creation_timestamp = None;
+    meta.generation = None;
+    meta.managed_fields = None;
 }
 
 /// Thread-safe in-memory [`ControlPlaneStore`] for unit and integration tests.
@@ -486,6 +566,7 @@ impl InMemoryControlPlaneStore {
         let _ = self.events_tx.send(WorkspaceUpdateEvent {
             workspace_id: name.to_string(),
             workspace: ws.clone(),
+            deleted: false,
         });
         Ok(())
     }
@@ -560,6 +641,7 @@ impl ControlPlaneStore for InMemoryControlPlaneStore {
         let _ = self.events_tx.send(WorkspaceUpdateEvent {
             workspace_id: name,
             workspace: ws.clone(),
+            deleted: false,
         });
         Ok(ws)
     }
@@ -587,6 +669,7 @@ impl ControlPlaneStore for InMemoryControlPlaneStore {
         let _ = self.events_tx.send(WorkspaceUpdateEvent {
             workspace_id: name.to_string(),
             workspace: cloned.clone(),
+            deleted: false,
         });
         Ok(cloned)
     }
@@ -606,6 +689,7 @@ impl ControlPlaneStore for InMemoryControlPlaneStore {
         let _ = self.events_tx.send(WorkspaceUpdateEvent {
             workspace_id: name.to_string(),
             workspace: cloned.clone(),
+            deleted: false,
         });
         Ok(cloned)
     }
@@ -630,6 +714,7 @@ impl ControlPlaneStore for InMemoryControlPlaneStore {
         let _ = self.events_tx.send(WorkspaceUpdateEvent {
             workspace_id: name.to_string(),
             workspace: cloned.clone(),
+            deleted: false,
         });
         Ok(cloned)
     }
@@ -648,18 +733,61 @@ impl ControlPlaneStore for InMemoryControlPlaneStore {
         let _ = self.events_tx.send(WorkspaceUpdateEvent {
             workspace_id: name.to_string(),
             workspace: cloned.clone(),
+            deleted: false,
         });
         Ok(cloned)
     }
 
+    async fn reset_workspace_for_start(&self, name: &str) -> Result<Workspace, StoreError> {
+        let mut g = self.inner.write().await;
+        let ws = g
+            .workspaces
+            .get_mut(name)
+            .ok_or_else(|| StoreError::NotFound(name.into()))?;
+        ws.spec.desired_state = DesiredState::Running;
+        let status = ws.status.get_or_insert_with(Default::default);
+        status.phase = WorkspacePhase::Pending;
+        status.started_at = None;
+        status.ready_at = None;
+        status.pod_name = None;
+        status.service_name = None;
+        status.secret_name = None;
+        status.idle_shutdown_at = None;
+        let cloned = ws.clone();
+        let _ = self.events_tx.send(WorkspaceUpdateEvent {
+            workspace_id: name.to_string(),
+            workspace: cloned.clone(),
+            deleted: false,
+        });
+        Ok(cloned)
+    }
+
+    async fn restart_workspace_pod(&self, name: &str) -> Result<(), StoreError> {
+        let g = self.inner.read().await;
+        if !g.workspaces.contains_key(name) {
+            return Err(StoreError::NotFound(name.into()));
+        }
+        Ok(())
+    }
+
+    async fn get_pod_logs(&self, _pod_name: &str, _tail_lines: i64) -> Result<String, StoreError> {
+        Ok(String::new())
+    }
+
     async fn delete_workspace(&self, name: &str) -> Result<(), StoreError> {
-        self.inner
+        let removed = self
+            .inner
             .write()
             .await
             .workspaces
             .remove(name)
-            .map(|_| ())
-            .ok_or_else(|| StoreError::NotFound(name.into()))
+            .ok_or_else(|| StoreError::NotFound(name.into()))?;
+        let _ = self.events_tx.send(WorkspaceUpdateEvent {
+            workspace_id: name.to_string(),
+            workspace: removed,
+            deleted: true,
+        });
+        Ok(())
     }
 
     async fn list_quotas(&self) -> Result<Vec<WorkspaceQuota>, StoreError> {

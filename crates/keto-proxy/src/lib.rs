@@ -13,7 +13,9 @@ pub use cache::{
     WorkspaceLookup,
 };
 pub use proxy::{ProxyState, build_proxy_router, run_proxy, sanitize_upstream_headers};
-pub use routing::{MatchedRoutingMode, RouteTarget, extract_share_token, extract_target};
+pub use routing::{
+    MatchedRoutingMode, RouteTarget, extract_share_token, extract_target, strip_share_query_param,
+};
 
 #[cfg(test)]
 mod tests {
@@ -188,5 +190,33 @@ mod tests {
             authorize_access(&bob, &ws, Some("shr-expired"), now),
             Err(AuthzError::ShareExpired(_))
         ));
+    }
+
+    #[test]
+    fn strips_authorization_merges_cookies_and_strips_share_param() {
+        let cfg = keto_core::Config::default();
+        let auth = kronos_auth::Auth::builder(cfg.auth.clone(), &cfg.server)
+            .build()
+            .unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", "Bearer super-secret-jwt".parse().unwrap());
+        headers.append("cookie", "__Host-session=abc; foo=1".parse().unwrap());
+        headers.append("cookie", "bar=2".parse().unwrap());
+
+        let out = sanitize_upstream_headers(
+            &headers,
+            &UpstreamCredentials::TokenMode {
+                master_token: "m".into(),
+            },
+            &auth,
+        );
+        assert!(!out.contains_key("authorization"));
+        assert_eq!(out.get("cookie").unwrap().to_str().unwrap(), "foo=1; bar=2");
+
+        assert_eq!(
+            strip_share_query_param("/vnc?share=shr-1&autoconnect=1"),
+            "/vnc?autoconnect=1"
+        );
+        assert_eq!(strip_share_query_param("/?share=shr-1"), "/");
     }
 }

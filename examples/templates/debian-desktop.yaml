@@ -11,7 +11,7 @@ spec:
   tags: ["linux", "debian", "office", "persistent"]
   sortOrder: 10
   container:
-    image: "ghcr.io/linuxserver/webtop:debiantrixie"
+    image: "lscr.io/linuxserver/webtop:debian-xfce"
     imagePullPolicy: IfNotPresent
     shmSize: "1Gi"
     env:
@@ -22,8 +22,9 @@ spec:
       - name: TZ
         value: "UTC"
     security:
+      preset: s6-desktop
       allowPrivilegeEscalation: false
-      addCapabilities: ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER"]
+      addCapabilities: ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "KILL"]
   selkies:
     port: 3000
     tokenMode: false

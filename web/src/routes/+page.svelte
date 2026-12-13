@@ -193,6 +193,14 @@
       : []
   );
 
+  /** Near or at the session limit: the usage line turns amber, then red. */
+  const usageTone = $derived.by(() => {
+    const max = limits?.maxConcurrentWorkspaces;
+    if (!quota || !max) return '';
+    const r = quota.usage.concurrentWorkspaces / max;
+    return r >= 1 ? 'is-full' : r >= 0.8 ? 'is-near' : '';
+  });
+
   function fileText(t: CatalogTemplateDto): string {
     return t.spec.persistence.mode === 'persistent' ? `Kept between sessions, ${t.spec.persistence.size.replace('Gi', ' GB')}` : 'Thrown away when it stops';
   }
@@ -205,7 +213,7 @@
     <header class="kx-top">
       <a class="kx-brand" href="/"><img src="/logo.svg" alt="" width="22" height="22" />Keto</a>
       <div class="kx-top-right">
-        {#if usage.length}<span class="kx-usage" class:is-full={atLimit}>{usage[0]}</span>{/if}
+        {#if usage.length}<span class="kx-usage {usageTone}">{usage[0]}</span>{/if}
         {#if canCreateMachine}
           <button type="button" class="kx-btn is-solid" onclick={() => (createOpen = true)}><Icon name="plus" size={14} />New machine</button>
         {/if}
@@ -321,6 +329,7 @@
               items={[
                 { label: 'Size', value: resourcesText(t) },
                 { label: 'Files', value: fileText(t) },
+                ...(t.spec.resources.gpu ? [{ label: 'Graphics', value: `${t.spec.resources.gpu.count}× ${t.spec.resources.gpu.resourceName.split('/').pop()}` }] : []),
                 { label: 'Kind', value: t.spec.category },
                 { label: 'Image', value: t.spec.container.image.split('/').pop() ?? t.spec.container.image, mono: true }
               ]}
@@ -355,7 +364,8 @@
   .kx-brand img { border-radius: 6px; }
   .kx-top-right { display: flex; align-items: center; gap: 6px; }
   .kx-usage { margin-right: 6px; font-size: 12px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
-  .kx-usage.is-full { color: var(--warning); }
+  .kx-usage.is-near { color: var(--warning); }
+  .kx-usage.is-full { color: var(--danger); }
   .kx-btn { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px 0 10px; border: 0; border-radius: var(--radius-md); background: none; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
   .kx-btn { text-decoration: none; gap: 6px; padding: 0 10px; }
   .kx-btn.is-solid { background: var(--ink); color: var(--bg-000); }

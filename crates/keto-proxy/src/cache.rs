@@ -146,25 +146,38 @@ impl WorkspaceLookup for KubeWorkspaceCache {
         let ws_ref = reflector::ObjectRef::new(workspace_id).within(&self.system_namespace);
         let ws = self.workspaces.get(&ws_ref)?.as_ref().clone();
 
-        let status = ws.status.as_ref()?;
-        let svc_name = status.service_name.as_deref().unwrap_or(workspace_id);
+        let status = ws.status.as_ref();
+        let svc_name = status
+            .and_then(|s| s.service_name.as_deref())
+            .unwrap_or(workspace_id);
         let svc_ref = reflector::ObjectRef::new(svc_name).within(&self.workspaces_namespace);
-        let port = self
-            .services
-            .get(&svc_ref)
+        let svc = self.services.get(&svc_ref);
+        let port = svc
+            .as_ref()
             .and_then(|s| s.spec.as_ref()?.ports.as_ref()?.first().map(|p| p.port))
             .unwrap_or(3000);
+        let upstream_tls = svc.as_ref().is_some_and(|s| {
+            s.metadata
+                .annotations
+                .as_ref()
+                .and_then(|a| a.get("keto.io/upstream-tls"))
+                .is_some_and(|v| v == "true")
+        });
 
         let host = format!(
             "{svc_name}.{}.svc.cluster.local:{port}",
             self.workspaces_namespace
         );
-        let upstream_http_base = format!("http://{host}");
-        let upstream_ws_base = format!("ws://{host}");
+        let (http_scheme, ws_scheme) = if upstream_tls {
+            ("https", "wss")
+        } else {
+            ("http", "ws")
+        };
+        let upstream_http_base = format!("{http_scheme}://{host}");
+        let upstream_ws_base = format!("{ws_scheme}://{host}");
 
         let secret_name = status
-            .secret_name
-            .clone()
+            .and_then(|s| s.secret_name.clone())
             .unwrap_or_else(|| format!("{workspace_id}-session"));
         let sec_ref = reflector::ObjectRef::new(&secret_name).within(&self.workspaces_namespace);
         let credentials = self
