@@ -119,7 +119,8 @@ mod tests {
             ),
             Some(RouteTarget::Workspace {
                 workspace_id: "ws-alice-desktop-a1b2".to_string(),
-                upstream_path_and_query: "/s/ws-alice-desktop-a1b2/websockify?token=abc".to_string(),
+                upstream_path_and_query: "/s/ws-alice-desktop-a1b2/websockify?token=abc"
+                    .to_string(),
                 matched_mode: MatchedRoutingMode::Path,
             })
         );
