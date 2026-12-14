@@ -28,7 +28,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 async fn spawn_mock_upstream() -> SocketAddr {
     let app = Router::new()
         .route(
-            "/whoami-upstream",
+            "/{*path}",
             get(|headers: HeaderMap| async move {
                 let auth = headers
                     .get("authorization")

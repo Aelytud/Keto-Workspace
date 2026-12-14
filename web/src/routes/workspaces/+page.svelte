@@ -323,7 +323,6 @@
       <EmptyState
         title="No running or saved workspaces yet."
         description="Launch a desktop or browser environment from the catalog."
-        backdrop="contours"
       >
         {#snippet action()}
           <Button href="/" variant="primary" size="sm">Browse catalog</Button>

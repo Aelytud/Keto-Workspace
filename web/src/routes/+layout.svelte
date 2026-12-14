@@ -143,7 +143,6 @@
     onNotificationsUnread={(id) => notifications.unread(id)}
     onNotificationsDismiss={(ids) => notifications.dismiss(ids)}
     appName="Keto Workspace"
-    appSub="Workspaces"
     showRail={false}
     {navGroups}
     {commandGroups}

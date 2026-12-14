@@ -17,7 +17,7 @@
     type MenuItem
   } from '@aelytud/kronos-ui';
   import ShareModal from '$lib/components/ShareModal.svelte';
-  import TemplateLogo from '$lib/components/TemplateLogo.svelte';
+  import TemplateLogo, { kindIcon } from '$lib/components/TemplateLogo.svelte';
   import { ketoApi } from '$lib/api/keto.js';
   import { setWorkspaces } from '$lib/state/notifications.svelte.js';
   import {
@@ -425,6 +425,7 @@
                     <SessionRow
                       title={r.ws.template?.displayName ?? r.ws.name}
                       icon={templateLogo(r.ws.template)}
+                      fallbackIcon={kindIcon(r.ws.template?.category, r.ws.name)}
                       meta={sessionRowMeta(r.ws)}
                       busy={st !== 'running' && st !== 'error'}
                       bad={st === 'error'}
@@ -439,6 +440,7 @@
                     <SessionRow
                       title={r.t.spec.displayName}
                       icon={templateLogo({ name: r.t.name, displayName: r.t.spec.displayName })}
+                      fallbackIcon={kindIcon(r.t.spec.category, r.t.name)}
                       meta={off ? 'unavailable' : kept(r.t) ? 'your files are waiting' : r.t.spec.category}
                       {off}
                       action={busy === r.t.name ? 'Starting…' : off ? undefined : kept(r.t) ? 'Resume ↵' : 'Start ↵'}
@@ -528,7 +530,7 @@
             </div>
           {:else if current?.kind === 'template'}
             {@const t = current.t}
-            <div class="kx-hero"><TemplateLogo template={{ name: t.name, displayName: t.spec.displayName }} size={36} box={64} radius={16} /></div>
+            <div class="kx-hero"><TemplateLogo template={{ name: t.name, displayName: t.spec.displayName, category: t.spec.category }} size={36} box={64} radius={16} /></div>
             <h2>{t.spec.displayName}</h2>
             {#if t.spec.description}<p class="kx-desc">{t.spec.description}</p>{/if}
             {#if t.availability.status !== 'Available'}

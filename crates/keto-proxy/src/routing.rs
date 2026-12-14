@@ -67,15 +67,14 @@ pub fn extract_target(
                 }
                 return Some(RouteTarget::RedirectToTrailingSlash { location });
             }
-            if let Some((ws_id, tail)) = rest.split_once('/') {
+            if let Some((ws_id, _tail)) = rest.split_once('/') {
                 if !is_valid_dns_label(ws_id) {
                     return None;
                 }
-                let mut upstream = format!("/{tail}");
-                if let Some(q) = uri.query() {
-                    upstream.push('?');
-                    upstream.push_str(q);
-                }
+                // The operator starts path-routed pods with SUBFOLDER=/s/<id>/, so Selkies
+                // serves its client (and builds its WebSocket URL) under that prefix. Forward
+                // the path unchanged; stripping it made every request upstream a 404.
+                let upstream = path_and_query.to_string();
                 return Some(RouteTarget::Workspace {
                     workspace_id: ws_id.to_string(),
                     upstream_path_and_query: upstream,
