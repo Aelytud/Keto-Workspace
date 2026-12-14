@@ -3,4 +3,4 @@
   import { session } from '$lib/state/session.svelte.js';
 </script>
 
-<LoginPage {session} appName="Keto Workspace" />
+<LoginPage {session} appName="Keto Workspace" logo="/logo.svg" art="rain" tagline="Your desktops and dev boxes, one click away." />

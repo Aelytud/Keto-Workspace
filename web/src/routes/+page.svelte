@@ -372,6 +372,7 @@
     <header class="kx-top">
       <a class="kx-brand" href="/"><img src="/logo.svg" alt="" width="32" height="32" /><span>Keto Workspace</span></a>
       <div class="kx-top-right">
+        {#if usage.length > 1}<span class="kx-usage" title="Your current usage">{usage.slice(1).join(' · ')}</span>{/if}
         {#if canCreateMachine}
           <a class="kx-btn is-solid" href="/machines/new"><Icon name="plus" size={14} />New machine</a>
         {/if}
@@ -550,11 +551,6 @@
         </aside>
       </div>
     </main>
-
-    <footer class="kx-foot">
-      <span><kbd>↑</kbd><kbd>↓</kbd> choose <kbd>↵</kbd> open <kbd>⇧</kbd><kbd>↵</kbd> stop <kbd>esc</kbd> clear</span>
-      {#if usage.length > 1}<span class="kx-foot-q">{usage.slice(1).join(' · ')}</span>{/if}
-    </footer>
   </div>
 </div>
 
@@ -608,9 +604,7 @@
   .kx-more { padding: 0; border: 0; background: none; font: inherit; font-size: 14px; color: var(--ink-muted); text-decoration: none; cursor: pointer; }
   .kx-more:hover { color: var(--ink); text-decoration: underline; }
 
-  .kx-foot { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 24px; font-size: 14px; line-height: 22px; color: var(--ink-muted); }
-  .kx-foot kbd { display: inline-grid; place-items: center; min-width: 24px; height: 24px; margin-right: 4px; padding: 0 6px; border-radius: 5px; background: var(--bg-100); box-shadow: inset 0 0 0 1px var(--line-strong); font: inherit; font-size: 12px; color: var(--ink); text-align: center; }
-  .kx-foot-q { font-variant-numeric: tabular-nums; }
+  .kx-usage { margin-right: 10px; font-size: 13px; color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
   @media (max-width: 900px) {
     .kx-box { grid-template-columns: 1fr; }
