@@ -18,6 +18,7 @@
     Status,
     Table,
     Timeline,
+    errorMessage,
     pushToast,
     type MetaItem,
     type RailIconName,
@@ -26,11 +27,20 @@
     type Tone
   } from '@aelytud/kronos-ui';
   import { ketoApi } from '$lib/api/keto.js';
-  import { errorMessage } from '@aelytud/kronos-ui';
-  import { getQuota, refreshQuota } from '$lib/state/session.svelte.js';
+  import { setWorkspaces } from '$lib/state/notifications.svelte.js';
+  import {
+    canLaunchWorkspaces,
+    canReadQuota,
+    canReadWorkspaces,
+    getQuota,
+    refreshQuota,
+    session
+  } from '$lib/state/session.svelte.js';
   import type { WorkspaceDto, WorkspacePhase } from '$lib/types/keto.js';
+  import { workspaceHref } from '$lib/workspace.js';
 
   const quota = $derived(getQuota());
+  const canLaunch = $derived(canLaunchWorkspaces());
 
   let workspaces = $state<WorkspaceDto[]>([]);
   let loading = $state(true);
@@ -42,12 +52,35 @@
   let resetTargetId = $state<string | null>(null);
   let deleteTargetId = $state<string | null>(null);
 
+  function canControl(ws: WorkspaceDto): boolean {
+    return !ws.shareRole && canLaunch;
+  }
+
+  function isStoppedOrFailed(ws: WorkspaceDto): boolean {
+    return (
+      ws.spec.desiredState === 'Stopped' ||
+      ws.status.phase === 'Stopped' ||
+      ws.status.phase === 'Failed'
+    );
+  }
+
   async function loadWorkspaces(): Promise<void> {
+    if (!canReadWorkspaces()) {
+      workspaces = [];
+      setWorkspaces([]);
+      loading = false;
+      error = null;
+      return;
+    }
     loading = true;
     error = null;
     try {
-      const [list] = await Promise.all([ketoApi.getWorkspaces(), refreshQuota()]);
+      const [list] = await Promise.all([
+        ketoApi.getWorkspaces(),
+        canReadQuota() ? refreshQuota() : Promise.resolve(null)
+      ]);
       workspaces = list;
+      setWorkspaces(list);
       if (!selectedName && list[0]) {
         selectedName = list[0].name;
       }
@@ -59,6 +92,7 @@
   }
 
   $effect(() => {
+    if (!session.user) return;
     void loadWorkspaces();
   });
 
@@ -132,8 +166,8 @@
     busyId = ws.name;
     error = null;
     try {
-      const updated = await ketoApi.launchWorkspace(ws.spec.templateRef);
-      await goto(`/workspace/${encodeURIComponent(updated.name)}`);
+      const updated = await ketoApi.startWorkspace(ws.name);
+      await goto(workspaceHref(updated));
     } catch (err) {
       error = errorMessage(err);
     } finally {
@@ -146,7 +180,7 @@
     error = null;
     try {
       await ketoApi.stopWorkspace(id);
-      pushToast({ title: `Stopped ${id}`, tone: 'info' });
+      pushToast({ title: `Stopping ${id}`, tone: 'info' });
       await loadWorkspaces();
     } catch (err) {
       error = errorMessage(err);
@@ -218,7 +252,12 @@
       key: 'storage',
       label: 'Storage',
       muted: true,
-      text: (r) => (r.spec.ephemeral ? 'Ephemeral' : r.spec.pvcName || 'Persistent')
+      text: (r) =>
+        r.shareRole
+          ? `Shared (${r.shareRole})`
+          : r.spec.ephemeral
+            ? 'Ephemeral'
+            : r.spec.pvcName || 'Persistent'
     },
     { key: 'node', label: 'Node', mono: true, muted: true, text: (r) => r.status.nodeName || '–' },
     { key: 'conns', label: 'Conns', num: true, text: (r) => r.status.activeConnections },
@@ -301,24 +340,25 @@
             hue={wsHue(ws.template?.displayName || ws.name)}
             started={ws.status.startedAt ? new Date(ws.status.startedAt).getTime() : undefined}
             facts={[
+              ...(ws.shareRole ? [`Shared (${ws.shareRole})`] : []),
               ws.spec.ephemeral ? 'Ephemeral' : 'Persistent',
               ws.status.nodeName || 'Scheduling',
               `${ws.status.activeConnections} conn${ws.status.activeConnections === 1 ? '' : 's'}`
             ]}
             openLabel={ws.status.phase === 'Ready' ? 'Connect' : 'Open stream'}
-            onopen={() => void goto(`/workspace/${encodeURIComponent(ws.name)}`)}
+            onopen={() => void goto(workspaceHref(ws))}
           >
             {#snippet actions()}
-              {#if ws.spec.desiredState === 'Running'}
+              {#if !isStoppedOrFailed(ws)}
                 <Button
                   size="sm"
-                  variant="success"
+                  variant="secondary"
                   icon="external"
-                  href={`/workspace/${encodeURIComponent(ws.name)}`}
+                  href={workspaceHref(ws)}
                 >
                   Connect
                 </Button>
-                {#if ws.status.phase === 'Ready'}
+                {#if ws.status.phase === 'Ready' && canControl(ws)}
                   <Button
                     size="sm"
                     variant="warning"
@@ -329,25 +369,39 @@
                     Extend
                   </Button>
                 {/if}
-                <Button
-                  size="sm"
-                  variant="danger"
-                  icon="power"
-                  loading={busyId === ws.name}
-                  onclick={() => handleStop(ws.name)}
-                >
-                  Stop
-                </Button>
+                {#if canControl(ws)}
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    icon="power"
+                    loading={busyId === ws.name}
+                    onclick={() => handleStop(ws.name)}
+                  >
+                    Stop
+                  </Button>
+                {/if}
               {:else}
-                <Button
-                  size="sm"
-                  variant="success"
-                  icon="power"
-                  loading={busyId === ws.name}
-                  onclick={() => handleResume(ws)}
-                >
-                  Start
-                </Button>
+                {#if ws.status.phase === 'Failed'}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon="external"
+                    href={workspaceHref(ws)}
+                  >
+                    Events
+                  </Button>
+                {/if}
+                {#if canControl(ws)}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="power"
+                    loading={busyId === ws.name}
+                    onclick={() => handleResume(ws)}
+                  >
+                    {ws.status.phase === 'Failed' ? 'Retry' : 'Start'}
+                  </Button>
+                {/if}
               {/if}
               <Button
                 size="sm"
@@ -369,20 +423,20 @@
         onrowclick={(r) => (selectedName = r.name)}
       >
         {#snippet rowActions(r)}
-          {#if r.spec.desiredState === 'Running'}
+          {#if !isStoppedOrFailed(r)}
             <Button
               size="sm"
               variant="ghost"
               icon="external"
               label="Connect"
-              href={`/workspace/${encodeURIComponent(r.name)}`}
+              href={workspaceHref(r)}
             />
-          {:else}
+          {:else if canControl(r)}
             <Button
               size="sm"
               variant="ghost"
               icon="power"
-              label="Start"
+              label={r.status.phase === 'Failed' ? 'Retry' : 'Start'}
               loading={busyId === r.name}
               onclick={() => handleResume(r)}
             />
@@ -403,16 +457,16 @@
     {/snippet}
 
     {#snippet actions()}
-      {#if selectedWs.spec.desiredState === 'Running'}
+      {#if !isStoppedOrFailed(selectedWs)}
         <Button
           size="sm"
-          variant="success"
+          variant="secondary"
           icon="external"
-          href={`/workspace/${encodeURIComponent(selectedWs.name)}`}
+          href={workspaceHref(selectedWs)}
         >
           Connect
         </Button>
-        {#if selectedWs.status.phase === 'Ready'}
+        {#if selectedWs.status.phase === 'Ready' && canControl(selectedWs)}
           <Button
             size="sm"
             variant="warning"
@@ -423,27 +477,41 @@
             Extend
           </Button>
         {/if}
-        <Button
-          size="sm"
-          variant="danger"
-          icon="power"
-          loading={busyId === selectedWs.name}
-          onclick={() => handleStop(selectedWs.name)}
-        >
-          Stop
-        </Button>
+        {#if canControl(selectedWs)}
+          <Button
+            size="sm"
+            variant="danger"
+            icon="power"
+            loading={busyId === selectedWs.name}
+            onclick={() => handleStop(selectedWs.name)}
+          >
+            Stop
+          </Button>
+        {/if}
       {:else}
-        <Button
-          size="sm"
-          variant="success"
-          icon="power"
-          loading={busyId === selectedWs.name}
-          onclick={() => handleResume(selectedWs)}
-        >
-          Start
-        </Button>
+        {#if selectedWs.status.phase === 'Failed'}
+          <Button
+            size="sm"
+            variant="ghost"
+            icon="external"
+            href={workspaceHref(selectedWs)}
+          >
+            Events
+          </Button>
+        {/if}
+        {#if canControl(selectedWs)}
+          <Button
+            size="sm"
+            variant="secondary"
+            icon="power"
+            loading={busyId === selectedWs.name}
+            onclick={() => handleResume(selectedWs)}
+          >
+            {selectedWs.status.phase === 'Failed' ? 'Retry' : 'Start'}
+          </Button>
+        {/if}
       {/if}
-      {#if selectedWs.resetAllowed}
+      {#if selectedWs.resetAllowed && canControl(selectedWs)}
         <Button
           size="sm"
           variant="ghost"
@@ -453,14 +521,16 @@
           onclick={() => (resetTargetId = selectedWs.name)}
         />
       {/if}
-      <Button
-        size="sm"
-        variant="danger"
-        icon="trash"
-        label="Delete workspace"
-        loading={busyId === selectedWs.name}
-        onclick={() => (deleteTargetId = selectedWs.name)}
-      />
+      {#if canControl(selectedWs)}
+        <Button
+          size="sm"
+          variant="danger"
+          icon="trash"
+          label="Delete workspace"
+          loading={busyId === selectedWs.name}
+          onclick={() => (deleteTargetId = selectedWs.name)}
+        />
+      {/if}
     {/snippet}
 
     <Section title="Details">
@@ -468,6 +538,12 @@
         items={[
           { label: 'ID', value: selectedWs.name, mono: true, copy: true },
           { label: 'Template', value: selectedWs.spec.templateRef, mono: true },
+          ...(selectedWs.shareRole
+            ? [
+                { label: 'Owner', value: selectedWs.spec.owner.username },
+                { label: 'Access', value: selectedWs.shareRole }
+              ]
+            : []),
           { label: 'Mode', value: selectedWs.spec.ephemeral ? 'Ephemeral' : 'Persistent' },
           { label: 'PVC', value: selectedWs.spec.pvcName || '–', mono: true },
           { label: 'Node', value: selectedWs.status.nodeName || '–', mono: true },

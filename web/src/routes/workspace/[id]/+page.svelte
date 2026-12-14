@@ -1,10 +1,11 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { Callout } from '@aelytud/kronos-ui';
+  import { Callout, errorMessage } from '@aelytud/kronos-ui';
   import { createWorkspaceEvents } from '$lib/api/events.svelte.js';
   import { ketoApi } from '$lib/api/keto.js';
-  import { errorMessage } from '@aelytud/kronos-ui';
+  import { canLaunchWorkspaces } from '$lib/state/session.svelte.js';
+  import { secondaryDisplayUrl } from '$lib/workspace.js';
   import BootOverlay from '$lib/components/BootOverlay.svelte';
   import ShareModal from '$lib/components/ShareModal.svelte';
   import StreamHud from '$lib/components/StreamHud.svelte';
@@ -24,10 +25,35 @@
   let extending = $state(false);
   let stopping = $state(false);
   let resetting = $state(false);
+  let retrying = $state(false);
   let actionError = $state<string | null>(null);
   let containerRef = $state<HTMLDivElement | null>(null);
 
-  const isReady = $derived(stream.workspace?.status.phase === 'Ready');
+  const isReady = $derived(
+    !stream.deleted && !stream.fatalError && stream.workspace?.status.phase === 'Ready'
+  );
+
+  const canRetryInOverlay = $derived(
+    Boolean(
+      stream.workspace &&
+        !stream.workspace.shareRole &&
+        canLaunchWorkspaces() &&
+        (stream.workspace.status.phase === 'Failed' || stream.workspace.status.phase === 'Stopped')
+    )
+  );
+
+  async function handleStartOrRetry(): Promise<void> {
+    if (!stream.workspace) return;
+    retrying = true;
+    actionError = null;
+    try {
+      stream.setWorkspace(await ketoApi.startWorkspace(stream.workspace.name));
+    } catch (err) {
+      actionError = errorMessage(err);
+    } finally {
+      retrying = false;
+    }
+  }
 
   async function handleExtend(): Promise<void> {
     if (!stream.workspace) return;
@@ -79,9 +105,8 @@
 
   function handleSecondaryDisplay(): void {
     if (!stream.workspace) return;
-    const baseUrl = stream.workspace.streamUrl.split('#')[0];
     window.open(
-      `${baseUrl}#display2-right`,
+      secondaryDisplayUrl(stream.workspace.streamUrl),
       `${stream.workspace.name}-display2`,
       'noopener,noreferrer,width=1280,height=800'
     );
@@ -100,6 +125,10 @@
       workspace={stream.workspace}
       sseConnected={stream.connected}
       sseError={stream.error}
+      deleted={stream.deleted}
+      fatalError={stream.fatalError}
+      {retrying}
+      onretry={canRetryInOverlay ? handleStartOrRetry : undefined}
     />
   {:else if stream.workspace}
     <iframe
@@ -123,7 +152,11 @@
       onopensecondarydisplay={handleSecondaryDisplay}
     />
 
-    <ShareModal bind:open={shareOpen} workspaceId={stream.workspace.name} />
+    <ShareModal
+      bind:open={shareOpen}
+      workspaceId={stream.workspace.name}
+      tokenMode={stream.workspace.template?.tokenMode ?? false}
+    />
   {/if}
 </div>
 

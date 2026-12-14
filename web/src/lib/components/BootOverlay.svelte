@@ -16,9 +16,21 @@
     workspace: WorkspaceDto | null;
     sseConnected: boolean;
     sseError: string | null;
+    deleted?: boolean;
+    fatalError?: string | null;
+    retrying?: boolean;
+    onretry?: () => void;
   }
 
-  let { workspace, sseConnected, sseError }: Props = $props();
+  let {
+    workspace,
+    sseConnected,
+    sseError,
+    deleted = false,
+    fatalError = null,
+    retrying = false,
+    onretry
+  }: Props = $props();
 
   const STAGES: Array<{ key: WorkspacePhase; label: string; hint: string }> = [
     { key: 'Pending', label: 'Scheduling', hint: 'Validating quotas and scheduling pod' },
@@ -33,7 +45,16 @@
     return idx >= 0 ? idx : 0;
   });
 
-  const isFailed = $derived(workspace?.status.phase === 'Failed');
+  const isTerminal = $derived(deleted || Boolean(fatalError));
+  const isStopped = $derived(!isTerminal && workspace?.status.phase === 'Stopped');
+  const isStopping = $derived(!isTerminal && workspace?.status.phase === 'Stopping');
+  const isFailed = $derived(!isTerminal && workspace?.status.phase === 'Failed');
+
+  const failedMessage = $derived(
+    workspace?.status.conditions.find((c) => c.status === 'False')?.message ||
+      workspace?.status.conditions?.[0]?.message ||
+      'Check recent Kubernetes events below.'
+  );
 
   const stepItems = $derived<StepItem[]>(
     STAGES.map((stage) => ({
@@ -44,7 +65,13 @@
 
   const eventItems = $derived<TimelineItem[]>(
     (workspace?.status.recentEvents ?? []).map((ev) => ({
-      time: ev.timestamp ? new Date(ev.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '–',
+      time: ev.timestamp
+        ? new Date(ev.timestamp).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit'
+          })
+        : '–',
       title: ev.reason,
       detail: ev.message,
       tone: ev.eventType === 'Warning' ? 'warning' : 'info'
@@ -68,24 +95,42 @@
           {/if}
         </p>
       </div>
-      <Status tone={sseConnected ? 'success' : 'warning'}>
-        {sseConnected ? 'Live SSE' : 'Connecting'}
-      </Status>
+      {#if isTerminal}
+        <Status tone="danger">{deleted ? 'Deleted' : 'Unavailable'}</Status>
+      {:else if isStopped}
+        <Status>Stopped</Status>
+      {:else if isFailed}
+        <Status tone="danger">Failed</Status>
+      {:else}
+        <Status tone={sseConnected ? 'success' : 'warning'}>
+          {sseConnected ? 'Live SSE' : 'Connecting'}
+        </Status>
+      {/if}
     </div>
 
-    {#if isFailed}
-      <Callout tone="danger" word="Failed">
-        {workspace?.status.conditions?.[0]?.message || 'Check recent Kubernetes events below.'}
+    {#if isTerminal}
+      <Callout tone="danger" word={deleted ? 'Deleted' : 'Error'}>
+        {fatalError || 'This workspace is no longer available.'}
       </Callout>
-    {/if}
+    {:else if isStopped}
+      <Callout tone="info" word="Stopped">
+        This workspace is stopped.
+      </Callout>
+    {:else}
+      {#if isFailed}
+        <Callout tone="danger" word="Failed">
+          {failedMessage}
+        </Callout>
+      {/if}
 
-    <Steps
-      items={stepItems}
-      current={currentIndex}
-      running={!isFailed}
-      failed={isFailed}
-      vertical
-    />
+      <Steps
+        items={stepItems}
+        current={currentIndex}
+        running={!isFailed && !isStopping}
+        failed={isFailed}
+        vertical
+      />
+    {/if}
 
     {#if eventItems.length > 0}
       <Section title="Kubernetes events">
@@ -96,12 +141,27 @@
     {/if}
 
     <div class="boot-foot">
-      {#if sseError}
+      {#if isTerminal}
+        <span class="u-muted" style:font-size="13px">Return to the launcher to open another session.</span>
+      {:else if sseError}
         <Status tone="warning">{sseError}</Status>
+      {:else if isStopping}
+        <span class="u-muted" style:font-size="13px">Stopping workspace…</span>
+      {:else if isStopped}
+        <span class="u-muted" style:font-size="13px">Start it again to reconnect.</span>
+      {:else if isFailed}
+        <span class="u-muted" style:font-size="13px">Retry starting or check the events above.</span>
       {:else}
         <span class="u-muted" style:font-size="13px">Waiting for Selkies stream readiness…</span>
       {/if}
-      <Button href="/" variant="ghost" size="sm">Back to the launcher</Button>
+      <div class="boot-foot-actions">
+        {#if (isStopped || isFailed) && onretry}
+          <Button variant="primary" size="sm" loading={retrying} onclick={onretry}>
+            {isStopped ? 'Start workspace' : 'Retry'}
+          </Button>
+        {/if}
+        <Button href="/" variant="ghost" size="sm">Back to the launcher</Button>
+      </div>
     </div>
   </div>
 </div>
@@ -169,5 +229,12 @@
     gap: var(--space-3);
     padding-top: var(--space-3);
     border-top: 1px solid var(--line);
+  }
+
+  .boot-foot-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-shrink: 0;
   }
 </style>

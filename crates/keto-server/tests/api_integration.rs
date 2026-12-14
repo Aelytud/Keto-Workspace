@@ -249,6 +249,7 @@ async fn catalog_quota_reset_sharing_admin_and_gitops_protection() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
     let ws = read_json(resp).await;
+    assert!(ws.get("shareId").is_none());
     let ws_name = ws["name"].as_str().unwrap().to_string();
 
     // 3. Second concurrent workspace blocked by default quota (maxConcurrentWorkspaces: 1) -> 429
@@ -345,6 +346,7 @@ async fn catalog_quota_reset_sharing_admin_and_gitops_protection() {
         .iter()
         .find(|w| w["name"].as_str() == Some(ws_name.as_str()))
         .expect("shared workspace should appear in bob's list");
+    assert_eq!(shared_entry["shareId"].as_str(), Some(share_id.as_str()));
     assert_eq!(shared_entry["shareRole"].as_str(), Some("Viewer"));
 
     // Revoke share -> Bob immediately forbidden
@@ -601,6 +603,7 @@ async fn stop_extend_start_and_viewer_token_mode_guards() {
 
     // Start resets desiredState back to Running
     let resp_start = app
+        .clone()
         .oneshot(req_as(
             "alice",
             "workspace-users",
@@ -613,4 +616,50 @@ async fn stop_extend_start_and_viewer_token_mode_guards() {
     assert_eq!(resp_start.status(), StatusCode::OK);
     let started_ws = read_json(resp_start).await;
     assert_eq!(started_ws["spec"]["desiredState"].as_str(), Some("Running"));
+}
+
+#[tokio::test]
+async fn start_retries_failed_workspace() {
+    let (app, store) = setup_app().await;
+
+    let resp_launch = app
+        .clone()
+        .oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "POST",
+            "/api/v1/workspaces",
+            Some(serde_json::json!({ "templateRef": "firefox-ephemeral" })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_launch.status(), StatusCode::CREATED);
+    let ws = read_json(resp_launch).await;
+    let ws_name = ws["name"].as_str().unwrap().to_string();
+
+    // Simulate reconciler marking the workspace Failed while desiredState remains Running.
+    let mut raw_ws = store.get_workspace(&ws_name).await.unwrap().unwrap();
+    raw_ws.status = Some(keto_core::WorkspaceStatus {
+        phase: keto_core::WorkspacePhase::Failed,
+        ..Default::default()
+    });
+    store
+        .set_workspace_status(&ws_name, raw_ws.status.unwrap())
+        .await
+        .unwrap();
+
+    let resp_retry = app
+        .oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "POST",
+            &format!("/api/v1/workspaces/{ws_name}/start"),
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_retry.status(), StatusCode::OK);
+    let retried_ws = read_json(resp_retry).await;
+    assert_eq!(retried_ws["spec"]["desiredState"].as_str(), Some("Running"));
+    assert_eq!(retried_ws["status"]["phase"].as_str(), Some("Pending"));
 }

@@ -72,6 +72,8 @@ pub struct WorkspaceDto {
     pub reset_allowed: bool,
     pub idle_warning_before_secs: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub share_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub share_role: Option<ShareRole>,
 }
 

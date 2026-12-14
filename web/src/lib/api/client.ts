@@ -1,8 +1,6 @@
-import { createApiClient, createMockFetch, isMockData } from '@aelytud/kronos-ui';
-import { ketoMock } from '../mock/keto.js';
+import { createApiClient } from '@aelytud/kronos-ui';
 
 /**
- * The one HTTP client of the app (problem+json errors, 401 → /login).
- * TEMPORARY: on mock data (DataSourceBanner) requests are answered in the browser.
+ * The one HTTP client of the app (problem+json errors, 401 -> /login).
  */
-export const api = createApiClient(isMockData() ? { fetch: createMockFetch(ketoMock) } : {});
+export const api = createApiClient();

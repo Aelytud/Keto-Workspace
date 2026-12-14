@@ -1,5 +1,5 @@
-import { matchBrandIcon, type BrandIcon, type IconName, type RailIconName } from '@aelytud/kronos-ui';
-import type { CatalogTemplateDto, WorkspaceDto, WorkspacePhase } from './types/keto.js';
+import { matchBrandIcon, type BrandIcon } from '@aelytud/kronos-ui';
+import type { CatalogTemplateDto, GitOpsManager, WorkspaceDto, WorkspacePhase } from './types/keto.js';
 
 export type SessionState = 'starting' | 'running' | 'paused' | 'stopping' | 'stopped' | 'error';
 
@@ -18,27 +18,123 @@ export function sessionState(phase: WorkspacePhase): SessionState {
   }
 }
 
-/** Rough boot progress for the card while the pod comes up. */
-export function bootProgress(phase: WorkspacePhase): number | undefined {
-  return phase === 'Pending' ? 0.15 : phase === 'PullingImage' ? 0.45 : phase === 'Starting' ? 0.8 : undefined;
+export function workspaceHref(ws: Pick<WorkspaceDto, 'name' | 'shareId'>): string {
+  const base = `/workspace/${encodeURIComponent(ws.name)}`;
+  return ws.shareId ? `${base}?share=${encodeURIComponent(ws.shareId)}` : base;
 }
 
-const ICONS = new Set(['terminal', 'globe', 'code', 'monitor', 'container', 'gamepad', 'box', 'image', 'file-text']);
+export function secondaryDisplayUrl(streamUrl: string): string {
+  const hashIdx = streamUrl.indexOf('#');
+  if (hashIdx === -1) {
+    return `${streamUrl}#display2-right`;
+  }
+  const base = streamUrl.slice(0, hashIdx);
+  const frag = streamUrl.slice(hashIdx + 1);
+  if (!frag) {
+    return `${base}#display2-right`;
+  }
+  const parts = frag.split('&').filter(Boolean);
+  if (parts.includes('display2-right')) {
+    return streamUrl;
+  }
+  return `${base}#${frag}&display2-right`;
+}
 
-export function templateIcon(icon: string | undefined, category: string): IconName | RailIconName {
-  const raw = (icon ?? '').trim().toLowerCase();
-  if (ICONS.has(raw)) return raw as IconName;
-  const cat = category.toLowerCase();
-  if (cat.includes('browser') || cat.includes('web')) return 'globe';
-  if (cat.includes('dev') || cat.includes('code')) return 'code';
-  if (cat.includes('gam')) return 'gamepad';
-  if (cat.includes('desktop') || cat.includes('office')) return 'monitor';
-  return 'box';
+export function gitopsManagerLabel(manager?: GitOpsManager): string {
+  if (manager === 'flux') return 'Flux';
+  if (manager === 'argoCd') return 'ArgoCD';
+  return 'managed';
+}
+
+export function parseCpuMillicores(input: string): number | null {
+  const s = input.trim();
+  if (!s || s.startsWith('-')) return null;
+  if (s.endsWith('m')) {
+    const milliStr = s.slice(0, -1);
+    if (!milliStr || milliStr.includes('.') || !/^\d+$/.test(milliStr)) return null;
+    const val = Number(milliStr);
+    return Number.isSafeInteger(val) && val >= 0 ? val : null;
+  }
+  if (!/^\d+(?:\.\d+)?$/.test(s)) return null;
+  const val = Number(s);
+  if (!Number.isFinite(val) || val < 0) return null;
+  return Math.round(val * 1000);
+}
+
+export function formatCpuCores(millicores: number): string {
+  const cores = millicores / 1000;
+  if (Number.isInteger(cores)) return String(cores);
+  return cores.toFixed(2).replace(/\.?0+$/, '');
+}
+
+export function formatCpuQuantity(raw: string): string {
+  const millis = parseCpuMillicores(raw);
+  return millis !== null ? `${formatCpuCores(millis)} vCPU` : `${raw} vCPU`;
+}
+
+const BYTE_SUFFIXES: Record<string, number> = {
+  '': 1,
+  Ki: 1024,
+  Mi: 1024 ** 2,
+  Gi: 1024 ** 3,
+  Ti: 1024 ** 4,
+  Pi: 1024 ** 5,
+  Ei: 1024 ** 6,
+  k: 1000,
+  K: 1000,
+  M: 1000 ** 2,
+  G: 1000 ** 3,
+  T: 1000 ** 4,
+  P: 1000 ** 5,
+  E: 1000 ** 6
+};
+
+export function parseBytes(input: string): number | null {
+  const s = input.trim();
+  if (!s || s.startsWith('-')) return null;
+  const match = /^(\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)([a-zA-Z]*)$/.exec(s);
+  if (!match) return null;
+  const numPart = match[1];
+  const suffix = match[2] ?? '';
+  const multiplier = BYTE_SUFFIXES[suffix];
+  if (!numPart || multiplier === undefined) return null;
+  const base = Number(numPart);
+  if (!Number.isFinite(base) || base < 0) return null;
+  const bytes = Math.round(base * multiplier);
+  return Number.isFinite(bytes) ? bytes : null;
+}
+
+export function formatByteSize(bytes: number): string {
+  const units = [
+    { label: 'TiB', size: 1024 ** 4 },
+    { label: 'GiB', size: 1024 ** 3 },
+    { label: 'MiB', size: 1024 ** 2 },
+    { label: 'KiB', size: 1024 }
+  ];
+  for (const unit of units) {
+    if (bytes >= unit.size) {
+      const val = bytes / unit.size;
+      const formatted = Number.isInteger(val) ? String(val) : val.toFixed(1).replace(/\.0$/, '');
+      return `${formatted} ${unit.label}`;
+    }
+  }
+  return `${bytes} B`;
+}
+
+export function formatStorageQuantity(raw: string): string {
+  const bytes = parseBytes(raw);
+  return bytes !== null ? formatByteSize(bytes) : raw;
 }
 
 export function resourcesText(t: CatalogTemplateDto): string {
   const r = t.spec.resources;
-  return [`${r.limits.cpu} vCPU`, r.limits.memory.replace('Gi', ' GB'), r.gpu ? `${r.gpu.count} GPU` : null].filter(Boolean).join(' · ');
+  return [
+    formatCpuQuantity(r.limits.cpu),
+    formatStorageQuantity(r.limits.memory),
+    r.gpu ? `${r.gpu.count} GPU` : null
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 /** "52 min left" until the idle shutdown, or null. */

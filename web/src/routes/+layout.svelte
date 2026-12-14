@@ -1,19 +1,29 @@
 <script lang="ts">
-  import { installKeyNav } from '@aelytud/kronos-ui';
-  import '../app.css';
-  import type { Snippet } from 'svelte';
-  import { goto } from '$app/navigation';
-  import { page } from '$app/state';
   import {
     Callout,
     KronosShell,
     ToastViewport,
-    DataSourceBanner,
-    getKronosTheme,
+    installKeyNav,
+    kronosApps,
+    pageTransition,
     type CommandGroup,
-    type NavGroupDef,
+    type NavGroupDef
   } from '@aelytud/kronos-ui';
-  import { getQuota, refreshQuota, session } from '$lib/state/session.svelte.js';
+  import { env as publicEnv } from '$env/dynamic/public';
+  import '../app.css';
+  import type { Snippet } from 'svelte';
+  import { goto, onNavigate } from '$app/navigation';
+  import { page } from '$app/state';
+  import { notifications, refreshWorkspaces } from '$lib/state/notifications.svelte.js';
+  import {
+    canOpenAdmin as canOpenAdminSession,
+    canReadQuota,
+    canReadWorkspaces,
+    refreshQuota,
+    session
+  } from '$lib/state/session.svelte.js';
+
+  const kronosAppList = kronosApps(publicEnv.PUBLIC_KRONOS_APPS);
 
   interface Props {
     children: Snippet;
@@ -28,31 +38,21 @@
   $effect(() => {
     if (onLogin) return;
     void session.load().then((user) => {
-      if (user) void refreshQuota();
+      if (!user) return;
+      if (canReadQuota()) {
+        void refreshQuota();
+      }
+      if (canReadWorkspaces() && !isLauncher) {
+        void refreshWorkspaces();
+      }
     });
   });
 
-  const quota = $derived(getQuota());
   const isStreamView = $derived(currentPath.startsWith('/workspace/'));
   // The start page brings its own slim frame; the shell is for the technical views.
   const isLauncher = $derived(currentPath === '/');
-  const activeTheme = $derived(getKronosTheme());
 
-  const canOpenAdmin = $derived(
-    session.isAdmin ||
-      session.canAny(
-        'workspaces.manage',
-        'templates.read',
-        'templates.manage',
-        'quotas.read',
-        'quotas.manage',
-        'network_policies.read',
-        'network_policies.manage',
-        'capacity.read',
-        'rbac.read',
-        'rbac.manage'
-      )
-  );
+  const canOpenAdmin = $derived(canOpenAdminSession());
 
   const hasNoPermissions = $derived(
     Boolean(
@@ -107,13 +107,12 @@
     return groups;
   });
 
-
-
   // Arrows or WASD move, E or Enter presses, Q closes or goes back.
   $effect(() => installKeyNav({ onQuit: () => { if (location.pathname !== '/') void goto('/'); } }));
-</script>
 
-<DataSourceBanner />
+  // Pages rise in softly instead of popping (kit motion helper).
+  onNavigate(pageTransition);
+</script>
 
 {#if onLogin}
   {@render children()}
@@ -128,7 +127,12 @@
 {:else}
   <KronosShell
     appId="keto"
-    appName="Keto"
+    apps={kronosAppList}
+    notifications={notifications.items}
+    onNotificationsRead={(ids) => notifications.read(ids)}
+    onNotificationsUnread={(id) => notifications.unread(id)}
+    onNotificationsDismiss={(ids) => notifications.dismiss(ids)}
+    appName="Keto Workspace"
     appSub="Workspaces"
     showRail={false}
     {navGroups}
@@ -137,7 +141,7 @@
     accessHref={session.canViewAccess ? '/admin?tab=access' : undefined}
     onSignOut={() => void session.logout()}
   >
-    {#snippet logo()}<img src="/logo.svg" alt="" width="24" height="24" />{/snippet}
+    {#snippet logo()}<img src="/logo.svg" alt="" width="32" height="32" />{/snippet}
     {#if hasNoPermissions}
       <div class="no-perm-banner">
         <Callout tone="warning" word="No permissions">

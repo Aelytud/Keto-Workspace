@@ -23,7 +23,7 @@ export interface QuotaUsage {
 }
 
 export interface QuotaSummary {
-  effective?: ResolvedQuota;
+  effective: ResolvedQuota | null;
   usage: QuotaUsage;
 }
 
@@ -90,9 +90,11 @@ export interface TemplateAvailability {
   totalGpus?: number;
 }
 
+export type GitOpsManager = 'flux' | 'argoCd';
+
 export interface GitOpsInfo {
   managed: boolean;
-  manager?: 'flux' | 'argocd';
+  manager?: GitOpsManager;
   reason?: string;
 }
 
@@ -175,6 +177,7 @@ export interface WorkspaceDto {
   streamUrl: string;
   resetAllowed: boolean;
   idleWarningBeforeSecs: number;
+  shareId?: string;
   shareRole?: ShareRole;
 }
 

@@ -8,27 +8,35 @@
     NumberInput,
     Section,
     Select,
-    Status
+    Status,
+    errorMessage
   } from '@aelytud/kronos-ui';
   import { ketoApi } from '../api/keto.js';
-  import { errorMessage } from '@aelytud/kronos-ui';
   import type { ShareDto, ShareRole } from '../types/keto.js';
 
   interface Props {
     open?: boolean;
     workspaceId: string;
+    tokenMode?: boolean;
   }
 
-  let { open = $bindable(false), workspaceId }: Props = $props();
+  let { open = $bindable(false), workspaceId, tokenMode = false }: Props = $props();
 
   let shares = $state<ShareDto[]>([]);
   let loading = $state(false);
   let creating = $state(false);
   let error = $state<string | null>(null);
 
-  let role = $state<ShareRole>('Viewer');
+  let role = $state<ShareRole>('Controller');
   let expiresInMinutes = $state(120);
   let allowedUsersText = $state('');
+
+  function resolvePortalUrl(url: string): string {
+    if (url.startsWith('/') && typeof window !== 'undefined') {
+      return `${window.location.origin}${url}`;
+    }
+    return url;
+  }
 
   async function loadShares(): Promise<void> {
     if (!workspaceId) return;
@@ -45,6 +53,7 @@
 
   $effect(() => {
     if (open) {
+      role = tokenMode ? 'Viewer' : 'Controller';
       void loadShares();
     }
   });
@@ -57,8 +66,9 @@
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
+      const effectiveRole: ShareRole = !tokenMode && role === 'Viewer' ? 'Controller' : role;
       await ketoApi.createShare(workspaceId, {
-        role,
+        role: effectiveRole,
         expiresInMinutes: Number(expiresInMinutes) || 120,
         allowedUsers
       });
@@ -96,10 +106,15 @@
     <Select
       label="Role"
       value={role}
+      hint={!tokenMode ? 'Read-only Viewer links require Selkies token mode on this template.' : undefined}
       onchange={(v) => (role = v as ShareRole)}
       options={[
-        { value: 'Viewer', label: 'Viewer (read-only)' },
-        { value: 'Controller', label: 'Controller (interactive)' }
+        { value: 'Controller', label: 'Controller (interactive)' },
+        {
+          value: 'Viewer',
+          label: tokenMode ? 'Viewer (read-only)' : 'Viewer (read-only — requires token mode)',
+          disabled: !tokenMode
+        }
       ]}
     />
     <NumberInput
@@ -148,7 +163,7 @@
                 onclick={() => handleRevoke(item.grant.id)}
               />
             </div>
-            <CopyValue value={item.portalUrl} mono />
+            <CopyValue value={resolvePortalUrl(item.portalUrl)} mono />
           </div>
         {/each}
       </div>

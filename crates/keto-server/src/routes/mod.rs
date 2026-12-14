@@ -330,6 +330,7 @@ pub(crate) fn compute_workspace_dto(
         stream_url,
         reset_allowed,
         idle_warning_before_secs,
+        share_id: share_token.map(ToString::to_string),
         share_role: role,
     }
 }

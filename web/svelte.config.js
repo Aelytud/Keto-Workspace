@@ -1,9 +1,6 @@
 import adapter from '@sveltejs/adapter-static';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 
-// `npm run dev` embeds streams from the local proxy (examples/keto.dev.yaml).
-const dev = process.env.npm_lifecycle_event === 'dev';
-
 /** @type {import('@sveltejs/kit').Config} */
 const config = {
   preprocess: vitePreprocess(),
@@ -19,8 +16,8 @@ const config = {
         'img-src': ['self', 'data:', 'blob:'],
         'font-src': ['self', 'data:'],
         'connect-src': ['self'],
-        // Streams: /s/<id>/ (path routing) or https://<id>.<streams.base_domain> (subdomain).
-        'frame-src': dev ? ['self', 'https:', 'http://localhost:8081'] : ['self', 'https:'],
+        // Streams: /s/<id>/ (path routing) or http(s)://<id>.<streams.base_domain> (subdomain).
+        'frame-src': ['self', 'https:', 'http:'],
         'object-src': ['none'],
         'base-uri': ['self'],
         'form-action': ['self']

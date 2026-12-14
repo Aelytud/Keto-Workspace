@@ -123,7 +123,7 @@
         displayName: asString(spec.displayName, 'Custom Desktop'),
         category: asString(spec.category, 'Desktop'),
         description: asString(spec.description, ''),
-        icon: asString(spec.icon, 'mdi:desktop-classic'),
+        icon: currentEntry ? asString(spec.icon, '') : 'mdi:desktop-classic',
         tagsCsv: asStringList(spec.tags).join(', '),
         image: asString(container.image, 'ghcr.io/linuxserver/webtop:debiantrixie'),
         shmSize: asString(container.shmSize, '1Gi'),
@@ -147,7 +147,7 @@
         allowedGroupsCsv: currentEntry
           ? asStringList(access.allowedGroups).join(', ')
           : 'workspace-users, admins',
-        networkPolicyRef: asString(spec.networkPolicyRef, 'internet-only')
+        networkPolicyRef: currentEntry ? asString(spec.networkPolicyRef, '') : 'internet-only'
       };
     } else if (currentKind === 'quotas') {
       const scope = asRecord(spec.scope);
@@ -161,10 +161,10 @@
         subject: asString(scope.subject, ''),
         maxConcurrentWorkspaces: asNum(limits.maxConcurrentWorkspaces, 3),
         maxPersistentWorkspaces: asNum(limits.maxPersistentWorkspaces, 2),
-        maxTotalCpu: asString(limits.maxTotalCpu, '8'),
-        maxTotalMemory: asString(limits.maxTotalMemory, '16Gi'),
+        maxTotalCpu: currentEntry ? asString(limits.maxTotalCpu, '') : '8',
+        maxTotalMemory: currentEntry ? asString(limits.maxTotalMemory, '') : '16Gi',
         maxTotalGpu: asNum(limits.maxTotalGpu, 1),
-        maxTotalStorage: asString(limits.maxTotalStorage, '60Gi')
+        maxTotalStorage: currentEntry ? asString(limits.maxTotalStorage, '') : '60Gi'
       };
     } else {
       const modeRaw = asString(spec.mode, 'InternetOnly');
@@ -276,6 +276,15 @@
       if (quota.scopeType !== 'Default' && quota.subject.trim()) {
         scope.subject = quota.subject.trim();
       }
+      const limits: Record<string, unknown> = {
+        maxConcurrentWorkspaces: Math.max(1, Math.trunc(Number(quota.maxConcurrentWorkspaces) || 1)),
+        maxPersistentWorkspaces: Math.max(0, Math.trunc(Number(quota.maxPersistentWorkspaces) || 0)),
+        maxTotalGpu: Math.max(0, Math.trunc(Number(quota.maxTotalGpu) || 0))
+      };
+      if (quota.maxTotalCpu.trim()) limits.maxTotalCpu = quota.maxTotalCpu.trim();
+      if (quota.maxTotalMemory.trim()) limits.maxTotalMemory = quota.maxTotalMemory.trim();
+      if (quota.maxTotalStorage.trim()) limits.maxTotalStorage = quota.maxTotalStorage.trim();
+
       return {
         apiVersion: 'keto.io/v1alpha1',
         kind: 'WorkspaceQuota',
@@ -286,14 +295,7 @@
         },
         spec: {
           scope,
-          limits: {
-            maxConcurrentWorkspaces: Number(quota.maxConcurrentWorkspaces) || 1,
-            maxPersistentWorkspaces: Number(quota.maxPersistentWorkspaces) || 1,
-            maxTotalCpu: quota.maxTotalCpu.trim(),
-            maxTotalMemory: quota.maxTotalMemory.trim(),
-            maxTotalGpu: Math.max(0, Number(quota.maxTotalGpu) || 0),
-            maxTotalStorage: quota.maxTotalStorage.trim()
-          }
+          limits
         }
       };
     }

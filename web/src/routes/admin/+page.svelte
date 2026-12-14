@@ -9,7 +9,6 @@
     ConfirmDialog,
     EmptyState,
     ErrorState,
-    KpiStrip,
     LoadingBar,
     PageHeader,
     Panel,
@@ -20,7 +19,6 @@
     errorMessage,
     pushToast,
     type BarGaugeItem,
-    type KpiItem,
     type TabItem,
     type TableColumn
   } from '@aelytud/kronos-ui';
@@ -28,6 +26,7 @@
   import { ketoApi } from '$lib/api/keto.js';
   import CrdEditorDialog from '$lib/components/CrdEditorDialog.svelte';
   import { session } from '$lib/state/session.svelte.js';
+  import { gitopsManagerLabel } from '$lib/workspace.js';
   import type {
     ClusterCapacity,
     CrdEntryDto,
@@ -212,27 +211,6 @@
     { key: 'gitops', label: 'Management', render: crdGitOpsCell }
   ];
 
-  const capacityKpis = $derived.by<KpiItem[]>(() => {
-    if (!capacity) return [];
-    const allReady = capacity.readyNodes === capacity.nodes.length;
-    return [
-      {
-        label: 'Ready nodes',
-        color: allReady ? undefined : 'amber',
-        value: `${capacity.readyNodes} / ${capacity.nodes.length}`
-      },
-      {
-        label: 'CPU requested',
-        value: (capacity.requestedCpuMillicores / 1000).toFixed(1),
-        unit: `/ ${(capacity.totalCpuMillicores / 1000).toFixed(1)} vCPU`
-      },
-      {
-        label: 'Memory requested',
-        value: (capacity.requestedMemoryBytes / (1024 * 1024 * 1024)).toFixed(1),
-        unit: `/ ${formatGiB(capacity.totalMemoryBytes)}`
-      }
-    ];
-  });
 
   const cpuNodeGauges = $derived.by<BarGaugeItem[]>(() =>
     (capacity?.nodes ?? []).map((n) => ({
@@ -280,7 +258,7 @@
 
 {#snippet crdGitOpsCell(entry: CrdRow)}
   {#if entry.gitops.managed}
-    <Status tone="warning">GitOps ({entry.gitops.manager ?? 'managed'})</Status>
+    <Status tone="warning">GitOps ({gitopsManagerLabel(entry.gitops.manager)})</Status>
   {:else}
     <Status tone="info" quiet>UI managed</Status>
   {/if}
@@ -288,7 +266,7 @@
 
 <div class="u-main-col">
   <PageHeader
-    breadcrumbs={[{ label: 'Keto' }, { label: 'Admin console' }]}
+    breadcrumbs={[{ label: 'Keto Workspace' }, { label: 'Admin console' }]}
     title="Admin console"
     description="Cluster utilization, active sessions, GitOps-aware CRD management, and Authentik group RBAC."
   >
@@ -364,9 +342,11 @@
       <div class="u-main-body"><Skeleton lines={6} /></div>
     {:else if capacity}
       <div class="u-board">
-        <Panel title="Cluster utilization">
-          <KpiStrip items={capacityKpis} />
-        </Panel>
+        <p class="x-sum">
+          {capacity.readyNodes} of {capacity.nodes.length} nodes ready{#if capacity.readyNodes < capacity.nodes.length} (<strong>{capacity.nodes.length - capacity.readyNodes} not reachable</strong>){/if}.
+          Machines have reserved {(capacity.requestedCpuMillicores / 1000).toFixed(1)} of {(capacity.totalCpuMillicores / 1000).toFixed(1)} CPU cores
+          and {(capacity.requestedMemoryBytes / 1024 ** 3).toFixed(1)} of {formatGiB(capacity.totalMemoryBytes)} memory.
+        </p>
         <div class="k-charts-2">
           <ChartPanel title="Node CPU allocation" description="Requested vCPU vs allocatable node capacity">
             <BarGauge items={cpuNodeGauges} />
@@ -457,3 +437,8 @@
   onclose={() => (deleteTarget = null)}
   onconfirm={confirmDeleteCrd}
 />
+
+<style>
+  .x-sum { margin: 0; font-size: 14px; line-height: 22px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+  .x-sum strong { color: var(--ink); font-weight: 500; }
+</style>
