@@ -24,6 +24,7 @@ kronos-rbac.workspace = true
 keto-operator.workspace = true
 keto-proxy.workspace = true
 keto-server.workspace = true
+serde_json.workspace = true
 kube.workspace = true
 tokio.workspace = true
 tracing.workspace = true

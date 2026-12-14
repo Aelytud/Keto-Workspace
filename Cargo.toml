@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/Aelytud/Keto-Workspace"
@@ -24,11 +24,11 @@ keto-server = { path = "crates/keto-server" }
 keto-proxy = { path = "crates/keto-proxy" }
 
 # Kronos platform.
-kronos-telemetry = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.1" }
-kronos-config = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.1" }
-kronos-http = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.1" }
-kronos-auth = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.1" }
-kronos-rbac = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.1" }
+kronos-telemetry = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.2" }
+kronos-config = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.2" }
+kronos-http = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.2" }
+kronos-auth = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.2" }
+kronos-rbac = { git = "https://github.com/Aelytud/KronosUI", tag = "v0.2.2" }
 
 # Kubernetes
 kube = { version = "5.2", default-features = false, features = ["client", "runtime", "derive", "rustls-tls", "ring", "ws"] }

@@ -18,6 +18,7 @@ pub const PERM_NETPOL_MANAGE: &str = "network_policies.manage";
 pub const PERM_CAPACITY_READ: &str = "capacity.read";
 pub const PERM_RBAC_READ: &str = "rbac.read";
 pub const PERM_RBAC_MANAGE: &str = "rbac.manage";
+pub const PERM_TOKENS_MANAGE: &str = "tokens.manage";
 
 pub const PERMISSIONS: &[PermissionDef] = &[
     PermissionDef {
@@ -104,12 +105,20 @@ pub const PERMISSIONS: &[PermissionDef] = &[
         description: "Create, edit, and delete Authentik AccessGroup CRDs.",
         access: AccessLevel::Manage,
     },
+    PermissionDef {
+        key: PERM_TOKENS_MANAGE,
+        domain: "Access",
+        label: "Manage personal API tokens",
+        description: "Create, list, and revoke personal Bearer API tokens for programmatic access.",
+        access: AccessLevel::Write,
+    },
 ];
 
 pub const DEFAULT_ACCESS_PERMISSIONS: &[&str] = &[
     PERM_WORKSPACES_READ,
     PERM_WORKSPACES_LAUNCH,
     PERM_TEMPLATES_READ,
+    PERM_TOKENS_MANAGE,
 ];
 
 pub fn catalog() -> PermissionCatalog {

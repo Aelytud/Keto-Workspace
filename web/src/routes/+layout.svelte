@@ -53,6 +53,7 @@
   const isLauncher = $derived(currentPath === '/');
 
   const canOpenAdmin = $derived(canOpenAdminSession());
+  const canManageTokens = $derived(session.isAdmin || session.can('tokens.manage'));
 
   const hasNoPermissions = $derived(
     Boolean(
@@ -80,6 +81,12 @@
         items: [{ label: 'Admin', icon: 'settings', href: '/admin', active: currentPath === '/admin', shortcut: 'g a' }]
       });
     }
+    if (canManageTokens) {
+      groups.push({
+        title: 'Automation',
+        items: [{ label: 'API tokens', icon: 'key', href: '/tokens', active: currentPath === '/tokens', shortcut: 'g t' }]
+      });
+    }
     return groups;
   });
 
@@ -89,6 +96,9 @@
     ];
     if (canOpenAdmin) {
       nav.push({ label: 'Admin', shortcut: 'g a', onRun: () => void goto('/admin') });
+    }
+    if (canManageTokens) {
+      nav.push({ label: 'API tokens', shortcut: 'g t', onRun: () => void goto('/tokens') });
     }
     if (session.canViewAccess) {
       nav.push({
@@ -107,8 +117,8 @@
     return groups;
   });
 
-  // Arrows or WASD move, E or Enter presses, Q closes or goes back.
-  $effect(() => installKeyNav({ onQuit: () => { if (location.pathname !== '/') void goto('/'); } }));
+  // Arrows or W A S D move, E or Enter presses, Q closes or goes back.
+  $effect(() => installKeyNav({ wasd: true, onQuit: () => { if (location.pathname !== '/') void goto('/'); } }));
 
   // Pages rise in softly instead of popping (kit motion helper).
   onNavigate(pageTransition);

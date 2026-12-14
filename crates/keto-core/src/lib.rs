@@ -1,4 +1,5 @@
 pub mod access_group;
+pub mod api_token;
 pub mod config;
 pub mod constants;
 pub mod export;
@@ -10,6 +11,7 @@ pub mod template;
 pub mod workspace;
 
 pub use access_group::{AccessGroup, AccessGroupSpec};
+pub use api_token::{ApiToken, ApiTokenSpec};
 pub use config::{
     Config, KubernetesConfig, LeaderElectionConfig, OperatorConfig, ProxyConfig, ProxyRoutingMode,
     StreamRoutingMode, StreamsConfig, WebRtcConfig,
@@ -231,9 +233,10 @@ status:
         assert!(yaml.contains("workspacequotas.keto.io"));
         assert!(yaml.contains("workspacenetworkpolicies.keto.io"));
         assert!(yaml.contains("accessgroups.keto.io"));
+        assert!(yaml.contains("apitokens.keto.io"));
 
         let files = render_crd_files().unwrap();
-        assert_eq!(files.len(), 5);
+        assert_eq!(files.len(), 6);
         std::thread::sleep(std::time::Duration::from_millis(5));
         let files_second = render_crd_files().unwrap();
         assert_eq!(files, files_second);

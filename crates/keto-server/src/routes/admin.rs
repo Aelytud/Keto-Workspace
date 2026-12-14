@@ -217,6 +217,56 @@ pub async fn list_crds(
     Ok(Json(items))
 }
 
+/// `GET /api/v1/admin/crds/:kind/:name` – Returns a single CRD entry by kind and name.
+pub async fn get_crd(
+    State(state): State<ServerState>,
+    principal: Principal,
+    Path((kind_raw, name)): Path<(String, String)>,
+) -> Result<Json<CrdEntryDto>, ApiError> {
+    let kind = CrdKind::parse(&kind_raw)?;
+    match kind {
+        CrdKind::Templates => {
+            require_any_perm(&principal, &["templates.read", "templates.manage"])?;
+        }
+        CrdKind::Quotas => require_any_perm(&principal, &["quotas.read", "quotas.manage"])?,
+        CrdKind::NetworkPolicies => {
+            require_any_perm(
+                &principal,
+                &["network_policies.read", "network_policies.manage"],
+            )?;
+        }
+    }
+    let sys_ns = &state.config.kubernetes.system_namespace;
+
+    let dto = match kind {
+        CrdKind::Templates => {
+            let obj = state.store.get_template(&name).await?.ok_or_else(|| {
+                ApiError::not_found(format!("WorkspaceTemplate '{name}' not found"))
+            })?;
+            serialize_crd_dto("WorkspaceTemplate", &obj.metadata, &obj, sys_ns)?
+        }
+        CrdKind::Quotas => {
+            let obj =
+                state.store.get_quota(&name).await?.ok_or_else(|| {
+                    ApiError::not_found(format!("WorkspaceQuota '{name}' not found"))
+                })?;
+            serialize_crd_dto("WorkspaceQuota", &obj.metadata, &obj, sys_ns)?
+        }
+        CrdKind::NetworkPolicies => {
+            let obj = state
+                .store
+                .get_network_policy(&name)
+                .await?
+                .ok_or_else(|| {
+                    ApiError::not_found(format!("WorkspaceNetworkPolicy '{name}' not found"))
+                })?;
+            serialize_crd_dto("WorkspaceNetworkPolicy", &obj.metadata, &obj, sys_ns)?
+        }
+    };
+
+    Ok(Json(dto))
+}
+
 /// `POST /api/v1/admin/crds/:kind` – Creates or updates a CRD from JSON or YAML (blocked if GitOps-managed).
 pub async fn create_crd(
     State(state): State<ServerState>,

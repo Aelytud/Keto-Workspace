@@ -1,9 +1,11 @@
 pub mod capacity;
+pub mod openapi;
 pub mod quota;
 pub mod rbac_store;
 pub mod routes;
 pub mod selkies;
 pub mod store;
+pub mod token_store;
 
 pub use capacity::{
     ClusterCapacity, GpuSummary, NodeCapacity, TemplateAvailability, TemplateAvailabilityStatus,
@@ -17,6 +19,10 @@ pub use rbac_store::KubeRbacStore;
 pub use routes::{ServerState, router};
 pub use selkies::SelkiesTokenClient;
 pub use store::{ControlPlaneStore, InMemoryControlPlaneStore, KubeControlPlaneStore, StoreError};
+pub use token_store::{
+    ApiTokenRecord, ApiTokenStore, InMemoryApiTokenStore, KetoTokenVerifier, KubeApiTokenStore,
+    NewApiToken,
+};
 
 #[cfg(test)]
 mod tests {

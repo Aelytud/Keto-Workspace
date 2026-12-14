@@ -10,7 +10,10 @@ use keto_operator::run_operator;
 use keto_proxy::{
     ActivityTracker, KubeActivityReporter, KubeWorkspaceCache, ProxyState, run_proxy,
 };
-use keto_server::{KubeControlPlaneStore, KubeRbacStore, SelkiesTokenClient, ServerState};
+use keto_server::{
+    ApiTokenStore, KetoTokenVerifier, KubeApiTokenStore, KubeControlPlaneStore, KubeRbacStore,
+    SelkiesTokenClient, ServerState,
+};
 use kronos_auth::Auth;
 use kronos_config::{AppConfig as _, Source};
 use kronos_http::{CancellationToken, Server};
@@ -54,6 +57,11 @@ enum Commands {
         #[arg(long, short)]
         output: Option<PathBuf>,
     },
+    /// Print or write the `OpenAPI` 3.1 specification of the HTTP API.
+    Openapi {
+        #[arg(long, short)]
+        output: Option<PathBuf>,
+    },
     /// Read a password from stdin and print its argon2id hash for `auth.local.users`.
     HashPassword,
 }
@@ -76,6 +84,16 @@ async fn main() -> anyhow::Result<()> {
         Commands::Crds { output } => return write_crds(output),
         Commands::Schema { output } => {
             kronos_config::write_schema::<Config>(output.as_deref())?;
+            return Ok(());
+        }
+        Commands::Openapi { output } => {
+            let doc = serde_json::to_string_pretty(&keto_server::openapi::document(None))?;
+            if let Some(path) = output {
+                std::fs::write(&path, format!("{doc}\n"))
+                    .with_context(|| format!("failed to write {}", path.display()))?;
+            } else {
+                println!("{doc}");
+            }
             return Ok(());
         }
         Commands::HashPassword => {
@@ -120,8 +138,19 @@ async fn run(source: Source, roles: &[Role]) -> anyhow::Result<()> {
             .await
             .context("failed to initialize RBAC AccessGroup CRDs")?;
     }
-    let auth = if roles.iter().any(|r| matches!(r, Role::Api | Role::Proxy)) {
-        let mut builder = Auth::builder(cfg.auth.clone(), &cfg.server);
+    let token_store: Option<Arc<dyn ApiTokenStore>> =
+        if roles.iter().any(|r| matches!(r, Role::Api | Role::Proxy)) {
+            Some(Arc::new(KubeApiTokenStore::new(
+                kube.clone(),
+                &cfg.kubernetes.system_namespace,
+                roles.contains(&Role::Api),
+            )))
+        } else {
+            None
+        };
+    let auth = if let Some(ref store) = token_store {
+        let mut builder = Auth::builder(cfg.auth.clone(), &cfg.server)
+            .api_tokens(Arc::new(KetoTokenVerifier::new(Arc::clone(store))));
         if roles.contains(&Role::Api) {
             builder = builder.permission_resolver(Arc::new(rbac.clone()));
         }
@@ -190,7 +219,13 @@ async fn run(source: Source, roles: &[Role]) -> anyhow::Result<()> {
             ns.system_namespace.clone(),
             ns.workspaces_namespace.clone(),
         ));
-        let state = ServerState::new(Arc::clone(&cfg), store, SelkiesTokenClient::new(), rbac);
+        let state = ServerState::new(
+            Arc::clone(&cfg),
+            store,
+            SelkiesTokenClient::new(),
+            rbac,
+            token_store.context("token store")?,
+        );
         let api = auth.context("auth")?.install(keto_server::router(state));
         let shutdown = shutdown.clone();
         tasks.spawn(async move { server.serve(api, shutdown).await.context("api") });

@@ -9,17 +9,30 @@ use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use keto_core::{
-    AccessSpec, Config, ContainerSpec, LifecycleSpec, PersistenceMode, PersistenceSpec,
-    QuotaLimits, QuotaScope, QuotaScopeType, ResourceQuantities, WorkspaceNetworkPolicy,
-    WorkspaceNetworkPolicySpec, WorkspaceQuota, WorkspaceQuotaSpec, WorkspaceResourcesSpec,
-    WorkspaceTemplate, WorkspaceTemplateSpec, build_rbac_service, rbac::DEFAULT_ACCESS_PERMISSIONS,
+    AccessSpec, ApiTokenSpec, Config, ContainerSpec, LifecycleSpec, PersistenceMode,
+    PersistenceSpec, QuotaLimits, QuotaScope, QuotaScopeType, ResourceQuantities,
+    WorkspaceNetworkPolicy, WorkspaceNetworkPolicySpec, WorkspaceQuota, WorkspaceQuotaSpec,
+    WorkspaceResourcesSpec, WorkspaceTemplate, WorkspaceTemplateSpec, build_rbac_service,
+    rbac::DEFAULT_ACCESS_PERMISSIONS,
 };
-use keto_server::{ControlPlaneStore, InMemoryControlPlaneStore, ServerState};
-use kronos_auth::Auth;
+use keto_server::{
+    ControlPlaneStore, InMemoryApiTokenStore, InMemoryControlPlaneStore, KetoTokenVerifier,
+    ServerState,
+};
+use kronos_auth::{Auth, hash_api_token};
 use kronos_rbac::MemoryRbacStore;
 use tower::ServiceExt;
 
 async fn setup_app() -> (axum::Router, InMemoryControlPlaneStore) {
+    let (app, store, _tokens) = setup_app_with_tokens().await;
+    (app, store)
+}
+
+async fn setup_app_with_tokens() -> (
+    axum::Router,
+    InMemoryControlPlaneStore,
+    InMemoryApiTokenStore,
+) {
     let mut cfg = Config::default();
     cfg.auth.roles = BTreeMap::from([("admin".to_string(), vec!["admins".to_string()])]);
     cfg.auth.forward_auth.enabled = true;
@@ -36,8 +49,12 @@ async fn setup_app() -> (axum::Router, InMemoryControlPlaneStore) {
     )
     .await
     .unwrap();
+    let token_store = InMemoryApiTokenStore::new();
     let auth = Auth::builder(cfg.auth.clone(), &cfg.server)
         .permission_resolver(Arc::new(rbac.clone()))
+        .api_tokens(Arc::new(KetoTokenVerifier::new(Arc::new(
+            token_store.clone(),
+        ))))
         .build()
         .unwrap();
     let server = kronos_http::Server::new(cfg.server.clone());
@@ -112,10 +129,15 @@ async fn setup_app() -> (axum::Router, InMemoryControlPlaneStore) {
         Arc::new(store.clone()),
         keto_server::SelkiesTokenClient::new(),
         rbac,
+        Arc::new(token_store.clone()),
     );
 
     // The production stack: Kronos middleware + auth + Keto routes.
-    (server.app(auth.install(keto_server::router(state))), store)
+    (
+        server.app(auth.install(keto_server::router(state))),
+        store,
+        token_store,
+    )
 }
 
 fn sample_tpl(name: &str, persistent: bool, allow_reset: bool) -> WorkspaceTemplate {
@@ -662,4 +684,332 @@ async fn start_retries_failed_workspace() {
     let retried_ws = read_json(resp_retry).await;
     assert_eq!(retried_ws["spec"]["desiredState"].as_str(), Some("Running"));
     assert_eq!(retried_ws["status"]["phase"].as_str(), Some("Pending"));
+}
+
+fn req_bearer(
+    token: &str,
+    method: &str,
+    uri: &str,
+    body: Option<serde_json::Value>,
+) -> Request<Body> {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("Authorization", format!("Bearer {token}"));
+
+    let body = if let Some(json) = body {
+        builder = builder.header("Content-Type", "application/json");
+        Body::from(serde_json::to_vec(&json).unwrap())
+    } else {
+        Body::empty()
+    };
+
+    let mut req = builder.body(body).unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5555))));
+    req
+}
+
+#[tokio::test]
+async fn openapi_endpoint_is_public_and_complete() {
+    let (app, _store) = setup_app().await;
+
+    let mut req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/openapi.json")
+        .body(Body::empty())
+        .unwrap();
+    req.extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5555))));
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let doc = read_json(resp).await;
+    assert_eq!(doc["openapi"].as_str(), Some("3.1.0"));
+    assert!(doc["components"]["securitySchemes"]["bearerAuth"].is_object());
+    assert!(doc["paths"]["/api/v1/workspaces"].is_object());
+    assert!(doc["paths"]["/api/v1/tokens"].is_object());
+    assert!(doc["paths"]["/api/v1/templates/{name}"].is_object());
+    assert!(doc["paths"]["/api/v1/admin/crds/{kind}/{name}"].is_object());
+}
+
+#[tokio::test]
+async fn token_lifecycle_scopes_expiration_and_single_getters() {
+    let (app, _store, token_store) = setup_app_with_tokens().await;
+
+    // 1. Admin creates an unscoped token -> 201 Created
+    let resp_create = app
+        .clone()
+        .oneshot(req_as(
+            "root",
+            "admins",
+            "POST",
+            "/api/v1/tokens",
+            Some(serde_json::json!({ "name": "ci-full", "expiresInDays": 30 })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_create.status(), StatusCode::CREATED);
+    let created = read_json(resp_create).await;
+    let full_secret = created["token"].as_str().unwrap().to_string();
+    let full_id = created["record"]["id"].as_str().unwrap().to_string();
+    assert!(full_secret.starts_with("kt_"));
+
+    // 2. Listing tokens returns metadata without plaintext secret
+    let resp_list = app
+        .clone()
+        .oneshot(req_as("root", "admins", "GET", "/api/v1/tokens", None))
+        .await
+        .unwrap();
+    assert_eq!(resp_list.status(), StatusCode::OK);
+    let list_json = read_json(resp_list).await;
+    let tokens = list_json["tokens"].as_array().unwrap();
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0]["id"].as_str(), Some(full_id.as_str()));
+    assert!(tokens[0].get("tokenHash").is_none());
+
+    // 3. Full Bearer token can call admin endpoints & single CRD getter
+    let resp_cap = app
+        .clone()
+        .oneshot(req_bearer(
+            &full_secret,
+            "GET",
+            "/api/v1/admin/capacity",
+            None,
+        ))
+        .await
+        .unwrap();
+    let cap_status = resp_cap.status();
+    let cap_body = read_json(resp_cap).await;
+    assert_eq!(cap_status, StatusCode::OK, "{cap_body}");
+
+    let resp_crd = app
+        .clone()
+        .oneshot(req_bearer(
+            &full_secret,
+            "GET",
+            "/api/v1/admin/crds/templates/debian-desktop",
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_crd.status(), StatusCode::OK);
+    let crd_json = read_json(resp_crd).await;
+    assert_eq!(crd_json["name"].as_str(), Some("debian-desktop"));
+
+    let resp_crd_missing = app
+        .clone()
+        .oneshot(req_bearer(
+            &full_secret,
+            "GET",
+            "/api/v1/admin/crds/templates/does-not-exist",
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_crd_missing.status(), StatusCode::NOT_FOUND);
+
+    // 4. API tokens cannot mint other API tokens -> 403 Forbidden
+    let resp_nested = app
+        .clone()
+        .oneshot(req_bearer(
+            &full_secret,
+            "POST",
+            "/api/v1/tokens",
+            Some(serde_json::json!({ "name": "nested" })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_nested.status(), StatusCode::FORBIDDEN);
+
+    // 5. Admin creates a scoped token limited to templates.read -> admin role stripped.
+    let resp_scoped = app
+        .clone()
+        .oneshot(req_as(
+            "root",
+            "admins",
+            "POST",
+            "/api/v1/tokens",
+            Some(serde_json::json!({
+                "name": "catalog-reader",
+                "scopes": ["templates.read"]
+            })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp_scoped.status(), StatusCode::CREATED);
+    let scoped_secret = read_json(resp_scoped).await["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Scoped token can read the catalog; without templates.manage in scope, template access
+    // follows the token owner's groups: admin-ops (group admins) yes, firefox (workspace-users) no.
+    assert_eq!(
+        app.clone()
+            .oneshot(req_bearer(&scoped_secret, "GET", "/api/v1/templates", None))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        app.clone()
+            .oneshot(req_bearer(
+                &scoped_secret,
+                "GET",
+                "/api/v1/templates/firefox-ephemeral",
+                None,
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.clone()
+            .oneshot(req_bearer(
+                &scoped_secret,
+                "GET",
+                "/api/v1/templates/admin-ops",
+                None,
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    // Scoped token is blocked from admin capacity and workspaces
+    assert_eq!(
+        app.clone()
+            .oneshot(req_bearer(
+                &scoped_secret,
+                "GET",
+                "/api/v1/admin/capacity",
+                None
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.clone()
+            .oneshot(req_bearer(
+                &scoped_secret,
+                "GET",
+                "/api/v1/workspaces",
+                None
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+
+    // 6. Validation guards for Alice (non-admin): escalation 403, unknown scope 422, bad days 422
+    assert_eq!(
+        app.clone()
+            .oneshot(req_as(
+                "alice",
+                "workspace-users",
+                "POST",
+                "/api/v1/tokens",
+                Some(serde_json::json!({
+                    "name": "esc",
+                    "scopes": ["workspaces.manage"]
+                })),
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.clone()
+            .oneshot(req_as(
+                "alice",
+                "workspace-users",
+                "POST",
+                "/api/v1/tokens",
+                Some(serde_json::json!({
+                    "name": "bad-scope",
+                    "scopes": ["bogus.perm"]
+                })),
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        app.clone()
+            .oneshot(req_as(
+                "alice",
+                "workspace-users",
+                "POST",
+                "/api/v1/tokens",
+                Some(serde_json::json!({
+                    "name": "bad-days",
+                    "expiresInDays": 0
+                })),
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+
+    // 7. Revoking a token immediately returns 204 and causes subsequent Bearer requests -> 401
+    assert_eq!(
+        app.clone()
+            .oneshot(req_as(
+                "root",
+                "admins",
+                "DELETE",
+                &format!("/api/v1/tokens/{full_id}"),
+                None,
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        app.clone()
+            .oneshot(req_bearer(
+                &full_secret,
+                "GET",
+                "/api/v1/admin/capacity",
+                None
+            ))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    // 8. Expired token is rejected with 401 Unauthorized
+    let expired_secret = "kt_expired_test_token_value";
+    token_store.insert_spec(ApiTokenSpec {
+        id: uuid::Uuid::new_v4().to_string(),
+        subject: "uid-alice".to_string(),
+        username: "alice".to_string(),
+        display_name: None,
+        groups: vec!["workspace-users".to_string()],
+        name: "expired".to_string(),
+        token_prefix: "kt_expired".to_string(),
+        token_hash: hash_api_token(expired_secret),
+        scopes: None,
+        expires_at: Some(chrono::Utc::now() - chrono::Duration::minutes(5)),
+        created_at: chrono::Utc::now() - chrono::Duration::days(1),
+        last_used_at: None,
+    });
+    assert_eq!(
+        app.oneshot(req_bearer(expired_secret, "GET", "/api/v1/templates", None))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
 }

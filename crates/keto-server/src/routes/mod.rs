@@ -1,12 +1,13 @@
 pub mod admin;
 pub mod shares;
+pub mod tokens;
 pub mod user;
 
 use std::sync::Arc;
 
 use axum::Router;
 use axum::http::StatusCode;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, post};
 use chrono::{DateTime, Duration, Utc};
 use dashmap::DashMap;
 use keto_core::{Config, ShareRole, Workspace, WorkspacePhase, WorkspaceTemplate, parse_duration};
@@ -18,6 +19,7 @@ use uuid::Uuid;
 use crate::quota::QuotaError;
 use crate::selkies::SelkiesTokenClient;
 use crate::store::{ControlPlaneStore, StoreError};
+use crate::token_store::ApiTokenStore;
 
 /// Cached per-workspace owner token used when `selkies.tokenMode` is enabled.
 #[derive(Debug, Clone)]
@@ -34,6 +36,7 @@ pub struct ServerState {
     pub store: Arc<dyn ControlPlaneStore>,
     pub selkies: SelkiesTokenClient,
     pub rbac: kronos_rbac::RbacService,
+    pub tokens: Arc<dyn ApiTokenStore>,
     pub owner_tokens: Arc<DashMap<String, OwnerTokenEntry>>,
     pub user_launch_locks: Arc<DashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -46,12 +49,14 @@ impl ServerState {
         store: Arc<dyn ControlPlaneStore>,
         selkies: SelkiesTokenClient,
         rbac: kronos_rbac::RbacService,
+        tokens: Arc<dyn ApiTokenStore>,
     ) -> Self {
         Self {
             config,
             store,
             selkies,
             rbac,
+            tokens,
             owner_tokens: Arc::new(DashMap::new()),
             user_launch_locks: Arc::new(DashMap::new()),
         }
@@ -84,8 +89,15 @@ impl From<QuotaError> for ApiError {
 pub fn router(state: ServerState) -> Router {
     let rbac_service = state.rbac.clone();
     let api_routes = Router::new()
+        .route("/openapi.json", get(crate::openapi::get_openapi))
+        .route(
+            "/tokens",
+            get(tokens::list_tokens).post(tokens::create_token),
+        )
+        .route("/tokens/{id}", delete(tokens::revoke_token))
         .route("/quota", get(user::get_quota))
         .route("/templates", get(user::list_templates))
+        .route("/templates/{name}", get(user::get_template))
         .route(
             "/workspaces",
             get(user::list_workspaces).post(user::create_workspace),
@@ -128,7 +140,9 @@ pub fn router(state: ServerState) -> Router {
         )
         .route(
             "/admin/crds/{kind}/{name}",
-            put(admin::update_crd).delete(admin::delete_crd),
+            get(admin::get_crd)
+                .put(admin::update_crd)
+                .delete(admin::delete_crd),
         );
 
     Router::new()

@@ -203,6 +203,50 @@ pub async fn list_templates(
     Ok(Json(items))
 }
 
+/// `GET /api/v1/templates/:name` – Returns a single authorized template with live availability.
+pub async fn get_template(
+    State(state): State<ServerState>,
+    principal: Principal,
+    Path(name): Path<String>,
+) -> Result<Json<CatalogTemplateDto>, ApiError> {
+    let can_manage = principal.is_admin()
+        || principal.has_any_permission(&["templates.manage", "workspaces.manage"]);
+    if !can_manage {
+        principal
+            .require_permission("templates.read")
+            .map_err(|e| ApiError::forbidden(e.to_string()))?;
+    }
+    let Some(tpl) = state.store.get_template(&name).await? else {
+        return Err(ApiError::not_found(format!("Template '{name}' not found")));
+    };
+    if !tpl.spec.allows_principal_with_manage(
+        &principal.subject,
+        &principal.username,
+        &principal.groups,
+        can_manage,
+    ) {
+        return Err(ApiError::not_found(format!("Template '{name}' not found")));
+    }
+
+    let nodes = state.store.list_nodes().await.unwrap_or_default();
+    let pods = state.store.list_workspace_pods().await.unwrap_or_default();
+    let capacity = compute_cluster_capacity(&nodes, &pods);
+    let availability = compute_template_availability(&tpl, &capacity);
+    let gitops = detect_gitops_manager(&tpl.metadata).unwrap_or_else(GitOpsInfo::unmanaged);
+
+    Ok(Json(CatalogTemplateDto {
+        name: tpl.metadata.name.clone().unwrap_or_default(),
+        namespace: tpl
+            .metadata
+            .namespace
+            .clone()
+            .unwrap_or_else(|| state.config.kubernetes.system_namespace.clone()),
+        spec: tpl.spec,
+        availability,
+        gitops,
+    }))
+}
+
 /// `GET /api/v1/workspaces` – Returns workspaces owned by or explicitly shared with the signed-in user.
 pub async fn list_workspaces(
     State(state): State<ServerState>,
