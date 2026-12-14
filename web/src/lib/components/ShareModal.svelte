@@ -112,7 +112,7 @@
         { value: 'Controller', label: 'Controller (interactive)' },
         {
           value: 'Viewer',
-          label: tokenMode ? 'Viewer (read-only)' : 'Viewer (read-only — requires token mode)',
+          label: tokenMode ? 'Viewer (read-only)' : 'Viewer (read-only, needs token mode)',
           disabled: !tokenMode
         }
       ]}

@@ -322,6 +322,24 @@ async fn proxy_handler(State(state): State<ProxyState>, req: Request) -> Respons
     resp
 }
 
+/// Connection retries for body-less requests: 250 ms, 500 ms, ... about 5 s in total.
+const UPSTREAM_CONNECT_RETRIES: u32 = 6;
+
+/// The answer when the workspace cannot be reached. A page load gets a small page that tries
+/// again by itself, so a desktop that is still coming up appears without a manual reload.
+fn upstream_unreachable(wants_html: bool) -> Response {
+    if !wants_html {
+        return (StatusCode::BAD_GATEWAY, "Workspace upstream unreachable").into_response();
+    }
+    let page = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="3"><meta name="viewport" content="width=device-width"><title>Connecting</title><style>html{color-scheme:dark light;background:#0f1012;color:#c9cbd1;font:15px/1.5 system-ui,sans-serif}body{display:grid;place-items:center;min-height:100vh;margin:0}p{margin:0}p+p{color:#7d818a;font-size:13px}</style></head><body><div><p>Connecting to your desktop</p><p>This page tries again every few seconds.</p></div></body></html>"#;
+    let mut resp = (StatusCode::BAD_GATEWAY, page).into_response();
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    resp
+}
+
 async fn forward_http(
     state: &ProxyState,
     req: Request,
@@ -333,30 +351,53 @@ async fn forward_http(
     let upstream_url = format!("{}{}", cached.upstream_http_base, upstream_path_and_query);
     let method = Method::from_bytes(req.method().as_str().as_bytes()).unwrap_or(Method::GET);
 
-    let mut upstream_req = state.http_client.request(method, &upstream_url);
     let sanitized_headers = sanitize_upstream_headers_for_target(
         req.headers(),
         &cached.credentials,
         &state.auth,
         (matched_mode == MatchedRoutingMode::Path).then_some(cached.upstream_http_base.as_str()),
     );
+    let mut headers = HeaderMap::new();
     for (name, value) in &sanitized_headers {
         if let (Ok(rname), Ok(rval)) = (
             HeaderName::from_bytes(name.as_str().as_bytes()),
             HeaderValue::from_bytes(value.as_bytes()),
         ) {
-            upstream_req = upstream_req.header(rname, rval);
+            headers.append(rname, rval);
         }
     }
+    let wants_html = req
+        .headers()
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("text/html"));
 
-    let body_stream = req.into_body().into_data_stream();
-    upstream_req = upstream_req.body(reqwest::Body::wrap_stream(body_stream));
-
-    let upstream_resp = match upstream_req.send().await {
-        Ok(r) => r,
-        Err(err) => {
-            warn!(error = %err, url = %upstream_url, "upstream HTTP proxy request failed");
-            return (StatusCode::BAD_GATEWAY, "Workspace upstream unreachable").into_response();
+    // A workspace turns Ready the moment Selkies answers inside the pod, but the network path
+    // from the proxy (service, policy) can lag that by a moment, and the browser opens the
+    // stream right then. Requests without a body are retried on connection errors for a few
+    // seconds instead of failing the first page load.
+    let retryable = method == Method::GET || method == Method::HEAD;
+    let mut body = Some(req.into_body());
+    let mut attempt = 0u32;
+    let upstream_resp = loop {
+        let mut upstream_req = state
+            .http_client
+            .request(method.clone(), &upstream_url)
+            .headers(headers.clone());
+        if let Some(b) = body.take().filter(|_| !retryable) {
+            upstream_req = upstream_req.body(reqwest::Body::wrap_stream(b.into_data_stream()));
+        }
+        match upstream_req.send().await {
+            Ok(r) => break r,
+            Err(err) if retryable && err.is_connect() && attempt < UPSTREAM_CONNECT_RETRIES => {
+                attempt += 1;
+                debug!(error = %err, attempt, url = %upstream_url, "upstream not reachable yet, retrying");
+                tokio::time::sleep(Duration::from_millis(250 * u64::from(attempt))).await;
+            }
+            Err(err) => {
+                warn!(error = %err, url = %upstream_url, "upstream HTTP proxy request failed");
+                return upstream_unreachable(wants_html);
+            }
         }
     };
 

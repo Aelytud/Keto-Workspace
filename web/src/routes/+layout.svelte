@@ -156,7 +156,7 @@
         <Callout tone="warning" word="No permissions">
           Your account currently has no workspace permissions assigned.
           {#if ketoGroups.length > 0}
-            Your Authentik groups (<span class="u-mono">{ketoGroups.join(', ')}</span>) have been discovered — ask an administrator in
+            Your Authentik groups (<span class="u-mono">{ketoGroups.join(', ')}</span>) have been discovered. Ask an administrator in
             <span class="u-mono">Access & Permissions</span> to grant permissions.
           {:else}
             Ask an administrator to add your user to a <span class="u-mono">grp-keto-*</span> group in Authentik.

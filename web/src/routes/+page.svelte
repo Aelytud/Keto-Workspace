@@ -488,14 +488,14 @@
                       { label: 'Access', value: ws.shareRole }
                     ]
                   : []),
-                { label: 'Open for', value: since(ws.status.startedAt, now) || '—' },
+                { label: 'Open for', value: since(ws.status.startedAt, now) || 'Not started' },
                 {
                   label: 'Closes when idle',
-                  value: idleLeft(ws, now) ?? (ws.status.activeConnections > 0 ? 'Active' : '—')
+                  value: idleLeft(ws, now) ?? (ws.status.activeConnections > 0 ? 'Active' : 'No limit')
                 },
                 { label: 'Files', value: ws.spec.ephemeral ? 'Thrown away when it stops' : 'Kept' },
                 { label: 'Watching', value: ws.status.activeConnections === 1 ? '1 viewer' : `${ws.status.activeConnections} viewers` },
-                { label: 'Node', value: ws.status.nodeName ?? '—', mono: true }
+                { label: 'Node', value: ws.status.nodeName ?? 'Not placed yet', mono: true }
               ]}
             />
             <div class="kx-actions">

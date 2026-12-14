@@ -259,14 +259,14 @@
             ? 'Ephemeral'
             : r.spec.pvcName || 'Persistent'
     },
-    { key: 'node', label: 'Node', mono: true, muted: true, text: (r) => r.status.nodeName || '–' },
+    { key: 'node', label: 'Node', mono: true, muted: true, text: (r) => r.status.nodeName || '' },
     { key: 'conns', label: 'Conns', num: true, text: (r) => r.status.activeConnections },
     { key: 'phase', label: 'Phase', render: phaseCell }
   ];
 
   const selectedTimeline = $derived<TimelineItem[]>(
     (selectedWs?.status.recentEvents ?? []).map((ev) => ({
-      time: ev.timestamp ? new Date(ev.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '–',
+      time: ev.timestamp ? new Date(ev.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
       title: ev.reason,
       detail: ev.message,
       tone: ev.eventType === 'Warning' ? 'warning' : 'info'
@@ -544,8 +544,8 @@
               ]
             : []),
           { label: 'Mode', value: selectedWs.spec.ephemeral ? 'Ephemeral' : 'Persistent' },
-          { label: 'PVC', value: selectedWs.spec.pvcName || '–', mono: true },
-          { label: 'Node', value: selectedWs.status.nodeName || '–', mono: true },
+          { label: 'PVC', value: selectedWs.spec.pvcName || 'None', mono: true },
+          { label: 'Node', value: selectedWs.status.nodeName || 'Not placed yet', mono: true },
           { label: 'Connections', value: selectedWs.status.activeConnections }
         ]}
       />

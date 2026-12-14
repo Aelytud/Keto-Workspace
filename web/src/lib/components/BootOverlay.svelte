@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    AsciiField,
+    AsciiLayer,
     Button,
     Callout,
     Section,
@@ -71,7 +71,7 @@
             minute: '2-digit',
             second: '2-digit'
           })
-        : '–',
+        : '',
       title: ev.reason,
       detail: ev.message,
       tone: ev.eventType === 'Warning' ? 'warning' : 'info'
@@ -80,7 +80,7 @@
 </script>
 
 <div class="boot-root">
-  <AsciiField pattern="flow" fade="edges" animate />
+  <div class="boot-bg" aria-hidden="true"><AsciiLayer variant="hexdump" cell={12} strength={0.18} speed={0.5} /></div>
 
   <div class="boot-card">
     <div class="boot-head">
@@ -167,6 +167,8 @@
 </div>
 
 <style>
+  /* A machine is starting: a memory dump scrolls by behind the card, gone around it. */
+  .boot-bg { position: absolute; inset: 0; mask-image: radial-gradient(ellipse 55% 60% at 50% 50%, transparent 25%, black 80%); }
   .boot-root {
     position: relative;
     isolation: isolate;

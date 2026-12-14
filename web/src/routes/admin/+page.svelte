@@ -179,7 +179,7 @@
     { key: 'name', label: 'Workspace', mono: true, sortable: true },
     { key: 'owner', label: 'Owner', text: (r) => r.spec.owner.username },
     { key: 'template', label: 'Template', mono: true, muted: true, text: (r) => r.spec.templateRef },
-    { key: 'node', label: 'Node', mono: true, muted: true, text: (r) => r.status.nodeName || '–' },
+    { key: 'node', label: 'Node', mono: true, muted: true, text: (r) => r.status.nodeName || '' },
     { key: 'conns', label: 'Conns', num: true, text: (r) => r.status.activeConnections },
     { key: 'phase', label: 'Phase', render: sessionPhaseCell }
   ];

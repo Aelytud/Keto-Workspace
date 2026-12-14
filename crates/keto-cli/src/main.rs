@@ -23,7 +23,7 @@ use kronos_telemetry::MetricsHandle;
 #[command(
     name = "keto",
     version,
-    about = "Keto – Kubernetes-native Selkies workspace platform"
+    about = "Keto: Kubernetes-native Selkies workspace platform"
 )]
 struct Cli {
     /// Path to `keto.yaml` (default: `./keto.yaml` if present).

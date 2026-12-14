@@ -23,6 +23,6 @@
 
 <style>
   .tokens-body {
-    padding: 0 var(--space-6) var(--space-8);
+    padding: 0 var(--s-gutter, 32px) var(--space-8);
   }
 </style>
