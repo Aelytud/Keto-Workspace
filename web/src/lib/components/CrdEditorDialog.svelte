@@ -38,7 +38,7 @@
     description: '',
     icon: 'mdi:desktop-classic',
     tagsCsv: '',
-    image: 'ghcr.io/linuxserver/webtop:debiantrixie',
+    image: 'lscr.io/linuxserver/webtop:debian-xfce',
     shmSize: '1Gi',
     persistenceMode: 'ephemeral' as 'ephemeral' | 'persistent',
     persistenceSize: '10Gi',
@@ -125,7 +125,7 @@
         description: asString(spec.description, ''),
         icon: currentEntry ? asString(spec.icon, '') : 'mdi:desktop-classic',
         tagsCsv: asStringList(spec.tags).join(', '),
-        image: asString(container.image, 'ghcr.io/linuxserver/webtop:debiantrixie'),
+        image: asString(container.image, 'lscr.io/linuxserver/webtop:debian-xfce'),
         shmSize: asString(container.shmSize, '1Gi'),
         persistenceMode:
           asString(persistence.mode, 'ephemeral') === 'persistent' ? 'persistent' : 'ephemeral',
@@ -222,11 +222,31 @@
         category: tpl.category.trim() || 'Desktop',
         tags,
         prepull: tpl.prepull,
-        container: {
-          ...asRecord(baseSpec.container),
-          image: tpl.image.trim(),
-          shmSize: tpl.shmSize.trim() || '1Gi'
-        },
+        container: (() => {
+          const baseContainer = asRecord(baseSpec.container);
+          const container: Record<string, unknown> = {
+            ...baseContainer,
+            image: tpl.image.trim(),
+            shmSize: tpl.shmSize.trim() || '1Gi'
+          };
+          if (!entry && tpl.image.trim().includes('linuxserver/')) {
+            if (!baseContainer.security) {
+              container.security = {
+                preset: 's6-desktop',
+                allowPrivilegeEscalation: false,
+                addCapabilities: ['CHOWN', 'SETUID', 'SETGID', 'DAC_OVERRIDE', 'FOWNER', 'KILL']
+              };
+            }
+            if (!baseContainer.env) {
+              container.env = [
+                { name: 'PUID', value: '1000' },
+                { name: 'PGID', value: '1000' },
+                { name: 'TZ', value: 'UTC' }
+              ];
+            }
+          }
+          return container;
+        })(),
         selkies: {
           ...asRecord(baseSpec.selkies),
           port: asNum(asRecord(baseSpec.selkies).port, 3000),
