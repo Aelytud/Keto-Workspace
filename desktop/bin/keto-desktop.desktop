@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Keto desktop setup
+Exec=/usr/local/bin/keto-desktop-session
+OnlyShowIn=XFCE;
+NoDisplay=true

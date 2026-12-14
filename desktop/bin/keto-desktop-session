@@ -1,0 +1,12 @@
+#!/bin/sh
+# Runs at session start: points every monitor's backdrop at the Keto wallpaper the first time
+# (monitor names differ between streaming setups, so they are set here and not in the XML).
+marker="$HOME/.config/xfce4/.keto-wallpaper-v1"
+[ -f "$marker" ] && exit 0
+sleep 3
+img=/usr/share/backgrounds/keto/keto-wallpaper.png
+for p in $(xfconf-query -c xfce4-desktop -l 2>/dev/null | grep -E 'last-image$'); do
+  xfconf-query -c xfce4-desktop -p "$p" -s "$img"
+  xfconf-query -c xfce4-desktop -p "${p%last-image}image-style" -n -t int -s 5 2>/dev/null || xfconf-query -c xfce4-desktop -p "${p%last-image}image-style" -s 5
+done
+mkdir -p "$(dirname "$marker")" && touch "$marker"

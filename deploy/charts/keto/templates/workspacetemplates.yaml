@@ -1,0 +1,76 @@
+{{- /*
+  Default workspace templates. Each entry in .Values.defaultTemplates.items becomes a
+  WorkspaceTemplate in the system namespace; set enabled: false on one to leave it out.
+*/ -}}
+{{- if .Values.defaultTemplates.enabled }}
+{{- $root := . }}
+{{- $d := .Values.defaultTemplates }}
+{{- range $name, $t := $d.items }}
+{{- if ne (toString $t.enabled) "false" }}
+{{- $image := $t.image }}
+{{- if eq $image "keto-desktop" }}
+{{- $image = printf "%s:%s" $d.desktopImage.repository (default $root.Chart.AppVersion $d.desktopImage.tag) }}
+{{- end }}
+---
+apiVersion: keto.io/v1alpha1
+kind: WorkspaceTemplate
+metadata:
+  name: {{ $name }}
+  namespace: {{ include "app.systemNamespace" $root }}
+  labels:
+    {{- include "app.labels" $root | nindent 4 }}
+spec:
+  displayName: {{ $t.displayName | quote }}
+  description: {{ $t.description | quote }}
+  category: {{ $t.category | quote }}
+  icon: {{ default "" $t.icon | quote }}
+  tags: {{ toJson (default list $t.tags) }}
+  sortOrder: {{ $t.sortOrder }}
+  container:
+    image: {{ $image | quote }}
+    imagePullPolicy: IfNotPresent
+    {{- if and (eq $t.image "keto-desktop") $d.desktopImage.pullSecrets }}
+    imagePullSecrets: {{ toJson $d.desktopImage.pullSecrets }}
+    {{- end }}
+    shmSize: {{ default "1Gi" $t.shmSize | quote }}
+    env:
+      - { name: PUID, value: "1000" }
+      - { name: PGID, value: "1000" }
+      - { name: TZ, value: {{ $d.timezone | quote }} }
+    security:
+      preset: s6-desktop
+      allowPrivilegeEscalation: false
+      addCapabilities: ["CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE", "FOWNER", "KILL"]
+  selkies:
+    port: 3000
+    tokenMode: false
+    webrtcEnabled: false
+    defaultCodec: "h264"
+    multiMonitor: {{ default false $t.multiMonitor }}
+  persistence:
+    {{- if $t.persistentSize }}
+    mode: persistent
+    size: {{ $t.persistentSize | quote }}
+    allowUserReset: true
+    {{- else }}
+    mode: ephemeral
+    allowUserReset: false
+    {{- end }}
+    mountPath: "/config"
+  resources:
+    requests: {{ toJson $t.requests }}
+    limits: {{ toJson $t.limits }}
+  prepull: {{ default false $t.prepull }}
+  lifecycle:
+    idleTimeout: {{ default "30m" $t.idleTimeout | quote }}
+    idleWarningBefore: "5m"
+    maxDuration: {{ default "12h" $t.maxDuration | quote }}
+    startupTimeout: "4m"
+    allowMultipleInstances: {{ empty $t.persistentSize }}
+  access:
+    allowedGroups: {{ toJson $d.allowedGroups }}
+    allowedUsers: []
+  networkPolicyRef: {{ default "internet-only" $t.networkPolicy | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
