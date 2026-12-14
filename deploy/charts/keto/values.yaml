@@ -51,6 +51,97 @@ namespaces:
   workspacesPodSecurityEnforce: baseline
   workspacesPodSecurityAudit: restricted
 
+# Workspace templates the chart ships (rendered by templates/workspacetemplates.yaml). Users may
+# add their own in the admin pages; these come back as defined here on every upgrade.
+defaultTemplates:
+  enabled: true
+  # Groups that may start them; add the groups of your identity provider.
+  allowedGroups: [workspace-users, admins]
+  timezone: UTC
+  # The Keto desktop (desktop/ in this repository): XFCE with a dark theme and Keto wallpaper.
+  desktopImage:
+    repository: ghcr.io/aelytud/keto-desktop
+    tag: "" # defaults to Chart.appVersion
+    # Pull secrets in the system namespace; the operator copies them next to the workspaces.
+    pullSecrets: []
+  items:
+    keto-desktop:
+      displayName: Linux Desktop
+      description: A full Debian desktop with a browser, terminal and files. Your home folder stays between sessions.
+      category: Desktop
+      icon: mdi:desktop-classic
+      tags: [linux, debian, persistent]
+      sortOrder: 10
+      image: keto-desktop
+      shmSize: 2Gi
+      multiMonitor: true
+      persistentSize: 20Gi
+      requests: { cpu: 500m, memory: 1Gi }
+      limits: { cpu: "4", memory: 8Gi }
+      prepull: true
+    firefox:
+      displayName: Firefox
+      description: A clean browser that forgets everything when you close it.
+      category: Browser
+      icon: mdi:firefox
+      tags: [browser, disposable]
+      sortOrder: 20
+      image: lscr.io/linuxserver/firefox:latest
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { cpu: "2", memory: 4Gi }
+      idleTimeout: 20m
+      maxDuration: 6h
+      prepull: true
+    chromium:
+      displayName: Chromium
+      description: Chromium for sites that want a Chrome engine. Nothing is kept afterwards.
+      category: Browser
+      icon: simple-icons:googlechrome
+      tags: [browser, disposable]
+      sortOrder: 21
+      image: lscr.io/linuxserver/chromium:latest
+      shmSize: 2Gi
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { cpu: "2", memory: 4Gi }
+      idleTimeout: 20m
+      maxDuration: 6h
+    vscodium:
+      displayName: VSCodium
+      description: The open build of VS Code for programming, with your projects kept between sessions.
+      category: Development
+      icon: simple-icons:vscodium
+      tags: [ide, dev, persistent]
+      sortOrder: 30
+      image: lscr.io/linuxserver/vscodium:latest
+      shmSize: 2Gi
+      persistentSize: 20Gi
+      requests: { cpu: 500m, memory: 1Gi }
+      limits: { cpu: "4", memory: 8Gi }
+      idleTimeout: 45m
+      maxDuration: 16h
+    libreoffice:
+      displayName: LibreOffice
+      description: Documents, spreadsheets and slides. Files stay in your home folder.
+      category: Office
+      icon: simple-icons:libreoffice
+      tags: [office, persistent]
+      sortOrder: 40
+      image: lscr.io/linuxserver/libreoffice:latest
+      persistentSize: 10Gi
+      requests: { cpu: 250m, memory: 768Mi }
+      limits: { cpu: "2", memory: 4Gi }
+    obsidian:
+      displayName: Obsidian
+      description: Notes in plain Markdown files, kept in your own vault.
+      category: Notes
+      icon: simple-icons:obsidian
+      tags: [notes, persistent]
+      sortOrder: 50
+      image: lscr.io/linuxserver/obsidian:latest
+      persistentSize: 5Gi
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { cpu: "2", memory: 3Gi }
+
 # CRDs live in crds/: Helm installs them once and never upgrades or deletes them
 # (`helm install --skip-crds` to manage them yourself via `keto crds`).
 

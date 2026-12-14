@@ -159,6 +159,58 @@ pub async fn run_operator(
     Ok(())
 }
 
+/// Copies registry pull secrets that templates name from the system namespace into the
+/// workspaces namespace, so a private desktop image pulls without a second secret to manage.
+/// A secret already in the workspaces namespace is kept as it is; failures only log, the Pod
+/// then reports the pull error itself.
+async fn mirror_pull_secrets(client: &Client, sys_ns: &str, ws_ns: &str, names: &[String]) {
+    if names.is_empty() || sys_ns == ws_ns {
+        return;
+    }
+    let src: Api<Secret> = Api::namespaced(client.clone(), sys_ns);
+    let dst: Api<Secret> = Api::namespaced(client.clone(), ws_ns);
+    for name in names {
+        match dst.get_opt(name).await {
+            Ok(Some(_)) => continue,
+            Ok(None) => {}
+            Err(err) => {
+                warn!(secret = %name, error = %err, "cannot read pull secret in workspaces namespace");
+                continue;
+            }
+        }
+        let original = match src.get_opt(name).await {
+            Ok(Some(s)) => s,
+            Ok(None) => {
+                warn!(secret = %name, "pull secret named by a template does not exist");
+                continue;
+            }
+            Err(err) => {
+                warn!(secret = %name, error = %err, "cannot read pull secret");
+                continue;
+            }
+        };
+        let copy = Secret {
+            metadata: ObjectMeta {
+                name: Some(name.clone()),
+                namespace: Some(ws_ns.to_string()),
+                labels: Some(BTreeMap::from([(
+                    "app.kubernetes.io/managed-by".to_string(),
+                    "keto-operator".to_string(),
+                )])),
+                ..Default::default()
+            },
+            type_: original.type_,
+            data: original.data,
+            ..Default::default()
+        };
+        match dst.create(&PostParams::default(), &copy).await {
+            Ok(_) => info!(secret = %name, "copied pull secret into workspaces namespace"),
+            Err(kube::Error::Api(ae)) if ae.code == 409 => {}
+            Err(err) => warn!(secret = %name, error = %err, "cannot copy pull secret"),
+        }
+    }
+}
+
 async fn seed_default_network_policies(
     client: &Client,
     system_namespace: &str,
@@ -535,6 +587,13 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
     let pod = if let Some(p) = existing_pod {
         Some(p)
     } else {
+        mirror_pull_secrets(
+            &ctx.client,
+            sys_ns,
+            ws_ns,
+            &tpl.spec.container.image_pull_secrets,
+        )
+        .await;
         let new_pod = build_pod(
             &ws,
             &tpl,
@@ -818,6 +877,18 @@ async fn reconcile_prepull(
     );
 
     let templates = tpl_api.list(&ListParams::default()).await?;
+    let pull_secrets: BTreeSet<String> = templates
+        .items
+        .iter()
+        .flat_map(|t| t.spec.container.image_pull_secrets.iter().cloned())
+        .collect();
+    mirror_pull_secrets(
+        &ctx.client,
+        &ctx.config.kubernetes.system_namespace,
+        &ctx.config.kubernetes.workspaces_namespace,
+        &pull_secrets.into_iter().collect::<Vec<_>>(),
+    )
+    .await;
     let desired = build_prepull_daemonsets(
         &templates.items,
         &ctx.config.kubernetes.workspaces_namespace,

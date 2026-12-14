@@ -3,6 +3,7 @@
   import { goto } from '$app/navigation';
   import {
     ApiError,
+    AsciiLayer,
     Button,
     Callout,
     Dropdown,
@@ -369,6 +370,7 @@
 
 <div class="kx">
   <div class="kx-sheet">
+    <div class="kx-ground" aria-hidden="true"><AsciiLayer variant="contours" strength={0.1} speed={0.4} /></div>
     <header class="kx-top">
       <a class="kx-brand" href="/"><img src="/logo.svg" alt="" width="32" height="32" /><span>Keto Workspace</span></a>
       <div class="kx-top-right">
@@ -463,7 +465,12 @@
             {@const ws = current.ws}
             {@const st = sessionState(ws.status.phase)}
             <div class="kx-preview">
-              <div class="kx-preview-boot">
+              <div class="kx-preview-boot" data-state={st}>
+                {#key st}
+                  <span class="kx-preview-bg" aria-hidden="true">
+                    <AsciiLayer variant={st === 'running' ? 'wind' : st === 'error' ? 'grain' : 'hexdump'} cell={11} strength={st === 'running' ? 0.34 : 0.3} speed={st === 'running' ? 0.6 : 0.8} />
+                  </span>
+                {/key}
                 <TemplateLogo template={ws.template} size={28} />
                 <span>
                   {#if st === 'running'}
@@ -567,8 +574,8 @@
 <style>
   .kx { position: fixed; inset: 0; padding: 6px; background: color-mix(in srgb, var(--bg-000) 72%, black); }
   :global([data-theme='light']) .kx { background: color-mix(in srgb, var(--bg-000) 94%, var(--ink)); }
-  .kx-sheet { display: flex; flex-direction: column; height: 100%; border-radius: 12px; background: var(--bg-000); box-shadow: 0 0 0 1px var(--line-strong); overflow: hidden; }
-  .kx-top { display: flex; align-items: center; justify-content: space-between; height: 52px; flex: none; padding: 0 14px 0 18px; }
+  .kx-sheet { position: relative; isolation: isolate; display: flex; flex-direction: column; height: 100%; border-radius: 12px; background: var(--bg-000); box-shadow: 0 0 0 1px var(--line-strong); overflow: hidden; }
+  .kx-top { position: relative; display: flex; align-items: center; justify-content: space-between; height: 52px; flex: none; padding: 0 14px 0 18px; }
   .kx-brand { display: inline-flex; align-items: center; gap: 12px; color: var(--ink); font-size: 15px; line-height: 20px; font-weight: 600; text-decoration: none; }
   .kx-brand img { border-radius: 6px; }
   .kx-top-right { display: flex; align-items: center; gap: 6px; }
@@ -582,7 +589,7 @@
   .kx-avatar { display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 50%; background: var(--bg-200); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
   .kx-btn:focus-visible, .kx-icon:focus-visible, .kx-avatar:focus-visible, .kx-brand:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
-  .kx-main { flex: 1; min-height: 0; overflow: auto; padding: 9vh 24px 24px; }
+  .kx-main { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 9vh 24px 24px; }
   .kx-note { max-width: 980px; margin: 0 auto 24px; }
   .kx-box { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 48px; max-width: 980px; margin: 0 auto; }
 
@@ -596,7 +603,10 @@
 
   .kx-detail { position: sticky; top: 0; align-self: start; display: flex; flex-direction: column; gap: 14px; padding-top: 72px; }
   .kx-detail h2 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
-  .kx-preview-boot { border-radius: 8px; box-shadow: 0 0 0 1px var(--line-strong); }
+  .kx-preview-boot { position: relative; isolation: isolate; overflow: hidden; border-radius: 8px; box-shadow: 0 0 0 1px var(--line-strong); }
+  .kx-preview-bg { position: absolute; inset: 0; z-index: -1; -webkit-mask-image: radial-gradient(ellipse 70% 80% at 50% 50%, transparent 20%, black 90%); mask-image: radial-gradient(ellipse 70% 80% at 50% 50%, transparent 20%, black 90%); }
+  .kx-preview-boot[data-state='error'] .kx-preview-bg { --ascii-ink: var(--danger); }
+  .kx-ground { position: absolute; inset: auto 0 0; height: 46%; pointer-events: none; -webkit-mask-image: linear-gradient(to top, black, transparent); mask-image: linear-gradient(to top, black, transparent); }
   .kx-preview-boot { display: grid; place-items: center; align-content: center; gap: 10px; width: 340px; height: 191px; background: var(--bg-100); color: var(--ink-muted); font-size: 13px; }
   .kx-hero { display: flex; }
   .kx-desc { margin: -6px 0 0; color: var(--ink-muted); font-size: 14px; }
