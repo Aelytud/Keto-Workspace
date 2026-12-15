@@ -79,7 +79,7 @@
     const ev = evs[evs.length - 1];
     if (!ev) return '';
     const m = /^Pulling image "([^"]+)"/.exec(ev.message);
-    if (m) return `Downloading ${m[1].split('/').pop()}`;
+    if (m?.[1]) return `Downloading ${m[1].split("/").pop()}`;
     if (/^Successfully pulled image/.test(ev.message)) {
       const took = /in ([\d.]+m?s)/.exec(ev.message)?.[1];
       return took ? `Image ready after ${took}` : 'Image ready';
