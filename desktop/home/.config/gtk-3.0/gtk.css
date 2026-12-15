@@ -1,0 +1,31 @@
+/* Keto desktop: softer buttons in the top bar, and the app menu in Keto's colours. */
+.xfce4-panel button { border-radius: 6px; }
+.xfce4-panel button:hover { background-color: rgba(255, 255, 255, 0.08); }
+
+#whiskermenu-window,
+#whiskermenu-window > frame,
+#whiskermenu-window scrolledwindow,
+#whiskermenu-window treeview,
+#whiskermenu-window iconview { background-color: #15171b; }
+#whiskermenu-window { border: 1px solid rgba(255, 255, 255, 0.08); }
+#whiskermenu-window entry {
+  background-color: #0d0e11;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 8px;
+  color: #e6e7eb;
+}
+#whiskermenu-window entry:focus { border-color: #f39a3b; box-shadow: none; }
+#whiskermenu-window button { border-radius: 6px; color: #c9ccd3; }
+#whiskermenu-window button:checked,
+#whiskermenu-window button:hover { background-color: rgba(255, 255, 255, 0.07); color: #ffffff; }
+#whiskermenu-window treeview:selected,
+#whiskermenu-window iconview:selected { background-color: rgba(243, 154, 59, 0.22); color: #ffffff; border-radius: 6px; }
+
+/* No compositor in the stream: tooltips must be solid and square or they render as black boxes. */
+tooltip, tooltip.background, tooltip decoration {
+  background-color: #1d2025;
+  border-radius: 0;
+  box-shadow: none;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+tooltip label { color: #e6e7eb; }

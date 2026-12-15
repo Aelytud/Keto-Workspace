@@ -28,6 +28,7 @@
   let retrying = $state(false);
   let actionError = $state<string | null>(null);
   let containerRef = $state<HTMLDivElement | null>(null);
+  let frameEl = $state<HTMLIFrameElement | null>(null);
 
   const isReady = $derived(
     !stream.deleted && !stream.fatalError && stream.workspace?.status.phase === 'Ready'
@@ -135,11 +136,13 @@
       title={stream.workspace.template?.displayName || stream.workspace.name}
       src={stream.workspace.streamUrl}
       class="stream-frame"
+      bind:this={frameEl}
       allow="clipboard-read; clipboard-write; microphone; fullscreen; autoplay"
     ></iframe>
 
     <StreamHud
       workspace={stream.workspace}
+      frame={frameEl}
       {extending}
       {stopping}
       {resetting}

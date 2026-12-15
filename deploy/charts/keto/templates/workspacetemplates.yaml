@@ -37,6 +37,14 @@ spec:
       - { name: PUID, value: "1000" }
       - { name: PGID, value: "1000" }
       - { name: TZ, value: {{ $d.timezone | quote }} }
+      {{- if ne $t.image "keto-desktop" }}
+      {{- /* One app per workspace: keep its window maximized, so it can never be minimized away into an empty grey screen. */}}
+      - { name: SELKIES_WM_MAXIMIZE, value: "true|locked" }
+      - { name: SELKIES_DESKTOP, value: "false|locked" }
+      {{- end }}
+      {{- range $k, $v := (default dict $t.env) }}
+      - { name: {{ $k | quote }}, value: {{ toString $v | quote }} }
+      {{- end }}
     security:
       preset: s6-desktop
       allowPrivilegeEscalation: false

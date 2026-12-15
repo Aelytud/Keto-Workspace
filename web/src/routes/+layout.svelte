@@ -143,6 +143,11 @@
     onNotificationsUnread={(id) => notifications.unread(id)}
     onNotificationsDismiss={(ids) => notifications.dismiss(ids)}
     appName="Keto Workspace"
+    brandLinks={[
+      { label: 'My workspaces', icon: 'monitor', href: '/workspaces' },
+      { label: 'Add a machine', icon: 'plus', href: '/machines/new' },
+      { label: 'API tokens', icon: 'key', href: '/tokens' }
+    ]}
     showRail={false}
     {navGroups}
     {commandGroups}

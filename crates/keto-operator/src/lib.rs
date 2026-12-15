@@ -521,6 +521,12 @@ mod tests {
         );
         assert_eq!(
             env.iter()
+                .find(|e| e.name == "SELKIES_UI_SHOW_SIDEBAR")
+                .and_then(|e| e.value.as_deref()),
+            Some("false|locked")
+        );
+        assert_eq!(
+            env.iter()
                 .find(|e| e.name == "SELKIES_TURN_HOST")
                 .and_then(|e| e.value.as_deref()),
             Some("turn.example.com")

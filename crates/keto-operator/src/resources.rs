@@ -265,6 +265,21 @@ pub fn build_pod(
         );
     }
 
+    // Path routing serves the stream on Keto's own origin, so Keto's stream bar drives Selkies over
+    // postMessage and Selkies' own sidebar is hidden. A template can still set it explicitly.
+    if routing_mode == StreamRoutingMode::Path
+        && !env.iter().any(|e| e.name == "SELKIES_UI_SHOW_SIDEBAR")
+    {
+        upsert_env(
+            &mut env,
+            EnvVar {
+                name: "SELKIES_UI_SHOW_SIDEBAR".to_string(),
+                value: Some("false|locked".to_string()),
+                value_from: None,
+            },
+        );
+    }
+
     if tpl.spec.selkies.token_mode {
         upsert_env(
             &mut env,
