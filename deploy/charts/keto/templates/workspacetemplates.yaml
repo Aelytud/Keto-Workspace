@@ -41,6 +41,8 @@ spec:
       {{- /* One app per workspace: keep its window maximized, so it can never be minimized away into an empty grey screen. */}}
       - { name: SELKIES_WM_MAXIMIZE, value: "true|locked" }
       - { name: SELKIES_DESKTOP, value: "false|locked" }
+      {{- /* Closing the app's window must not leave an empty stream nobody can get out of: Selkies starts the app again, as Kasm does. */}}
+      - { name: RESTART_APP, value: "true" }
       {{- end }}
       {{- range $k, $v := (default dict $t.env) }}
       - { name: {{ $k | quote }}, value: {{ toString $v | quote }} }

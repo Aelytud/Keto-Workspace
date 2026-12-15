@@ -81,14 +81,18 @@
     }
   }
 
-  // Settings this browser chose for this workspace; Selkies keeps its own copy as well.
+  // Settings this browser chose. The stream resolution is one choice for every workspace (like a
+  // video player's quality); the rest is per workspace. Selkies keeps its own copy as well.
   type Prefs = { res: string; scale: number; sound: boolean; volume: number; mic: boolean };
   const key = $derived(`keto.stream.${workspace.name}`);
+  const RES_KEY = 'keto.stream.resolution';
   let prefs = $state<Prefs>({ res: 'fit', scale: 100, sound: true, volume: 100, mic: false });
   $effect(() => {
     try {
       const raw = localStorage.getItem(key);
       if (raw) prefs = { ...prefs, ...JSON.parse(raw) };
+      const res = localStorage.getItem(RES_KEY);
+      if (res) prefs = { ...prefs, res };
     } catch {
       /* ignore broken entries */
     }
@@ -97,16 +101,44 @@
     prefs = { ...prefs, ...next };
     try {
       localStorage.setItem(key, JSON.stringify(prefs));
+      if (next.res) localStorage.setItem(RES_KEY, next.res);
     } catch {
       /* private mode */
     }
   }
 
-  const RES: Record<string, [number, number]> = { '1080': [1920, 1080], '1440': [2560, 1440], '2160': [3840, 2160] };
+  const RES: Record<string, [number, number]> = { '720': [1280, 720], '1080': [1920, 1080], '1440': [2560, 1440], '2160': [3840, 2160] };
+  /**
+   * A fixed resolution is streamed at that size and stretched over the whole window by the
+   * browser, like a video player switching quality: 1080p on a 4K screen fills it, it does not sit
+   * small in a corner. An exact multiple (1080p on 4K) is scaled pixel for pixel and stays sharp.
+   */
   function setRes(v: string): void {
     save({ res: v });
     const r = RES[v];
-    send(r ? { type: 'setManualResolution', width: r[0], height: r[1] } : { type: 'resetResolutionToWindow' });
+    if (r) {
+      send({ type: 'setScaleLocally', value: true });
+      send({ type: 'setManualResolution', width: r[0], height: r[1] });
+    } else {
+      send({ type: 'resetResolutionToWindow' });
+    }
+    styleFrame();
+  }
+  function styleFrame(): void {
+    const doc = frame?.contentDocument;
+    if (!direct || !doc?.head) return;
+    let el = doc.getElementById('keto-stream-style');
+    if (!el) {
+      el = doc.createElement('style');
+      el.id = 'keto-stream-style';
+      doc.head.appendChild(el);
+    }
+    const r = RES[prefs.res];
+    const px = (frame?.clientWidth ?? 0) * window.devicePixelRatio;
+    const factor = r && px ? px / r[0] : 0;
+    const exact = factor >= 2 && Math.abs(factor - Math.round(factor)) < 0.01;
+    // Keto draws its own connection note; Selkies' would sit on top of the picture.
+    el.textContent = `.connection-indicator{display:none!important}canvas{image-rendering:${exact ? 'pixelated' : 'auto'}}`;
   }
   function setScale(pct: number): void {
     save({ scale: pct });
@@ -145,6 +177,8 @@
   }
 
   type Stats = { fps?: number; audio?: boolean; mic?: boolean };
+  type Client = { transport?: string; codec?: string; resolution?: string; decoder?: string; connection?: string };
+  type Sample = Record<string, unknown>;
   let stats = $state<Stats>({});
 
   $effect(() => {
@@ -180,6 +214,52 @@
     };
   });
 
+  // The connection: Selkies says "poor" when frames pile up on the way. Keto then shows what it
+  // knows (speed, frame rate, how the stream travels) and what helps, instead of a bare warning.
+  let client = $state<Client>({});
+  let sample = $state<Sample | null>(null);
+  let poorSince = $state<number | null>(null);
+  let connOpen = $state(false);
+  const poor = $derived(client.connection === 'poor');
+  $effect(() => {
+    if (!direct) return;
+    const t = window.setInterval(() => {
+      const w = frame?.contentWindow as (Window & { stream_client?: Client; stream_stats?: { latest?: Sample | null }; fps?: number }) | null | undefined;
+      try {
+        const c = w?.stream_client;
+        if (!c) return;
+        client = { ...c };
+        sample = w?.stream_stats?.latest ?? null;
+        if (typeof w?.fps === 'number') stats = { ...stats, fps: w.fps };
+      } catch {
+        /* the stream is reloading */
+      }
+    }, 1000);
+    return () => window.clearInterval(t);
+  });
+  $effect(() => {
+    if (poor && poorSince === null) poorSince = Date.now();
+    if (!poor) {
+      poorSince = null;
+      connOpen = false;
+    }
+  });
+  // Selkies only measures while someone looks: on while the note or the drawer is open.
+  $effect(() => {
+    const watch = (poor || open) && direct;
+    send({ type: 'statsOpen', open: watch });
+  });
+  const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const latency = $derived(num(sample?.latency_ms) ?? num(sample?.rtt_ms) ?? num(sample?.latency) ?? num(sample?.rtt));
+  const mbps = $derived(num(sample?.mbps));
+  const connFacts = $derived(
+    [
+      typeof stats.fps === 'number' ? `${Math.round(stats.fps)} fps` : null,
+      mbps !== null ? `${mbps.toFixed(1)} Mbit/s` : null,
+      latency !== null ? `${Math.round(latency)} ms` : null
+    ].filter(Boolean) as string[]
+  );
+
   // Live numbers only while the drawer is open.
   $effect(() => {
     if (!open || !direct) return;
@@ -194,6 +274,7 @@
     if (!direct || !f) return;
     const apply = () =>
       setTimeout(() => {
+        styleFrame();
         if (prefs.res !== 'fit') setRes(prefs.res);
         if (prefs.scale !== 100) setScale(prefs.scale);
         if (prefs.volume !== 100) setVolume(prefs.volume);
@@ -227,6 +308,33 @@
   const fmt = (secs: number) => `${Math.floor(secs / 60)}:${(secs % 60).toString().padStart(2, '0')}`;
 </script>
 
+{#if poor && direct}
+  <div class="hud-conn" class:is-open={connOpen} role="status" transition:fly={{ y: -12, duration: 200 }}>
+    <button type="button" class="hud-conn-head" aria-expanded={connOpen} onclick={() => (connOpen = !connOpen)}>
+      <span class="hud-conn-dot" aria-hidden="true"></span>
+      <span><strong>Weak connection</strong>{#if connFacts.length}<span class="u-mono"> · {connFacts.join(' · ')}</span>{/if}</span>
+      <Icon name={connOpen ? 'chevron-up' : 'chevron-down'} size={14} />
+    </button>
+    {#if connOpen}
+      <div class="hud-conn-body" transition:fade={{ duration: 120 }}>
+        <p>The picture reaches you slower than the workspace draws it, so it may stutter or lag behind your input. Nothing is lost: what you type still arrives.</p>
+        <dl>
+          {#if client.transport}<dt>Path</dt><dd>{client.transport === 'webrtc' ? 'WebRTC (direct)' : 'WebSocket (through Keto)'}</dd>{/if}
+          {#if client.resolution}<dt>Picture</dt><dd class="u-mono">{client.resolution}{client.codec ? ` · ${client.codec}` : ''}</dd>{/if}
+          {#if mbps !== null}<dt>Speed</dt><dd class="u-mono">{mbps.toFixed(1)} Mbit/s</dd>{/if}
+          {#if latency !== null}<dt>Delay</dt><dd class="u-mono">{Math.round(latency)} ms</dd>{/if}
+          {#if typeof stats.fps === 'number'}<dt>Frames</dt><dd class="u-mono">{Math.round(stats.fps)} per second</dd>{/if}
+          {#if poorSince}<dt>Since</dt><dd class="u-mono">{new Date(poorSince).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</dd>{/if}
+        </dl>
+        <p class="hud-conn-tip">What helps: a lower resolution (1080p needs about a quarter of 4K), a wired network instead of Wi-Fi, pausing big downloads.</p>
+        {#if !viewer && prefs.res !== '1080' && prefs.res !== '720'}
+          <Button size="sm" onclick={() => setRes('1080')}>Switch to 1080p</Button>
+        {/if}
+      </div>
+    {/if}
+  </div>
+{/if}
+
 {#if showIdleWarning && remainingSeconds !== null}
   <div class="hud-warning" role="alert" transition:fly={{ y: -12, duration: 200 }}>
     <span>Stops in <span class="u-mono">{fmt(remainingSeconds)}</span>, nothing happened for a while</span>
@@ -254,10 +362,10 @@
         <button type="button" class="hud-x" aria-label="Close" onclick={() => (open = false)}><Icon name="x" size={16} /></button>
       </header>
 
-      <div class="hud-tiles" style:--n={tiles.length}>
+      <div class="hud-tools" role="toolbar" aria-label="Stream">
         {#each tiles as t (t.label)}
-          <button type="button" class="hud-tile" onclick={t.onclick}>
-            <Icon name={t.icon} size={18} />
+          <button type="button" class="hud-tool" onclick={t.onclick}>
+            <Icon name={t.icon} size={15} />
             <span>{t.label}</span>
           </button>
         {/each}
@@ -273,7 +381,7 @@
       <div class="hud-body">
         {#if direct}
           <section class="hud-sec">
-            <h3>Clipboard</h3>
+            <h3>Clipboard{#if clipFromRemote}<span class="hud-tag">new from the workspace</span>{/if}</h3>
             <textarea
               class="hud-clip u-mono"
               rows="3"
@@ -282,7 +390,7 @@
               oninput={() => (clipFromRemote = false)}
             ></textarea>
             <div class="hud-row">
-              <span class="hud-note">{clipFromRemote ? 'From the workspace' : ''}</span>
+              <span class="hud-note"></span>
               {#if !viewer}
                 <Button size="sm" disabled={!clip} onclick={sendClip}>{clipSent ? 'Sent' : 'Send to workspace'}</Button>
               {/if}
@@ -291,18 +399,20 @@
 
           {#if !viewer}
             <section class="hud-sec">
-              <h3>Display</h3>
+              <h3>Resolution</h3>
               <Segmented
                 block
                 value={prefs.res}
                 items={[
-                  { value: 'fit', label: 'Fit window' },
+                  { value: 'fit', label: 'Native' },
+                  { value: '720', label: '720p' },
                   { value: '1080', label: '1080p' },
                   { value: '1440', label: '1440p' },
                   { value: '2160', label: '4K' }
                 ]}
                 onchange={setRes}
               />
+              <p class="hud-note">{prefs.res === 'fit' ? 'Streams at the size of this window, pixel for pixel.' : `Streams at ${prefs.res === '2160' ? '4K' : prefs.res + 'p'} and fills the window, like a video player. Used for every workspace.`}</p>
               <Slider label="Scaling" min={100} max={300} step={25} value={prefs.scale} unit="%" onchange={setScale} />
             </section>
           {/if}
@@ -319,20 +429,28 @@
       </div>
 
       <footer class="hud-foot">
-        {#if direct && typeof stats.fps === 'number'}
-          <p class="hud-stats u-mono"><span class="hud-dot" aria-hidden="true"></span>{Math.round(stats.fps)} fps{#if remainingSeconds !== null && !viewer}{' · '}idle stop in {Math.ceil(remainingSeconds / 60)} min{/if}</p>
+        {#if direct && (typeof stats.fps === 'number' || remainingSeconds !== null)}
+          <p class="hud-stats">
+            <span class="hud-dot" class:is-poor={poor} aria-hidden="true"></span>
+            <span>{poor ? 'Weak connection' : 'Connected'}{#if typeof stats.fps === 'number'}<span class="u-mono"> · {Math.round(stats.fps)} fps</span>{/if}{#if mbps !== null}<span class="u-mono"> · {mbps.toFixed(1)} Mbit/s</span>{/if}</span>
+            {#if remainingSeconds !== null && !viewer}<span class="hud-idle">stops when idle in {Math.ceil(remainingSeconds / 60)} min</span>{/if}
+          </p>
         {/if}
         {#if viewer}
           <Button block onclick={ondisconnect}><Icon name="log-out" size={14} /> Leave</Button>
         {:else}
           <div class="hud-actions">
-            <Button loading={extending} onclick={onextend}>Keep running</Button>
-            <Button onclick={ondisconnect}>Leave</Button>
-            <Button variant="danger" loading={stopping} onclick={onstop}>Stop</Button>
+            <Button onclick={ondisconnect} title="Back to the launcher; the workspace keeps running">Leave</Button>
+            <Button variant="danger" loading={stopping} onclick={onstop}>Stop workspace</Button>
           </div>
-          {#if workspace.resetAllowed}
-            <button type="button" class="hud-wipe" disabled={resetting} onclick={() => (confirmResetOpen = true)}>Wipe home folder</button>
-          {/if}
+          <div class="hud-minor">
+            {#if remainingSeconds !== null}
+              <button type="button" class="hud-link" disabled={extending} onclick={onextend}>Keep running longer</button>
+            {/if}
+            {#if workspace.resetAllowed}
+              <button type="button" class="hud-link is-danger" disabled={resetting} onclick={() => (confirmResetOpen = true)}>Wipe home folder…</button>
+            {/if}
+          </div>
         {/if}
       </footer>
     </aside>
@@ -423,28 +541,14 @@
   .hud-x { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--ink-muted); cursor: pointer; }
   .hud-x:hover { background: var(--hover); color: var(--ink); }
 
-  .hud-tiles { display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 6px; }
-  .hud-tile {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    height: 64px;
-    border: 0;
-    border-radius: 8px;
-    background: var(--bg-200);
-    color: var(--ink);
-    font: inherit;
-    font-size: 12px;
-    cursor: pointer;
-    transition: background-color 140ms ease, scale 120ms ease;
-  }
-  .hud-tile :global(svg) { color: var(--ink-muted); transition: color 140ms ease; }
-  .hud-tile:hover { background: var(--hover-strong, var(--bg-300)); }
-  .hud-tile:hover :global(svg) { color: var(--ink); }
-  .hud-tile:active { scale: 0.97; }
-  .hud-tile:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  /* Tools: one quiet row of labelled buttons, not a grid of big tiles. */
+  .hud-tools { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 4px 8px; }
+  .hud-tool { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: 8px; background: none; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; transition: background-color 120ms ease, box-shadow 120ms ease; }
+  .hud-tool :global(svg) { color: var(--ink-muted); }
+  .hud-tool:hover { background: var(--hover); box-shadow: inset 0 0 0 1px var(--ink-subtle); }
+  .hud-tool:hover :global(svg) { color: var(--ink); }
+  .hud-tool:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .hud-tag { margin-left: 8px; font-size: 11px; font-weight: 400; color: var(--success); }
 
   .hud-upload { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--bg-200); font-size: 12px; color: var(--ink-muted); }
   .hud-upload strong { color: var(--ink); font-weight: 500; }
@@ -473,11 +577,33 @@
   .hud-note { font-size: 12px; color: var(--ink-muted); }
 
   .hud-foot { display: flex; flex-direction: column; gap: 8px; padding: 12px 4px 4px; border-top: 1px solid var(--line); }
-  .hud-stats { display: flex; align-items: center; gap: 8px; margin: 0 4px 4px; font-size: 11px; color: var(--ink-muted); }
-  .hud-actions { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 6px; }
-  .hud-wipe { align-self: center; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: var(--ink-muted); font: inherit; font-size: 12px; cursor: pointer; }
-  .hud-wipe:hover { color: var(--danger); }
-  .hud-wipe:disabled { opacity: 0.5; cursor: progress; }
+  .hud-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 4px 4px; font-size: 12px; color: var(--ink); }
+  .hud-stats .u-mono { color: var(--ink-muted); font-size: 11px; }
+  .hud-idle { flex-basis: 100%; padding-left: 14px; font-size: 11px; color: var(--ink-muted); }
+  .hud-dot.is-poor { background: var(--warning); }
+  .hud-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .hud-minor { display: flex; justify-content: space-between; gap: 8px; min-height: 22px; padding: 0 4px; }
+  .hud-link { padding: 2px 0; border: 0; background: none; color: var(--ink-muted); font: inherit; font-size: 12px; cursor: pointer; }
+  .hud-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+  .hud-link.is-danger:hover { color: var(--danger); }
+  .hud-link:disabled { opacity: 0.5; cursor: progress; }
 
-  @media (prefers-reduced-motion: reduce) { .hud-handle, .hud-tile { transition: none; } }
+  /* Connection note: one quiet line at the top; it opens into the numbers and what helps. */
+  .hud-conn { position: absolute; top: var(--space-3); left: 50%; translate: -50% 0; z-index: 45; width: max-content; max-width: min(420px, calc(100% - 32px)); border-radius: 12px; background: color-mix(in srgb, var(--bg-100) 92%, transparent); backdrop-filter: blur(8px); box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-pop); font-size: 12px; }
+  .hud-conn.is-open { width: 420px; }
+  .hud-conn-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px 7px 12px; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+  .hud-conn-head > span:nth-child(2) { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hud-conn-head strong { font-weight: 600; }
+  .hud-conn-head .u-mono { color: var(--ink-muted); }
+  .hud-conn-head :global(svg) { color: var(--ink-muted); flex: none; }
+  .hud-conn-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); animation: hud-pulse 1.6s ease-in-out infinite; }
+  @keyframes hud-pulse { 50% { opacity: 0.35; } }
+  .hud-conn-body { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 2px 12px 12px; color: var(--ink-muted); line-height: 17px; }
+  .hud-conn-body p { margin: 0; }
+  .hud-conn-body dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; width: 100%; }
+  .hud-conn-body dt { color: var(--ink-muted); }
+  .hud-conn-body dd { margin: 0; color: var(--ink); }
+  .hud-conn-tip { color: var(--ink); }
+
+  @media (prefers-reduced-motion: reduce) { .hud-handle, .hud-tool { transition: none; } .hud-conn-dot { animation: none; } }
 </style>

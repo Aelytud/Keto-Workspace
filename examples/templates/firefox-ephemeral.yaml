@@ -21,6 +21,9 @@ spec:
         value: "1000"
       - name: TZ
         value: "UTC"
+      # Closing the window starts Firefox again instead of leaving an empty stream.
+      - name: RESTART_APP
+        value: "true"
     security:
       preset: s6-desktop
       allowPrivilegeEscalation: false

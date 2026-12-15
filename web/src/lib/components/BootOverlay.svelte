@@ -3,7 +3,6 @@
     AsciiLayer,
     Button,
     Callout,
-    Section,
     Status,
     Steps,
     Timeline,
@@ -33,10 +32,10 @@
   }: Props = $props();
 
   const STAGES: Array<{ key: WorkspacePhase; label: string; hint: string }> = [
-    { key: 'Pending', label: 'Scheduling', hint: 'Validating quotas and scheduling pod' },
-    { key: 'PullingImage', label: 'Pulling image', hint: 'Ensuring container image is on node' },
-    { key: 'Starting', label: 'Starting Selkies', hint: 'Initializing desktop stream on port 3000' },
-    { key: 'Ready', label: 'Ready', hint: 'Connecting encrypted Selkies stream' }
+    { key: 'Pending', label: 'Finding a place', hint: 'Checking your limits and picking a machine' },
+    { key: 'PullingImage', label: 'Getting the image', hint: 'Downloaded once per machine, quick after that' },
+    { key: 'Starting', label: 'Starting up', hint: 'The workspace boots and its stream comes up' },
+    { key: 'Ready', label: 'Connecting', hint: 'Opening the encrypted stream to this browser' }
   ];
 
   const currentIndex = $derived.by(() => {
@@ -56,10 +55,46 @@
       'Check recent Kubernetes events below.'
   );
 
+  // A clock for the running step: waiting feels shorter when you see it move.
+  let now = $state(Date.now());
+  $effect(() => {
+    const t = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(t);
+  });
+  let stageStart = $state(Date.now());
+  let lastIndex = -1;
+  $effect(() => {
+    if (currentIndex !== lastIndex) {
+      lastIndex = currentIndex;
+      stageStart = Date.now();
+    }
+  });
+  const elapsed = $derived.by(() => {
+    const s = Math.max(0, Math.round((now - stageStart) / 1000));
+    return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+  });
+  /** The newest event, in plain words, under the step it belongs to. */
+  const latestEvent = $derived.by(() => {
+    const evs = workspace?.status.recentEvents ?? [];
+    const ev = evs[evs.length - 1];
+    if (!ev) return '';
+    const m = /^Pulling image "([^"]+)"/.exec(ev.message);
+    if (m) return `Downloading ${m[1].split('/').pop()}`;
+    if (/^Successfully pulled image/.test(ev.message)) {
+      const took = /in ([\d.]+m?s)/.exec(ev.message)?.[1];
+      return took ? `Image ready after ${took}` : 'Image ready';
+    }
+    return ev.message.length > 90 ? `${ev.message.slice(0, 88)}…` : ev.message;
+  });
+
   const stepItems = $derived<StepItem[]>(
-    STAGES.map((stage) => ({
+    STAGES.map((stage, idx) => ({
       label: stage.label,
-      hint: stage.hint
+      hint: stage.hint,
+      detail:
+        idx === currentIndex && !isFailed && !isStopped && !isTerminal
+          ? [elapsed, latestEvent].filter(Boolean).join(' · ')
+          : undefined
     }))
   );
 
@@ -102,9 +137,9 @@
       {:else if isFailed}
         <Status tone="danger">Failed</Status>
       {:else}
-        <Status tone={sseConnected ? 'success' : 'warning'}>
-          {sseConnected ? 'Live SSE' : 'Connecting'}
-        </Status>
+        <span class="boot-live" class:is-off={!sseConnected} title={sseConnected ? 'Updates arrive live' : 'Waiting for live updates'}>
+          <span aria-hidden="true"></span>{sseConnected ? 'Live' : 'Reconnecting'}
+        </span>
       {/if}
     </div>
 
@@ -133,11 +168,12 @@
     {/if}
 
     {#if eventItems.length > 0}
-      <Section title="Kubernetes events">
+      <details class="boot-details" open={isFailed || undefined}>
+        <summary>What the cluster reports <span class="boot-count">{eventItems.length}</span></summary>
         <div class="boot-events">
           <Timeline dense items={eventItems} />
         </div>
-      </Section>
+      </details>
     {/if}
 
     <div class="boot-foot">
@@ -152,7 +188,7 @@
       {:else if isFailed}
         <span class="u-muted" style:font-size="13px">Retry starting or check the events above.</span>
       {:else}
-        <span class="u-muted" style:font-size="13px">Waiting for Selkies stream readiness…</span>
+        <span class="u-muted" style:font-size="13px">This usually takes under a minute.</span>
       {/if}
       <div class="boot-foot-actions">
         {#if (isStopped || isFailed) && onretry}
@@ -216,6 +252,18 @@
     color: var(--ink-muted);
   }
 
+  .boot-live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-muted); }
+  .boot-live > span { width: 6px; height: 6px; border-radius: 50%; background: var(--success); animation: boot-breathe 2s ease-in-out infinite; }
+  .boot-live.is-off > span { background: var(--warning); }
+  @keyframes boot-breathe { 50% { opacity: 0.35; } }
+  .boot-details summary { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-muted); cursor: pointer; list-style: none; }
+  .boot-details summary::-webkit-details-marker { display: none; }
+  .boot-details summary::before { content: '›'; display: inline-block; transition: rotate 150ms ease; }
+  .boot-details[open] summary::before { rotate: 90deg; }
+  .boot-details summary:hover { color: var(--ink); }
+  .boot-count { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--ink-subtle); }
+  .boot-details .boot-events { margin-top: 10px; }
+  @media (prefers-reduced-motion: reduce) { .boot-live > span { animation: none; } }
   .boot-events {
     max-height: 180px;
     overflow: auto;
