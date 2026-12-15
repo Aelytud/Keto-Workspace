@@ -47,6 +47,31 @@ const HOP_BY_HOP_HEADERS: &[&str] = &[
     "proxy-connection",
 ];
 
+/// With path routing Keto's own stream panel replaces Selkies' chrome, which the operator turns
+/// off with `SELKIES_UI_SHOW_SIDEBAR=false`. Selkies only learns that setting over the WebSocket
+/// once the stream is up and draws its sidebar until then, so it would flash and hide late. This
+/// rule goes into the page itself and keeps the chrome (`#dashboard-root`, Selkies 2.3) hidden from
+/// the first paint; notices and file dialogs live outside it and stay.
+const STREAM_PAGE_STYLE: &str =
+    "<style id=\"keto-stream-chrome\">#dashboard-root{display:none!important}</style>";
+
+/// Largest HTML page the proxy buffers to add [`STREAM_PAGE_STYLE`]; bigger ones pass unchanged.
+const MAX_INJECT_HTML_BYTES: usize = 2 * 1024 * 1024;
+
+/// Puts `style` right after the opening `<head>` tag, or at the start when there is none.
+fn inject_head_style(html: &str, style: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let at = lower
+        .find("<head")
+        .and_then(|i| lower[i..].find('>').map(|j| i + j + 1))
+        .unwrap_or(0);
+    let mut out = String::with_capacity(html.len() + style.len());
+    out.push_str(&html[..at]);
+    out.push_str(style);
+    out.push_str(&html[at..]);
+    out
+}
+
 /// Shared application state for `keto-proxy`.
 #[derive(Clone)]
 pub struct ProxyState {
@@ -371,6 +396,14 @@ async fn forward_http(
         .get(header::ACCEPT)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.contains("text/html"));
+    // The stream page gets STREAM_PAGE_STYLE; ask for it uncompressed so it can be edited.
+    let inject_style = matched_mode == MatchedRoutingMode::Path && wants_html;
+    if inject_style {
+        headers.insert(
+            header::ACCEPT_ENCODING,
+            HeaderValue::from_static("identity"),
+        );
+    }
 
     // A workspace turns Ready the moment Selkies answers inside the pod, but the network path
     // from the proxy (service, policy) can lag that by a moment, and the browser opens the
@@ -441,6 +474,43 @@ async fn forward_http(
 
     let tx_counter: Counter =
         counter!("keto_proxy_bytes_transferred_total", "direction" => "outbound");
+
+    let is_plain_html = upstream_resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/html"))
+        && upstream_resp
+            .headers()
+            .get(header::CONTENT_ENCODING)
+            .is_none_or(|v| v.as_bytes().eq_ignore_ascii_case(b"identity"))
+        && upstream_resp
+            .content_length()
+            .is_none_or(|n| n <= MAX_INJECT_HTML_BYTES as u64);
+    if inject_style && status.is_success() && is_plain_html {
+        return match upstream_resp.bytes().await {
+            Ok(bytes) => {
+                let body = match std::str::from_utf8(&bytes) {
+                    Ok(html) if bytes.len() <= MAX_INJECT_HTML_BYTES => {
+                        inject_head_style(html, STREAM_PAGE_STYLE).into_bytes()
+                    }
+                    _ => bytes.to_vec(),
+                };
+                tx_counter.increment(body.len() as u64);
+                if let Some(h) = builder.headers_mut() {
+                    h.remove(header::CONTENT_LENGTH);
+                }
+                builder
+                    .body(Body::from(body))
+                    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+            }
+            Err(err) => {
+                warn!(error = %err, url = %upstream_url, "reading upstream HTML failed");
+                upstream_unreachable(wants_html)
+            }
+        };
+    }
+
     let stream = upstream_resp.bytes_stream().map(move |chunk| {
         if let Ok(ref bytes) = chunk {
             tx_counter.increment(bytes.len() as u64);
@@ -778,4 +848,27 @@ fn escape_html(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod inject_tests {
+    use super::{STREAM_PAGE_STYLE, inject_head_style};
+
+    #[test]
+    fn style_goes_right_after_head() {
+        let html =
+            "<!doctype html><html><HEAD lang=\"en\"><title>x</title></head><body></body></html>";
+        let out = inject_head_style(html, STREAM_PAGE_STYLE);
+        assert!(out.starts_with(&format!(
+            "<!doctype html><html><HEAD lang=\"en\">{STREAM_PAGE_STYLE}<title>"
+        )));
+    }
+
+    #[test]
+    fn page_without_head_gets_style_first() {
+        assert_eq!(
+            inject_head_style("<p>hi</p>", "<style></style>"),
+            "<style></style><p>hi</p>"
+        );
+    }
 }

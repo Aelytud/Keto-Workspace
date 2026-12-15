@@ -2,8 +2,8 @@ apiVersion: v2
 name: keto
 description: 100% Kubernetes-native platform for streaming Linux desktops and applications via Selkies 2.x
 type: application
-version: 0.8.4
-appVersion: "0.8.4"
+version: 0.8.5
+appVersion: "0.8.5"
 home: https://github.com/Aelytud/Keto-Workspace
 sources:
   - https://github.com/Aelytud/Keto-Workspace

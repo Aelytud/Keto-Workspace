@@ -79,6 +79,21 @@ defaultTemplates:
       requests: { cpu: 500m, memory: 1Gi }
       limits: { cpu: "4", memory: 8Gi }
       prepull: true
+    # The same desktop, same image and look; only the rules differ: nothing is kept.
+    keto-desktop-temporary:
+      displayName: Linux Desktop (temporary)
+      description: The same Debian desktop, starting clean every time. Nothing is kept when it stops.
+      category: Desktop
+      icon: mdi:desktop-classic
+      tags: [linux, debian, disposable]
+      sortOrder: 11
+      image: keto-desktop
+      shmSize: 2Gi
+      multiMonitor: true
+      requests: { cpu: 500m, memory: 1Gi }
+      limits: { cpu: "4", memory: 8Gi }
+      idleTimeout: 30m
+      maxDuration: 8h
     firefox:
       displayName: Firefox
       description: A clean browser that forgets everything when you close it.
