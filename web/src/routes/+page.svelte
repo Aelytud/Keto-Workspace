@@ -24,7 +24,6 @@
     canOpenAdmin as canOpenAdminSession,
     canReadQuota,
     canReadTemplates,
-    canReadWorkspaces,
     getQuota,
     refreshQuota,
     session
@@ -382,9 +381,6 @@
       <a class="kx-brand" href="/"><img src="/logo.svg" alt="" width="32" height="32" /><span>Keto Workspace</span></a>
       <div class="kx-top-right">
         {#if usage.length > 1}<span class="kx-usage" title="Your current usage">{usage.slice(1).join(' · ')}</span>{/if}
-        {#if canReadWorkspaces()}
-          <a class="kx-btn" href="/workspaces" aria-label="My sessions"><Icon name="monitor" size={14} /><span>My sessions</span></a>
-        {/if}
         {#if canCreateMachine}
           <a class="kx-btn is-solid" href="/machines/new"><Icon name="plus" size={14} />New machine</a>
         {/if}
@@ -546,6 +542,7 @@
             </div>
           {:else if current?.kind === 'template'}
             {@const t = current.t}
+            {@const saved = kept(t)}
             <div class="kx-hero"><TemplateLogo template={{ name: t.name, displayName: t.spec.displayName, category: t.spec.category }} size={36} box={64} radius={16} /></div>
             <h2>{t.spec.displayName}</h2>
             {#if t.spec.description}<p class="kx-desc">{t.spec.description}</p>{/if}
@@ -562,8 +559,13 @@
               ]}
             />
             <div class="kx-actions">
-              <Button variant="primary" size="sm" loading={busy === t.name} disabled={!canLaunch || atLimit || t.availability.status === 'NodeOffline'} onclick={() => void start(t)}>{kept(t) ? 'Resume' : 'Start'}</Button>
+              <Button variant="primary" size="sm" loading={busy === t.name} disabled={!canLaunch || atLimit || t.availability.status === 'NodeOffline'} onclick={() => void start(t)}>{saved ? 'Resume' : 'Start'}</Button>
             </div>
+            {#if saved}
+              <div class="kx-links">
+                <a class="kx-more" href="/workspaces?ws={encodeURIComponent(saved.name)}">Files and details →</a>
+              </div>
+            {/if}
             {#if atLimit}<p class="kx-hint">You have {limits?.maxConcurrentWorkspaces} open, the most you may. Stop one first.</p>{/if}
           {/if}
         </aside>
@@ -597,7 +599,7 @@
   .kx-btn:focus-visible, .kx-brand:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
   @media (max-width: 760px) {
-    .kx-brand span, .kx-usage, .kx-btn span { display: none; }
+    .kx-brand span, .kx-usage { display: none; }
     .kx-btn { padding: 0 4px; }
   }
   .kx-main { position: relative; z-index: 1; flex: 1; min-height: 0; overflow: auto; padding: 9vh 24px 24px; }

@@ -79,7 +79,6 @@
     const items: NavGroupDef['items'] = [
       { label: 'Back to launcher', icon: 'arrow-left', href: '/', active: false, shortcut: 'g c' }
     ];
-    if (canReadWorkspaces()) items.push({ label: 'My sessions', icon: 'monitor', href: '/workspaces', active: currentPath === '/workspaces' });
     const selected = sections.find(t => t.value === page.url.searchParams.get('tab')) ?? sections[0];
     for (const section of sections) {
       const { label, icon, value } = section;
@@ -137,7 +136,6 @@
     onNotificationsDismiss={(ids) => notifications.dismiss(ids)}
     appName="Keto Workspace"
     brandLinks={[
-      { label: 'My workspaces', icon: 'monitor', href: '/workspaces' },
       { label: 'Add a machine', icon: 'plus', href: '/machines/new' },
       { label: 'API tokens', icon: 'key', href: '/tokens' }
     ]}
