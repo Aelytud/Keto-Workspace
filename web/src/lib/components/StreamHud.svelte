@@ -6,7 +6,8 @@
    * postMessage: clipboard, upload, resolution, scaling, sound and microphone, and live fps.
    * On another origin only the session actions are offered.
    */
-  import { Button, ConfirmDialog, Icon, Segmented, Slider, Switch, type IconName } from '@aelytud/kronos-ui';
+  import { Button, ConfirmDialog, Icon, Segmented, Slider, Switch } from '@aelytud/kronos-ui';
+  import { tick } from 'svelte';
   import { fly, fade } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import TemplateLogo from './TemplateLogo.svelte';
@@ -86,13 +87,14 @@
   type Prefs = { res: string; scale: number; sound: boolean; volume: number; mic: boolean };
   const key = $derived(`keto.stream.${workspace.name}`);
   const RES_KEY = 'keto.stream.resolution';
-  let prefs = $state<Prefs>({ res: 'fit', scale: 100, sound: true, volume: 100, mic: false });
+  const defaults: Prefs = { res: 'fit', scale: 100, sound: true, volume: 100, mic: false };
+  let prefs = $state<Prefs>({ ...defaults });
   $effect(() => {
     try {
       const raw = localStorage.getItem(key);
-      if (raw) prefs = { ...prefs, ...JSON.parse(raw) };
-      const res = localStorage.getItem(RES_KEY);
-      if (res) prefs = { ...prefs, res };
+      const saved = raw ? JSON.parse(raw) : {};
+      const res = localStorage.getItem(RES_KEY) ?? saved?.res ?? defaults.res;
+      prefs = { ...defaults, ...saved, res };
     } catch {
       /* ignore broken entries */
     }
@@ -146,6 +148,7 @@
   }
   function setSound(on: boolean): void {
     save({ sound: on });
+    stats.audio = on;
     send({ type: 'pipelineControl', pipeline: 'audio', enabled: on });
   }
   function setVolume(v: number): void {
@@ -154,15 +157,18 @@
   }
   function setMic(on: boolean): void {
     save({ mic: on });
+    stats.mic = on;
     send({ type: 'pipelineControl', pipeline: 'microphone', enabled: on });
   }
 
   // Clipboard: what the workspace copied shows up here; text typed here can be sent over.
   let clip = $state('');
+  let clipFromRemote = $state(false);
   let clipSent = $state(false);
   function sendClip(): void {
     if (!clip) return;
     send({ type: 'clipboardUpdateFromUI', text: clip });
+    clipFromRemote = false;
     clipSent = true;
     setTimeout(() => (clipSent = false), 1600);
   }
@@ -187,6 +193,8 @@
       if (!m || typeof m !== 'object') return;
       if (m.type === 'clipboardContentUpdate' && typeof m.text === 'string' && m.text) {
         clip = m.text;
+        clipFromRemote = true;
+        clipSent = false;
       } else if (m.type === 'fileUpload' && m.payload && m.payload.fileName !== 'clipboard-image') {
         const p = m.payload;
         const st = p.status === 'error' || p.status === 'warning' ? 'failed' : p.status === 'end' || p.status === 'complete' || p.progress === 100 ? 'done' : 'busy';
@@ -272,27 +280,35 @@
     return () => f.removeEventListener('load', apply);
   });
 
-  $effect(() => {
-    if (!open) return;
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') open = false;
-    };
-    window.addEventListener('keydown', esc);
-    return () => window.removeEventListener('keydown', esc);
-  });
+  let handle = $state<HTMLButtonElement>();
+  let closeButton = $state<HTMLButtonElement>();
+  let fullscreen = $state(false);
+  let clipboardOpen = $state(false);
 
-  interface Tile {
-    icon: IconName;
-    label: string;
-    onclick: () => void;
+  async function togglePanel(next: boolean) {
+    open = next;
+    if (next) fullscreen = Boolean(document.fullscreenElement);
+    await tick();
+    (next ? closeButton : handle)?.focus({ preventScroll: true });
   }
-  const tiles = $derived.by((): Tile[] => {
-    const t: Tile[] = [{ icon: 'monitor', label: 'Fullscreen', onclick: () => { open = false; ontogglefullscreen(); } }];
-    if (direct && !viewer) t.push({ icon: 'upload', label: 'Upload', onclick: startUpload });
-    if (workspace.template?.multiMonitor) t.push({ icon: 'window', label: 'Display 2', onclick: onopensecondarydisplay });
-    if (!viewer) t.push({ icon: 'share', label: 'Share', onclick: () => { open = false; onopenshare(); } });
-    return t;
-  });
+
+  function panelKeys(event: KeyboardEvent) {
+    if (confirmResetOpen) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      void togglePanel(false);
+    }
+    if (event.key !== 'Tab') return;
+    const controls = (event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(
+      'button:enabled:not([tabindex="-1"]), input:enabled, textarea:enabled, summary'
+    );
+    const first = controls[0];
+    const last = controls[controls.length - 1];
+    if (document.activeElement === event.currentTarget || document.activeElement === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  }
 
   const fmt = (secs: number) => `${Math.floor(secs / 60)}:${(secs % 60).toString().padStart(2, '0')}`;
 </script>
@@ -309,116 +325,138 @@
 
 {#if showIdleWarning && remainingSeconds !== null}
   <div class="hud-warning" role="alert" transition:fly={{ y: -12, duration: 200 }}>
-    <span>Stops in <span class="u-mono">{fmt(remainingSeconds)}</span>, nothing happened for a while</span>
-    <Button size="sm" variant="primary" loading={extending} onclick={onextend}>Keep it running</Button>
+    <span>Idle shutdown in <span class="u-mono">{fmt(remainingSeconds)}</span></span>
+    <Button size="sm" variant="primary" loading={extending} onclick={onextend}>Keep running</Button>
   </div>
 {/if}
 
-<div class="hud" class:is-open={open}>
-  {#if !open}
-    <button type="button" class="hud-handle" aria-label="Open the {name} panel" title="Workspace panel" onclick={() => (open = true)}>
-      <span class="hud-dot" aria-hidden="true"></span>
-      <Icon name="chevron-right" size={14} />
-    </button>
-  {/if}
+<svelte:document onfullscreenchange={() => (fullscreen = Boolean(document.fullscreenElement))} />
 
-  {#if open}
-    <button type="button" class="hud-scrim" aria-label="Close the panel" tabindex="-1" onclick={() => (open = false)} in:fade={{ duration: 120 }}></button>
-    <aside class="hud-drawer" aria-label="{name} panel" in:fly={{ x: -24, duration: 160, easing: cubicOut }}>
-      <header class="hud-head">
-        <TemplateLogo template={workspace.template} size={18} box={36} radius={9} />
-        <span class="hud-title">
-          <strong>{name}</strong>
-          <span>{viewer ? `Shared · ${workspace.shareRole}` : runningFor || 'Running'}</span>
-        </span>
-        <button type="button" class="hud-x" aria-label="Close" onclick={() => (open = false)}><Icon name="x" size={16} /></button>
-      </header>
-
-      <div class="hud-tools" role="toolbar" aria-label="Stream">
-        {#each tiles as t (t.label)}
-          <button type="button" class="hud-tool" onclick={t.onclick}>
-            <Icon name={t.icon} size={15} />
-            <span>{t.label}</span>
-          </button>
-        {/each}
+{#if !open}
+  <button bind:this={handle} type="button" class="handle" aria-label="Open the {name} panel"
+    title="Session controls" onclick={() => togglePanel(true)}>
+    <Icon name="sliders" size={16} />
+  </button>
+{:else}
+  <button type="button" class="scrim" aria-label="Close the panel" tabindex="-1"
+    onclick={() => togglePanel(false)} transition:fade={{ duration: 100 }}></button>
+  <div class="panel" role="dialog" aria-modal="true" aria-label="{name} panel" tabindex="-1"
+    onkeydown={panelKeys} transition:fly={{ x: -12, duration: 150, easing: cubicOut }}>
+    <header>
+      <TemplateLogo template={workspace.template} size={19} box={34} radius={8} />
+      <div class="title">
+        <strong>{name}</strong>
+        <div class="status">
+          <span class="dot"></span>
+          {viewer ? `Shared · ${workspace.shareRole}` : runningFor ? `Running for ${runningFor}` : 'Running'}
+          {#if direct && typeof stats.fps === 'number'}<span class="fps">{Math.round(stats.fps)} fps</span>{/if}
+        </div>
       </div>
+      <button bind:this={closeButton} type="button" class="close" aria-label="Close session controls"
+        onclick={() => togglePanel(false)}><Icon name="x" size={17} /></button>
+    </header>
 
-      {#if upload}
-        <p class="hud-upload is-{upload.state}" transition:fade={{ duration: 120 }}>
-          {#if upload.state === 'busy'}<Icon name="spinner" size={14} />{:else if upload.state === 'done'}<Icon name="check" size={14} />{:else}<Icon name="alert-circle" size={14} />{/if}
-          <span>{upload.state === 'busy' ? 'Uploading' : upload.state === 'done' ? 'Uploaded' : 'Upload failed:'} <strong>{upload.name}</strong>{#if upload.state === 'failed' && upload.message}{' '}{upload.message}{/if}</span>
-        </p>
+    <div class="body">
+      {#if direct && (latency !== null || mbps !== null)}
+        <span class="u-mono">{connFacts.join(' · ')}</span>
       {/if}
-
-      <div class="hud-body">
-        {#if direct}
-          <section class="hud-sec">
-            <h3>Clipboard</h3>
-            <textarea
-              class="hud-clip u-mono"
-              rows="3"
-              placeholder="Paste text to send"
-              bind:value={clip}
-            ></textarea>
-            {#if !viewer}
-              <div class="hud-row">
-                <Button size="sm" disabled={!clip} onclick={sendClip}>{clipSent ? 'Sent' : 'Send'}</Button>
-              </div>
-            {/if}
-          </section>
-
-          {#if !viewer}
-            <section class="hud-sec">
-              <h3>Resolution</h3>
-              <Segmented
-                block
-                value={prefs.res}
-                items={[
-                  { value: 'fit', label: 'Native' },
-                  { value: '720', label: '720p' },
-                  { value: '1080', label: '1080p' },
-                  { value: '1440', label: '1440p' },
-                  { value: '2160', label: '4K' }
-                ]}
-                onchange={setRes}
-              />
-              <Slider label="Scaling" min={100} max={300} step={25} value={prefs.scale} unit="%" onchange={setScale} />
-            </section>
-          {/if}
-
-          <section class="hud-sec">
-            <h3>Sound</h3>
-            <Switch label="Speakers" checked={stats.audio ?? prefs.sound} onchange={setSound} />
-            <Slider label="Volume" min={0} max={100} step={5} value={prefs.volume} unit="%" onchange={setVolume} />
-            {#if !viewer}
-              <Switch label="Microphone" checked={stats.mic ?? prefs.mic} onchange={setMic} />
-            {/if}
-          </section>
+      <div class="commands">
+        <button type="button" onclick={() => { open = false; ontogglefullscreen(); }}>
+          <Icon name="monitor" size={16} />{fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+        </button>
+        {#if workspace.template?.multiMonitor}
+          <button type="button" onclick={onopensecondarydisplay}><Icon name="window" size={16} />Display 2</button>
+        {/if}
+        {#if !viewer}
+          <button type="button" onclick={() => { open = false; onopenshare(); }}><Icon name="share" size={16} />Share</button>
         {/if}
       </div>
 
-      <footer class="hud-foot">
-        {#if direct && typeof stats.fps === 'number'}
-          <p class="hud-stats">
-            <span class="hud-dot" class:is-poor={poor} aria-hidden="true"></span>
-            <span class="u-mono">{Math.round(stats.fps)} fps{#if mbps !== null} · {mbps.toFixed(1)} Mbit/s{/if}</span>
-          </p>
+      {#if direct}
+        {#if !viewer}
+          <section>
+            <h3>Resolution</h3>
+            <Segmented block value={prefs.res} items={[
+              { value: 'fit', label: 'Native' },
+              { value: '720', label: '720p' },
+              { value: '1080', label: '1080p' },
+              { value: '1440', label: '1440p' },
+              { value: '2160', label: '4K' }
+            ]} onchange={setRes} />
+            <Slider label="Scale" min={100} max={300} step={25} value={prefs.scale} unit="%" onchange={setScale} />
+          </section>
         {/if}
-        {#if viewer}
-          <Button block onclick={ondisconnect}>Leave</Button>
-        {:else}
-          <div class="hud-actions">
-            <Button onclick={ondisconnect} title="The workspace keeps running">Leave</Button>
-            <Button variant="danger" loading={stopping} onclick={onstop}>Stop</Button>
-          </div>
-          {#if workspace.resetAllowed}
-            <button type="button" class="hud-link is-danger" disabled={resetting} onclick={() => (confirmResetOpen = true)}>Wipe home folder…</button>
+        <section aria-label="Audio">
+          <Switch label="Speakers" checked={stats.audio ?? prefs.sound} onchange={setSound} />
+          <Slider label="Volume" min={0} max={100} step={5} value={prefs.volume} unit="%" onchange={setVolume} />
+          {#if !viewer}
+            <Switch label="Microphone" checked={stats.mic ?? prefs.mic} onchange={setMic} />
           {/if}
-        {/if}
-      </footer>
-    </aside>
-  {/if}
-</div>
+        </section>
+        <section class="transfer" aria-label="Transfer">
+          <button type="button" class="row" aria-expanded={clipboardOpen} onclick={() => (clipboardOpen = !clipboardOpen)}>
+            <Icon name="copy" size={16} />Clipboard
+            {#if clipFromRemote && !clipboardOpen}<span class="dot"></span>{/if}
+            <span class="end"><Icon name={clipboardOpen ? 'chevron-up' : 'chevron-down'} size={14} /></span>
+          </button>
+          {#if clipboardOpen}
+            <textarea aria-label="Workspace clipboard" rows="3" readonly={viewer}
+              placeholder={viewer ? 'Workspace clipboard is empty' : 'Paste text to send to the workspace'}
+              bind:value={clip} oninput={() => { clipFromRemote = false; clipSent = false; }}></textarea>
+            <div class="clip-actions">
+              <span>{clipFromRemote ? 'From workspace' : ''}</span>
+              {#if !viewer}
+                <Button size="sm" disabled={!clip} onclick={sendClip}>{clipSent ? 'Sent' : 'Send to workspace'}</Button>
+              {/if}
+            </div>
+          {/if}
+          {#if !viewer}
+            <button type="button" class="row" onclick={startUpload}>
+              <Icon name="upload" size={16} />Upload file
+              <span class="end">To home folder</span>
+            </button>
+          {/if}
+          {#if upload}
+            <p role="status" class="hud-upload is-{upload.state}" transition:fade={{ duration: 120 }}>
+              <Icon name={upload.state === 'busy' ? 'spinner' : upload.state === 'done' ? 'check' : 'alert-circle'} size={14} />
+              <span>
+                {upload.state === 'busy' ? 'Uploading' : upload.state === 'done' ? 'Uploaded' : 'Upload failed'}
+                <strong>{upload.name}</strong>
+                {#if upload.state === 'failed' && upload.message}{upload.message}{/if}
+              </span>
+            </p>
+          {/if}
+        </section>
+      {/if}
+      {#if !viewer && workspace.resetAllowed}
+        <details>
+          <summary class="row">
+            <Icon name="hard-drive" size={16} />Home folder
+            <span class="end"><Icon name="chevron-down" size={14} /></span>
+          </summary>
+          <button type="button" class="row wipe" disabled={resetting} onclick={() => (confirmResetOpen = true)}>
+            <Icon name="trash" size={16} />Wipe home folder…
+          </button>
+        </details>
+      {/if}
+    </div>
+
+    <footer>
+      {#if viewer}
+        <Button block onclick={ondisconnect} icon="log-out">Leave session</Button>
+      {:else}
+        <div class="idle">
+          <span>{remainingSeconds === null ? 'Session' : `Idle shutdown in ${Math.ceil(remainingSeconds / 60)} min`}</span>
+          <Button size="sm" variant="ghost" loading={extending} onclick={onextend}>Keep running</Button>
+        </div>
+        <div class="actions">
+          <Button icon="log-out" onclick={ondisconnect}>Leave session</Button>
+          <Button icon="power" variant="danger" loading={stopping} onclick={onstop}>Stop</Button>
+        </div>
+      {/if}
+    </footer>
+  </div>
+{/if}
 
 <ConfirmDialog
   bind:open={confirmResetOpen}
@@ -435,123 +473,129 @@
 />
 
 <style>
-  .hud-warning {
-    position: absolute;
-    top: var(--space-4);
-    left: 50%;
-    translate: -50% 0;
-    z-index: 50;
-    display: flex;
-    align-items: center;
-    gap: var(--space-4);
-    padding: 6px 6px 6px var(--space-4);
-    border-radius: var(--radius-lg);
-    background: var(--bg-100);
-    box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-pop);
-    font-size: 13px;
-  }
-
-  /* The handle: a small tab on the left edge, half hidden until the pointer comes near. */
-  .hud-handle {
-    position: absolute;
-    top: 50%;
-    left: 0;
-    z-index: 40;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    width: 22px;
-    height: 64px;
-    translate: -8px -50%;
+  .handle, .scrim, .panel, .hud-warning { position: absolute; }
+  .handle, .scrim, .panel button, summary {
     border: 0;
-    border-radius: 0 10px 10px 0;
-    background: var(--bg-100);
-    box-shadow: inset 0 0 0 1px var(--line-strong), 0 6px 18px rgb(0 0 0 / 0.35);
-    color: var(--ink-muted);
+    background: none;
+    color: inherit;
     cursor: pointer;
-    opacity: 0.6;
-    transition: translate 180ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 160ms ease, color 160ms ease;
+    font: inherit;
   }
-  .hud-handle:hover,
-  .hud-handle:focus-visible { translate: 0 -50%; opacity: 1; color: var(--ink); }
-  .hud-handle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-  .hud-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--success); }
-
-  .hud-scrim { position: absolute; inset: 0; z-index: 41; border: 0; padding: 0; background: rgb(0 0 0 / 0.25); cursor: default; }
-
-  .hud-drawer {
-    position: absolute;
-    top: 12px;
-    bottom: 12px;
-    left: 12px;
+  .handle {
+    left: 0;
+    top: 50%;
+    z-index: 40;
+    translate: 0 -50%;
+    width: 28px;
+    height: 52px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    background: var(--bg-100);
+    border: 1px solid var(--line-strong);
+    border-left: 0;
+    border-radius: 0 8px 8px 0;
+    color: var(--ink-muted);
+    box-shadow: var(--shadow-pop);
+  }
+  .handle:hover, .handle:focus-visible { color: var(--ink); }
+  .scrim { inset: 0; z-index: 41; background: rgb(0 0 0 / 12%); cursor: default; }
+  .panel, .hud-warning {
+    background: var(--bg-100);
+    color: var(--ink);
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    box-shadow: 0 12px 40px rgb(0 0 0 / 24%);
+    font-size: 13px;
+    line-height: 18px;
+    font-variant-numeric: tabular-nums;
+  }
+  .panel {
     z-index: 42;
+    left: 10px;
+    top: max(10px, 50% - 330px);
+    width: min(340px, 100% - 20px);
+    max-height: min(100% - 20px, 50% + 320px);
     display: flex;
     flex-direction: column;
-    width: 320px;
+    overflow: hidden;
+  }
+  .hud-warning {
+    top: 12px;
+    left: 50%;
+    translate: -50%;
+    z-index: 41;
+    width: max-content;
     max-width: calc(100% - 24px);
-    padding: 8px;
-    border-radius: 16px;
-    background: var(--bg-100);
-    box-shadow: inset 0 0 0 1px var(--line-strong), 0 24px 60px rgb(0 0 0 / 0.5);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 6px 6px 14px;
   }
-
-  .hud-head { display: flex; align-items: center; gap: 12px; padding: 8px 4px 12px 8px; }
-  .hud-title { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-  .hud-title strong { font-size: 15px; font-weight: 600; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .hud-title span { font-size: 12px; line-height: 16px; color: var(--ink-muted); }
-  .hud-x { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--ink-muted); cursor: pointer; }
-  .hud-x:hover { background: var(--hover); color: var(--ink); }
-
-  /* Tools: one quiet row of labelled buttons, not a grid of big tiles. */
-  .hud-tools { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 4px 8px; }
-  .hud-tool { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: 8px; background: none; box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; transition: background-color 120ms ease, box-shadow 120ms ease; }
-  .hud-tool :global(svg) { color: var(--ink-muted); }
-  .hud-tool:hover { background: var(--hover); box-shadow: inset 0 0 0 1px var(--ink-subtle); }
-  .hud-tool:hover :global(svg) { color: var(--ink); }
-  .hud-tool:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-
-  .hud-upload { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--bg-200); font-size: 12px; color: var(--ink-muted); }
-  .hud-upload strong { color: var(--ink); font-weight: 500; }
-  .hud-upload.is-done :global(svg) { color: var(--success); }
-  .hud-upload.is-failed :global(svg) { color: var(--danger); }
-
-  .hud-body { flex: 1; min-height: 0; overflow-y: auto; margin-top: 4px; }
-  .hud-sec { display: flex; flex-direction: column; gap: 12px; padding: 16px 8px; border-top: 1px solid var(--line); }
-  .hud-sec:first-child { margin-top: 8px; }
-  .hud-sec h3 { margin: 0; font-size: 13px; font-weight: 600; }
-  .hud-clip {
-    width: 100%;
-    min-height: 72px;
+  .body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  header, .status, .commands, .commands button, .row, .clip-actions, .idle, .hud-upload {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  header { padding: 16px 12px 14px 18px; gap: 11px; }
+  .title { min-width: 0; flex: 1; }
+  .title strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; line-height: 22px; }
+  .status, .end, .idle, .clip-actions, .hud-upload { color: var(--ink-muted); font-size: 12px; }
+  .dot { width: 6px; height: 6px; background: var(--success); border-radius: 50%; flex: none; }
+  .fps { border-left: 1px solid var(--line-strong); padding-left: 8px; line-height: 12px; }
+  .close, .end { display: grid; place-items: center; }
+  .panel .close { width: 32px; height: 32px; color: var(--ink-muted); border-radius: 6px; }
+  .commands { padding: 0 16px 14px; gap: 6px; flex-wrap: wrap; }
+  .commands button { justify-content: center; gap: 5px; flex: auto; min-height: 32px; padding: 0 7px; border-radius: 6px; font-size: 12px; border: 1px solid var(--line-strong); }
+  .panel button:hover, summary:hover { background: var(--hover); color: var(--ink); }
+  button:focus-visible, summary:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  section, details, footer { border-top: 1px solid var(--line); }
+  section { display: grid; gap: 12px; padding: 16px 18px; }
+  h3 { font-weight: 500; font-size: 13px; margin: 0 0 -4px; }
+  .transfer, details { padding: 5px 10px; gap: 0; }
+  .transfer:has(+ details) { padding-bottom: 0; }
+  .transfer + details { border-top: 0; padding-top: 0; }
+  summary { display: flex; align-items: center; gap: 8px; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  details[open] summary .end { transform: rotate(180deg); }
+  section :global(.u-slider) { --inverse: var(--accent); }
+  section :global(.u-slider-value) { font-size: 13px; }
+  section :global(.u-field-label) { font-weight: 400; }
+  .panel .row { width: 100%; padding: 9px 8px; border-radius: 6px; text-align: left; }
+  .row :global(svg), .commands :global(svg) { color: var(--ink-muted); }
+  .end { margin-left: auto; }
+  .panel .wipe, .panel .wipe:hover { color: var(--danger); }
+  textarea {
+    margin: 4px 8px;
     padding: 8px 10px;
-    border: 0;
-    border-radius: 8px;
     background: var(--bg-000);
-    box-shadow: inset 0 0 0 1px var(--line);
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
     color: var(--ink);
-    font-size: 12px;
-    line-height: 18px;
     resize: vertical;
+    font: inherit;
+    min-width: 0;
   }
-  .hud-clip:focus { outline: none; box-shadow: inset 0 0 0 1px var(--focus); }
-  .hud-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .hud-note { font-size: 12px; color: var(--ink-muted); }
-
-  .hud-foot { display: flex; flex-direction: column; gap: 8px; padding: 12px 4px 4px; border-top: 1px solid var(--line); }
-  .hud-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 4px 4px; font-size: 12px; color: var(--ink); }
-  .hud-stats .u-mono { color: var(--ink-muted); font-size: 11px; }
-  .hud-dot.is-poor { background: var(--warning); }
-  .hud-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .clip-actions, .idle { justify-content: space-between; }
+  .clip-actions { margin: 4px 8px; }
+  .hud-upload { margin: 4px 8px; overflow-wrap: anywhere; }
+  .is-failed { color: var(--danger); }
+  footer { padding: 12px 16px 16px; background: var(--bg-100); }
+  .idle { margin: -4px -6px 8px 0; }
+  .actions { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+  @media (pointer: coarse) {
+    .handle { width: 40px; }
+    .panel .row, .commands button { min-height: 42px; }
+  }
+  @media (max-height: 400px) {
+    .panel { overflow-y: auto; }
+    .body { flex: none; overflow: visible; }
+  }
   .hud-link { align-self: flex-start; padding: 2px 4px; border: 0; background: none; color: var(--ink-muted); font: inherit; font-size: 12px; cursor: pointer; }
   .hud-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
-  .hud-link.is-danger:hover { color: var(--danger); }
-  .hud-link:disabled { opacity: 0.5; cursor: progress; }
-
   /* Connection note: one quiet line at the top. */
-  .hud-conn { position: absolute; top: var(--space-3); left: 50%; translate: -50% 0; z-index: 45; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px); padding: 6px 12px; border-radius: 10px; background: var(--bg-100); box-shadow: inset 0 0 0 1px var(--line-strong); font-size: 12px; white-space: nowrap; }
+  .hud-conn { position: absolute; top: var(--space-3); left: 50%; translate: -50% 0; z-index: 45; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px); padding: 6px 12px; border-radius: 10px; background: var(--bg-100); box-shadow: inset 0 0 0 1px var(--line-strong); font-size: 12px; flex-wrap: wrap; }
   .hud-conn .u-mono { color: var(--ink-muted); }
   .hud-conn-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
-
-  @media (prefers-reduced-motion: reduce) { .hud-handle, .hud-tool { transition: none; } }
 </style>

@@ -46,8 +46,11 @@ export function createWorkspaceEvents(
     const es = new EventSource(url, { withCredentials: true });
     source = es;
 
+    let probeId = 0;
     es.onopen = () => {
       if (gen !== generation) return;
+      probeId++;
+      probing = false;
       connected = true;
       error = null;
     };
@@ -76,14 +79,15 @@ export function createWorkspaceEvents(
       connected = false;
       if (probing) return;
       probing = true;
+      const probe = ++probeId;
       void ketoApi
         .getWorkspace(id, share)
         .then(() => {
-          if (gen !== generation) return;
+          if (gen !== generation || probe !== probeId) return;
           error = 'Reconnecting to workspace event stream…';
         })
         .catch((err) => {
-          if (gen !== generation) return;
+          if (gen !== generation || probe !== probeId) return;
           if (err instanceof ApiError && err.status === 401) {
             close();
             return;
@@ -98,7 +102,7 @@ export function createWorkspaceEvents(
           error = 'Reconnecting to workspace event stream…';
         })
         .finally(() => {
-          if (gen === generation) {
+          if (gen === generation && probe === probeId) {
             probing = false;
           }
         });
@@ -141,12 +145,8 @@ export function createWorkspaceEvents(
   }
 
   $effect(() => {
-    const id = getWorkspaceId();
-    const share = getShareToken();
-    if (!id && !share) {
-      close();
-      return;
-    }
+    // A different route must never retain the previous desktop while loading.
+    workspace = null;
     connect();
     return () => close();
   });

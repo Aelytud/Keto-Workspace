@@ -11,7 +11,7 @@
   } from '@aelytud/kronos-ui';
   import { env as publicEnv } from '$env/dynamic/public';
   import '../app.css';
-  import type { Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import { goto, onNavigate } from '$app/navigation';
   import { page } from '$app/state';
   import { notifications, refreshWorkspaces } from '$lib/state/notifications.svelte.js';
@@ -37,9 +37,12 @@
   // Anonymous users are redirected to /login by the API client (401 handler).
   $effect(() => {
     if (onLogin) return;
-    void session.load().then((user) => {
+    // +layout.ts normally resolves the session before this component mounts.
+    const user = untrack(() => session.user);
+    void (user ? Promise.resolve(user) : session.load()).then((user) => {
       if (!user) return;
-      if (canReadQuota()) {
+      // The launcher already loads quota and workspaces together.
+      if (!isLauncher && canReadQuota()) {
         void refreshQuota();
       }
       if (canReadWorkspaces() && !isLauncher) {

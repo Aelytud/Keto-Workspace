@@ -6,6 +6,7 @@ import type { QuotaSummary } from '../types/keto.js';
 /** The signed-in user (`/api/v1/auth/*`, shared by every Kronos app). */
 export const session = createSession(api);
 
+let quotaRequest = 0;
 let quotaState = $state<QuotaSummary | null>(null);
 
 export function canOpenAdmin(): boolean {
@@ -48,14 +49,16 @@ export function getQuota(): QuotaSummary | null {
 }
 
 export async function refreshQuota(): Promise<QuotaSummary | null> {
+  const id = ++quotaRequest;
   if (!canReadQuota()) {
     quotaState = null;
     return null;
   }
   try {
-    quotaState = (await ketoApi.getQuota()).quota;
+    const { quota } = await ketoApi.getQuota();
+    if (id === quotaRequest) quotaState = quota;
   } catch {
-    // Non-critical: the UI just hides the quota indicators.
+    // Keep the last known quota on transient failures.
   }
   return quotaState;
 }

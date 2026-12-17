@@ -83,8 +83,12 @@
     Boolean(session.user && !session.isAdmin && (session.user.permissions?.length ?? 0) === 0)
   );
 
+  let loadId = 0;
+
   async function load(): Promise<boolean> {
+    const id = ++loadId;
     if (!canReadTemplates() && !canReadWorkspaces()) {
+      if (canReadQuota()) void refreshQuota();
       templates = [];
       workspaces = [];
       setWorkspaces([]);
@@ -100,45 +104,54 @@
         canReadWorkspaces() ? ketoApi.getWorkspaces() : Promise.resolve<WorkspaceDto[]>([]),
         canReadQuota() ? refreshQuota() : Promise.resolve(null)
       ]);
+      // A stop or extend action can trigger a newer load during a poll.
+      if (id !== loadId) return true;
       templates = t.slice().sort((a, b) => a.spec.sortOrder - b.spec.sortOrder);
       workspaces = w;
       setWorkspaces(w);
       loadError = null;
       return true;
     } catch (err) {
+      if (id !== loadId) return true;
       loadError = errorMessage(err);
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         return false;
       }
       return true;
     } finally {
-      loaded = true;
-      now = Date.now();
+      if (id === loadId) {
+        loaded = true;
+        now = Date.now();
+      }
     }
   }
 
   $effect(() => {
     if (!session.user) return;
     let alive = true;
-    let t: ReturnType<typeof setTimeout> | undefined;
-    const tick = () => {
-      if (!alive) return;
+    let polling = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    async function poll(): Promise<void> {
+      clearTimeout(timer);
+      if (!alive || document.hidden || polling) return;
+      polling = true;
+      const retry = await load();
+      polling = false;
+      if (!alive || !retry || document.hidden) return;
       const changing = workspaces.some(
         (w) => !['Ready', 'Stopped', 'Failed'].includes(w.status.phase)
       );
-      t = setTimeout(() => {
-        if (!alive) return;
-        void load().then((ok) => {
-          if (alive && ok) tick();
-        });
-      }, changing ? 1500 : 10_000);
-    };
-    void load().then((ok) => {
-      if (alive && ok) tick();
-    });
+      timer = setTimeout(poll, changing ? 1500 : 10_000);
+    }
+
+    void poll();
+    document.addEventListener('visibilitychange', poll);
     return () => {
       alive = false;
-      if (t !== undefined) clearTimeout(t);
+      loadId++;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', poll);
     };
   });
 
