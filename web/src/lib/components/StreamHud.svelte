@@ -56,10 +56,10 @@
 
   const remainingSeconds = $derived.by(() => {
     const iso = workspace.status.idleShutdownAt;
-    if (!iso) return null;
-    return Math.max(0, Math.floor((new Date(iso).getTime() - nowMs) / 1000));
+    if (workspace.spec.desiredState !== 'Running' || !iso || workspace.status.activeConnections > 0 || !Number.isFinite(Date.parse(iso))) return null;
+    return Math.max(0, Math.ceil((new Date(iso).getTime() - nowMs) / 1000));
   });
-  const showIdleWarning = $derived(remainingSeconds !== null && remainingSeconds <= workspace.idleWarningBeforeSecs);
+  const showIdleWarning = $derived(!workspace.shareRole && remainingSeconds !== null && remainingSeconds <= workspace.idleWarningBeforeSecs);
   const runningFor = $derived(since(workspace.status.startedAt, nowMs));
   const name = $derived(workspace.template?.displayName || workspace.name);
   const viewer = $derived(Boolean(workspace.shareRole));
@@ -82,19 +82,16 @@
     }
   }
 
-  // Settings this browser chose. The stream resolution is one choice for every workspace (like a
-  // video player's quality); the rest is per workspace. Selkies keeps its own copy as well.
-  type Prefs = { res: string; scale: number; sound: boolean; volume: number; mic: boolean };
+  // Each new session starts at 1080p. Preserve per-resolution scale overrides across sessions.
+  type Prefs = { res: string; scales?: Record<string, number>; sound: boolean; volume: number; mic: boolean };
   const key = $derived(`keto.stream.${workspace.name}`);
-  const RES_KEY = 'keto.stream.resolution';
-  const defaults: Prefs = { res: 'fit', scale: 100, sound: true, volume: 100, mic: false };
+  const defaults: Prefs = { res: '1080', sound: true, volume: 100, mic: false };
   let prefs = $state<Prefs>({ ...defaults });
   $effect(() => {
     try {
       const raw = localStorage.getItem(key);
       const saved = raw ? JSON.parse(raw) : {};
-      const res = localStorage.getItem(RES_KEY) ?? saved?.res ?? defaults.res;
-      prefs = { ...defaults, ...saved, res };
+      prefs = { ...defaults, ...saved, res: defaults.res };
     } catch {
       /* ignore broken entries */
     }
@@ -103,7 +100,6 @@
     prefs = { ...prefs, ...next };
     try {
       localStorage.setItem(key, JSON.stringify(prefs));
-      if (next.res) localStorage.setItem(RES_KEY, next.res);
     } catch {
       /* private mode */
     }
@@ -115,16 +111,30 @@
    * browser, like a video player switching quality: 1080p on a 4K screen fills it, it does not sit
    * small in a corner. An exact multiple (1080p on 4K) is scaled pixel for pixel and stays sharp.
    */
+  let nativeHeight = $state(1080);
+  let settle: number | undefined;
+  const automatic = $derived(Math.min(300, Math.max(100,
+    Math.round(((RES[prefs.res]?.[1] ?? nativeHeight) / 1080) * 4) * 25)));
+  const scale = $derived(prefs.scales?.[prefs.res] ?? automatic);
+
+  function applyScale(pct: number): void {
+    if (!viewer) send({ type: 'settings', settings: { scaling_dpi: Math.round(96 * pct / 100) } });
+  }
   function setRes(v: string): void {
+    if (viewer) return;
     save({ res: v });
     const r = RES[v];
     if (r) {
       send({ type: 'setScaleLocally', value: true });
       send({ type: 'setManualResolution', width: r[0], height: r[1] });
     } else {
+      send({ type: 'setScaleLocally', value: false });
       send({ type: 'resetResolutionToWindow' });
     }
     styleFrame();
+    applyScale(scale);
+    window.clearTimeout(settle);
+    settle = window.setTimeout(() => applyScale(scale), 550);
   }
   function styleFrame(): void {
     const doc = frame?.contentDocument;
@@ -143,8 +153,11 @@
     el.textContent = `#dashboard-root,.connection-indicator{display:none!important}canvas{image-rendering:${exact ? 'pixelated' : 'auto'}}`;
   }
   function setScale(pct: number): void {
-    save({ scale: pct });
-    send({ type: 'settings', settings: { scaling_dpi: Math.round((96 * pct) / 100 / 24) * 24 } });
+    const scales = { ...prefs.scales };
+    if (pct) scales[prefs.res] = pct;
+    else delete scales[prefs.res];
+    save({ scales });
+    applyScale(scale);
   }
   function setSound(on: boolean): void {
     save({ sound: on });
@@ -267,17 +280,34 @@
   $effect(() => {
     const f = frame;
     if (!direct || !f) return;
+    let timer: number | undefined;
     const apply = () => {
       // The proxy already hides Selkies' chrome in the page; this is the fallback, at once.
       styleFrame();
-      setTimeout(() => {
-        if (prefs.res !== 'fit') setRes(prefs.res);
-        if (prefs.scale !== 100) setScale(prefs.scale);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        setRes(prefs.res);
         if (prefs.volume !== 100) setVolume(prefs.volume);
       }, 1500);
     };
     f.addEventListener('load', apply);
-    return () => f.removeEventListener('load', apply);
+    const observer = new ResizeObserver(() => {
+      if (!f.clientHeight) return;
+      nativeHeight = f.clientHeight;
+      styleFrame();
+      if (prefs.res === 'fit') {
+        window.clearTimeout(settle);
+        settle = window.setTimeout(() => applyScale(scale), 250);
+      }
+    });
+    observer.observe(f);
+    if (f.contentDocument?.readyState === 'complete' && f.contentDocument.URL !== 'about:blank') apply();
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+      window.clearTimeout(settle);
+      f.removeEventListener('load', apply);
+    };
   });
 
   let handle = $state<HTMLButtonElement>();
@@ -313,7 +343,7 @@
   const fmt = (secs: number) => `${Math.floor(secs / 60)}:${(secs % 60).toString().padStart(2, '0')}`;
 </script>
 
-{#if poor && direct}
+{#if poor && direct && !showIdleWarning && !open}
   <div class="hud-conn" role="status" transition:fly={{ y: -12, duration: 200 }}>
     <span class="hud-conn-dot" aria-hidden="true"></span>
     <span>Weak connection{#if connFacts.length}<span class="u-mono"> · {connFacts.join(' · ')}</span>{/if}</span>
@@ -323,17 +353,17 @@
   </div>
 {/if}
 
-{#if showIdleWarning && remainingSeconds !== null}
+{#if showIdleWarning && !open && remainingSeconds !== null}
   <div class="hud-warning" role="alert" transition:fly={{ y: -12, duration: 200 }}>
     <span>Idle shutdown in <span class="u-mono">{fmt(remainingSeconds)}</span></span>
-    <Button size="sm" variant="primary" loading={extending} onclick={onextend}>Keep running</Button>
+    <Button size="sm" variant="primary" aria-keyshortcuts="Y" loading={extending} onclick={onextend}>Keep running</Button>
   </div>
 {/if}
 
 <svelte:document onfullscreenchange={() => (fullscreen = Boolean(document.fullscreenElement))} />
 
 {#if !open}
-  <button bind:this={handle} type="button" class="handle" aria-label="Open the {name} panel"
+  <button bind:this={handle} type="button" class="handle" aria-keyshortcuts="C" aria-label="Open the {name} panel"
     title="Session controls" onclick={() => togglePanel(true)}>
     <Icon name="sliders" size={16} />
   </button>
@@ -358,10 +388,10 @@
 
     <div class="body">
       {#if direct && (latency !== null || mbps !== null)}
-        <span class="u-mono">{connFacts.join(' · ')}</span>
+        <span class="facts u-mono">{connFacts.join(' · ')}</span>
       {/if}
       <div class="commands">
-        <button type="button" onclick={() => { open = false; ontogglefullscreen(); }}>
+        <button aria-keyshortcuts="F" type="button" onclick={() => { open = false; ontogglefullscreen(); }}>
           <Icon name="monitor" size={16} />{fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
         </button>
         {#if workspace.template?.multiMonitor}
@@ -383,7 +413,8 @@
               { value: '1440', label: '1440p' },
               { value: '2160', label: '4K' }
             ]} onchange={setRes} />
-            <Slider label="Scale" min={100} max={300} step={25} value={prefs.scale} unit="%" onchange={setScale} />
+            <Slider label="Scale" min={100} max={300} step={25} value={scale} unit="%" onchange={setScale} />
+            <button class="auto" disabled={!prefs.scales?.[prefs.res]} onclick={() => setScale(0)}>Auto scale ({automatic}%)</button>
           </section>
         {/if}
         <section aria-label="Audio">
@@ -446,8 +477,8 @@
         <Button block onclick={ondisconnect} icon="log-out">Leave session</Button>
       {:else}
         <div class="idle">
-          <span>{remainingSeconds === null ? 'Session' : `Idle shutdown in ${Math.ceil(remainingSeconds / 60)} min`}</span>
-          <Button size="sm" variant="ghost" loading={extending} onclick={onextend}>Keep running</Button>
+          <span>{remainingSeconds === null ? 'Active session' : `Idle shutdown in ${Math.ceil(remainingSeconds / 60)} min`}</span>
+          <Button size="sm" variant="ghost" aria-keyshortcuts="Y" loading={extending} onclick={onextend}>Keep running</Button>
         </div>
         <div class="actions">
           <Button icon="log-out" onclick={ondisconnect}>Leave session</Button>
@@ -514,7 +545,7 @@
     z-index: 42;
     left: 10px;
     top: max(10px, 50% - 330px);
-    width: min(340px, 100% - 20px);
+    width: min(390px, 100% - 20px);
     max-height: min(100% - 20px, 50% + 320px);
     display: flex;
     flex-direction: column;
@@ -532,6 +563,9 @@
     gap: 12px;
     padding: 6px 6px 6px 14px;
   }
+  .panel .auto { justify-self: end; background: none; border: none; color: var(--ink-muted); font-size: 12px; cursor: pointer; }
+  .panel .auto:disabled { cursor: default; }
+  .facts { display: block; margin: 0 18px 14px; font-size: 12px; color: var(--ink-muted); }
   .body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   header, .status, .commands, .commands button, .row, .clip-actions, .idle, .hud-upload {
     display: flex;
@@ -551,7 +585,7 @@
   .panel button:hover, summary:hover { background: var(--hover); color: var(--ink); }
   button:focus-visible, summary:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   section, details, footer { border-top: 1px solid var(--line); }
-  section { display: grid; gap: 12px; padding: 16px 18px; }
+  section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px 18px; }
   h3 { font-weight: 500; font-size: 13px; margin: 0 0 -4px; }
   .transfer, details { padding: 5px 10px; gap: 0; }
   .transfer:has(+ details) { padding-bottom: 0; }
@@ -582,15 +616,18 @@
   .hud-upload { margin: 4px 8px; overflow-wrap: anywhere; }
   .is-failed { color: var(--danger); }
   footer { padding: 12px 16px 16px; background: var(--bg-100); }
-  .idle { margin: -4px -6px 8px 0; }
+  .idle { flex-wrap: wrap; margin-bottom: 10px; }
   .actions { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+  @media (max-width: 390px), (max-height: 550px) {
+    .panel { overflow-y: auto; }
+    .body, header, footer { flex: none; }
+    .body { overflow: visible; }
+    .actions { grid-template-columns: 1fr; }
+    section { padding: 12px; overflow-x: auto; }
+  }
   @media (pointer: coarse) {
     .handle { width: 40px; }
     .panel .row, .commands button { min-height: 42px; }
-  }
-  @media (max-height: 400px) {
-    .panel { overflow-y: auto; }
-    .body { flex: none; overflow: visible; }
   }
   .hud-link { align-self: flex-start; padding: 2px 4px; border: 0; background: none; color: var(--ink-muted); font: inherit; font-size: 12px; cursor: pointer; }
   .hud-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }

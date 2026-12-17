@@ -356,7 +356,7 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
                 }
             }
         });
-        ws_api
+        let reset_ws = ws_api
             .patch(ws_name, &PatchParams::default(), &Patch::Merge(&patch))
             .await?;
         let reset_status = WorkspaceStatus {
@@ -381,7 +381,14 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
             )],
             recent_events: Vec::new(),
         };
-        patch_workspace_status_if_changed(&ws_api, ws_name, &prev_status, reset_status).await?;
+        patch_workspace_status_if_changed(
+            &ws_api,
+            ws_name,
+            reset_ws.metadata.resource_version.as_deref(),
+            &prev_status,
+            reset_status,
+        )
+        .await?;
         info!(workspace = ws_name, pvc = %pvc_name, "persistent workspace PVC reset completed");
         return Ok(Action::requeue(Duration::from_secs(1)));
     }
@@ -406,7 +413,7 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
             node_name: None,
             active_connections: 0,
             proxy_connections: BTreeMap::new(),
-            last_activity_at: prev_status.last_activity_at,
+            last_activity_at: None,
             idle_shutdown_at: None,
             started_at: None,
             ready_at: None,
@@ -424,7 +431,14 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
             )],
             recent_events: prev_status.recent_events.clone(),
         };
-        patch_workspace_status_if_changed(&ws_api, ws_name, &prev_status, next_status).await?;
+        patch_workspace_status_if_changed(
+            &ws_api,
+            ws_name,
+            ws.metadata.resource_version.as_deref(),
+            &prev_status,
+            next_status,
+        )
+        .await?;
         if !pod_still_exists && ws.spec.ephemeral {
             delete_if_exists(&ws_api, ws_name).await?;
             info!(
@@ -471,7 +485,14 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
             conditions,
             recent_events: prev_status.recent_events.clone(),
         };
-        patch_workspace_status_if_changed(&ws_api, ws_name, &prev_status, terminal_status).await?;
+        patch_workspace_status_if_changed(
+            &ws_api,
+            ws_name,
+            ws.metadata.resource_version.as_deref(),
+            &prev_status,
+            terminal_status,
+        )
+        .await?;
         return Ok(Action::await_change());
     }
 
@@ -493,7 +514,14 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
             )],
             ..prev_status.clone()
         };
-        patch_workspace_status_if_changed(&ws_api, ws_name, &prev_status, failed_status).await?;
+        patch_workspace_status_if_changed(
+            &ws_api,
+            ws_name,
+            ws.metadata.resource_version.as_deref(),
+            &prev_status,
+            failed_status,
+        )
+        .await?;
         return Ok(Action::requeue(Duration::from_secs(30)));
     };
 
@@ -654,12 +682,15 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
             reason = eval.stop_reason.as_deref().unwrap_or("timeout"),
             "stopping workspace due to lifecycle policy"
         );
+        // Reject a timeout computed before a concurrent extension or reconnect.
         let stop_patch = serde_json::json!({
+            "metadata": { "resourceVersion": ws.metadata.resource_version },
             "spec": { "desiredState": "Stopped" }
         });
         ws_api
             .patch(ws_name, &PatchParams::default(), &Patch::Merge(&stop_patch))
             .await?;
+        return Ok(Action::requeue(Duration::from_secs(1)));
     }
 
     let (final_phase, cond_reason, cond_msg) = if eval.mark_failed {
@@ -738,7 +769,14 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
         recent_events,
     };
 
-    patch_workspace_status_if_changed(&ws_api, ws_name, &prev_status, next_status).await?;
+    patch_workspace_status_if_changed(
+        &ws_api,
+        ws_name,
+        ws.metadata.resource_version.as_deref(),
+        &prev_status,
+        next_status,
+    )
+    .await?;
     if final_phase == WorkspacePhase::Failed {
         Ok(Action::await_change())
     } else {
@@ -816,13 +854,23 @@ where
 async fn patch_workspace_status_if_changed(
     api: &Api<Workspace>,
     name: &str,
+    version: Option<&str>,
     prev: &WorkspaceStatus,
     next: WorkspaceStatus,
 ) -> Result<(), kube::Error> {
     if prev == &next {
         return Ok(());
     }
-    let payload = serde_json::json!({ "status": next });
+    // Merge patches retain omitted fields. Explicitly remove fields cleared by this transition.
+    let mut payload =
+        serde_json::json!({ "metadata": { "resourceVersion": version }, "status": next });
+    if let Some(fields) = serde_json::json!(prev).as_object() {
+        for key in fields.keys() {
+            if payload["status"].get(key).is_none() {
+                payload["status"][key] = serde_json::Value::Null;
+            }
+        }
+    }
     api.patch_status(name, &PatchParams::default(), &Patch::Merge(&payload))
         .await?;
     Ok(())

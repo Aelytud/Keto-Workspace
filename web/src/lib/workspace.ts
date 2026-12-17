@@ -139,8 +139,8 @@ export function resourcesText(t: CatalogTemplateDto): string {
 
 /** "52 min left" until the idle shutdown, or null. */
 export function idleLeft(ws: WorkspaceDto, now = Date.now()): string | null {
-  if (!ws.status.idleShutdownAt) return null;
-  const mins = Math.round((Date.parse(ws.status.idleShutdownAt) - now) / 60_000);
+  if (ws.spec.desiredState !== 'Running' || ws.status.activeConnections || ws.status.phase !== 'Ready' || !ws.status.idleShutdownAt) return null;
+  const mins = Math.ceil((Date.parse(ws.status.idleShutdownAt) - now) / 60_000);
   if (!Number.isFinite(mins) || mins <= 0) return null;
   return mins < 60 ? `${mins} min left` : `${Math.floor(mins / 60)} h ${mins % 60} min left`;
 }

@@ -5,14 +5,14 @@ metadata:
   namespace: keto-system
 spec:
   displayName: "Debian Desktop"
-  description: "Full Linux workstation (XFCE/Labwc) streamed via Selkies 2.x"
+  description: "Full Linux workstation (XFCE) streamed via Selkies 2.x"
   category: "Desktop"
   icon: "mdi:desktop-classic"
   tags: ["linux", "debian", "office", "persistent"]
   sortOrder: 10
   container:
-    image: "lscr.io/linuxserver/webtop:debian-xfce"
-    imagePullPolicy: IfNotPresent
+    image: "ghcr.io/aelytud/keto-desktop:latest"
+    imagePullPolicy: Always
     shmSize: "1Gi"
     env:
       - name: PUID

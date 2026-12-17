@@ -204,13 +204,8 @@
     cursor = 0;
   });
   $effect(() => {
-    const el = input;
-    const t = setTimeout(() => el?.focus(), 30);
-    return () => clearTimeout(t);
-  });
-  $effect(() => {
     void cursor;
-    listEl?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+    listEl?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
   });
 
   // --- Actions ---------------------------------------------------------------------------------
@@ -304,7 +299,7 @@
   function key(e: KeyboardEvent): void {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      cursor = Math.min(rows.length - 1, cursor + 1);
+      cursor = Math.max(0, Math.min(rows.length - 1, cursor + 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       cursor = Math.max(0, cursor - 1);
@@ -383,7 +378,7 @@
 
 <div class="kx">
   <div class="kx-sheet">
-    <div class="kx-ground" aria-hidden="true"><AsciiLayer variant="contours" strength={0.1} speed={0.4} /></div>
+    <div class="kx-ground" aria-hidden="true"><AsciiLayer variant="contours" strength={0.16} speed={0.4} /></div>
     <header class="kx-top">
       <a class="kx-brand" href="/"><img src="/logo.svg" alt="" width="32" height="32" /><span>Keto Workspace</span></a>
       <div class="kx-top-right">
@@ -419,7 +414,7 @@
             aria-controls="kx-results"
             autocomplete="off"
             spellcheck="false"
-            onkeydown={key}
+            aria-keyshortcuts="F" onkeydown={key}
           />
 
           {#if loadError && !templates.length && !workspaces.length}
@@ -429,12 +424,15 @@
           {:else if noPermissions}
             <p class="kx-empty">No workspace permissions assigned yet.</p>
           {:else}
-            <ul class="kx-list" id="kx-results" role="listbox" aria-label="Results" bind:this={listEl}>
+            <ul class="kx-list" data-nav-main id="kx-results" aria-label="Results" onfocusin={(event) => {
+              const row = (event.target as HTMLElement).closest<HTMLElement>('[data-index]');
+              if (row) cursor = Number(row.dataset.index);
+            }} bind:this={listEl}>
               {#each rows as r, i (r.kind === 'session' ? r.ws.name : r.t.name)}
                 {#if i === 0 || rows[i - 1]?.kind !== r.kind}
                   <li class="kx-sec" role="presentation">{r.kind === 'session' ? 'Open now' : q ? 'Start' : 'Start something'}</li>
                 {/if}
-                <li role="option" aria-selected={i === cursor}>
+                <li data-index={i} aria-current={i === cursor}>
                   {#if r.kind === 'session'}
                     {@const st = sessionState(r.ws.status.phase)}
                     <SessionRow
@@ -446,8 +444,8 @@
                       bad={st === 'error'}
                       action={st === 'error' ? 'Details →' : 'Switch to ↵'}
                       current={i === cursor}
-                      tabindex={-1}
-                      onpointermove={() => (cursor = i)}
+                      tabindex={i === cursor ? 0 : -1}
+                      onpointermove={() => { if (!listEl?.contains(document.activeElement)) cursor = i; }}
                       onclick={() => run(r)}
                     />
                   {:else}
@@ -460,8 +458,8 @@
                       {off}
                       action={busy === r.t.name ? 'Starting…' : off ? undefined : kept(r.t) ? 'Resume ↵' : 'Start ↵'}
                       current={i === cursor}
-                      tabindex={-1}
-                      onpointermove={() => (cursor = i)}
+                      tabindex={i === cursor ? 0 : -1}
+                      onpointermove={() => { if (!listEl?.contains(document.activeElement)) cursor = i; }}
                       onclick={() => run(r)}
                     />
                   {/if}
@@ -511,7 +509,7 @@
                 { label: 'Open for', value: since(ws.status.startedAt, now) || 'Not started' },
                 {
                   label: 'Closes when idle',
-                  value: idleLeft(ws, now) ?? (ws.status.activeConnections > 0 ? 'Active' : 'No limit')
+                  value: idleLeft(ws, now) ?? (ws.status.activeConnections > 0 ? 'Active' : 'Running')
                 },
                 { label: 'Files', value: ws.spec.ephemeral ? 'Thrown away when it stops' : 'Kept' },
                 { label: 'Watching', value: ws.status.activeConnections === 1 ? '1 viewer' : `${ws.status.activeConnections} viewers` },
@@ -524,7 +522,7 @@
               </Button>
               {#if !ws.shareRole && canLaunch}
                 {#if st === 'error'}
-                  <Button variant="primary" size="sm" loading={busy === ws.name} onclick={() => void retry(ws)}>
+                  <Button variant="primary" size="sm" loading={busy === ws.name} aria-keyshortcuts="R" onclick={() => void retry(ws)}>
                     Retry
                   </Button>
                 {:else}
@@ -532,7 +530,7 @@
                     size="sm"
                     disabled={st !== 'running'}
                     loading={busy === `${ws.name}:extend`}
-                    onclick={() => void extend(ws)}
+                    aria-keyshortcuts="Y" title="Extend (Y)" onclick={() => void extend(ws)}
                   >
                     Extend
                   </Button>

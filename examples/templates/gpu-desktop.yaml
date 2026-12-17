@@ -11,8 +11,8 @@ spec:
   tags: ["gpu", "nvidia", "3d", "cad"]
   sortOrder: 40
   container:
-    image: "ghcr.io/linuxserver/webtop:ubuntu-kde"
-    imagePullPolicy: IfNotPresent
+    image: "ghcr.io/aelytud/keto-desktop:latest"
+    imagePullPolicy: Always
     shmSize: "2Gi"
     env:
       - name: PUID

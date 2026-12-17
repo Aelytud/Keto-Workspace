@@ -24,7 +24,7 @@
     errorMessage,
     matchBrandIcon
   } from '@aelytud/kronos-ui';
-  import { ketoApi } from '$lib/api/keto.js';
+  import { DESKTOP_IMAGE, desktopContainer, ketoApi } from '$lib/api/keto.js';
   import { session } from '$lib/state/session.svelte.js';
 
   interface Start {
@@ -40,7 +40,7 @@
 
   // linuxserver.io images that stream a desktop through Selkies, the way Keto expects.
   const STARTS: Start[] = [
-    { id: 'desktop', name: 'Linux desktop', blurb: 'A full Debian desktop with a browser and file manager.', category: 'Desktop', image: 'ghcr.io/linuxserver/webtop:debiantrixie', brand: 'debian', keepFiles: true },
+    { id: 'desktop', name: 'Linux desktop', blurb: 'Debian with browsers, LibreOffice, Geany and media tools.', category: 'Desktop', image: DESKTOP_IMAGE, brand: 'debian', keepFiles: true },
     { id: 'firefox', name: 'Firefox', blurb: 'Just the browser, for sites that should not run on your own computer.', category: 'Browser', image: 'ghcr.io/linuxserver/firefox:latest', brand: 'firefox', keepFiles: false },
     { id: 'chromium', name: 'Chromium', blurb: 'The open-source Chrome, clean each time.', category: 'Browser', image: 'ghcr.io/linuxserver/chromium:latest', brand: 'chromium', keepFiles: false },
     { id: 'libreoffice', name: 'LibreOffice', blurb: 'Documents, spreadsheets and slides.', category: 'Office', image: 'ghcr.io/linuxserver/libreoffice:latest', brand: 'libreoffice', keepFiles: true },
@@ -150,7 +150,7 @@
             category: start.category,
             tags: [],
             prepull: false,
-            container: { image: image.trim(), shmSize: '1Gi' },
+            container: image.trim() === DESKTOP_IMAGE ? await desktopContainer() : { image: image.trim(), shmSize: '1Gi' },
             selkies: { port: 3000, tokenMode: false, webrtcEnabled: false, multiMonitor: true },
             persistence: { mode: keepFiles ? 'persistent' : 'ephemeral', size: `${Math.max(1, Math.round(num(diskGi, 10)))}Gi`, mountPath: '/config', allowUserReset: keepFiles },
             resources: {
@@ -232,7 +232,7 @@
             <p class="nm-preview">People find it as <strong>{displayName.trim() || '…'}</strong>; Kubernetes stores it as <strong class="u-mono">{slug || '…'}</strong>.</p>
             <Textarea bind:value={description} label="What it is for" rows={2} placeholder="One sentence people see before they start it" />
             {#if start.id === 'custom'}
-              <Input bind:value={image} label="Container image" mono placeholder="ghcr.io/linuxserver/webtop:latest" error={(nameTouched && imageProblem) || undefined} hint="It must serve a Selkies desktop on port 3000, like the linuxserver.io images." />
+              <Input bind:value={image} label="Container image" mono placeholder={DESKTOP_IMAGE} error={(nameTouched && imageProblem) || undefined} hint="It must serve a Selkies desktop on port 3000, like the linuxserver.io images." />
             {/if}
           </section>
 

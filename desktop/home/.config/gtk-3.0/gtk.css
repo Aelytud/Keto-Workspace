@@ -19,7 +19,7 @@
 #whiskermenu-window button:checked,
 #whiskermenu-window button:hover { background-color: rgba(255, 255, 255, 0.07); color: #ffffff; }
 #whiskermenu-window treeview:selected,
-#whiskermenu-window iconview:selected { background-color: rgba(243, 154, 59, 0.22); color: #ffffff; border-radius: 6px; }
+#whiskermenu-window iconview:selected { background-color: rgba(211, 214, 223, 0.22); color: #ffffff; border-radius: 6px; }
 
 /* No compositor in the stream: tooltips must be solid and square or they render as black boxes. */
 tooltip, tooltip.background, tooltip decoration {
@@ -29,3 +29,11 @@ tooltip, tooltip.background, tooltip decoration {
   border: 1px solid rgba(255, 255, 255, 0.10);
 }
 tooltip label { color: #e6e7eb; }
+
+/* Monochrome panels with a single high-contrast active indicator. */
+.xfce4-panel { color: #edeef1; font-family: Inter, sans-serif; }
+.xfce4-panel button:checked { background-color: #303136; box-shadow: inset 0 -2px #e7e8ec; }
+.xfce4-panel #clock-button { font-family: "JetBrains Mono", monospace; font-weight: bold; }
+#whiskermenu-window entry:focus { border-color: #96999f; }
+#whiskermenu-window button { border-radius: 6px; padding: 4px; }
+#whiskermenu-window treeview { -GtkTreeView-vertical-separator: 6; }

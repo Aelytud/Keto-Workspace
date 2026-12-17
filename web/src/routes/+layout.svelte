@@ -3,7 +3,7 @@
     Callout,
     KronosShell,
     ToastViewport,
-    installKeyNav,
+    keyboardActions, installKeyNav,
     kronosApps,
     pageTransition,
     type CommandGroup,
@@ -121,7 +121,13 @@
   });
 
   // Arrows or W A S D move, E or Enter presses, Q closes or goes back.
-  $effect(() => installKeyNav({ wasd: true, onQuit: () => { if (location.pathname !== '/') void goto('/'); } }));
+  $effect(() => keyboardActions([
+    ['C', 'Session controls'],
+    ['F', 'Find workspace / fullscreen in session controls'],
+    ['Y', 'Extend session'],
+    ['R', 'Retry failed workspace']
+  ]));
+  $effect(() => installKeyNav({ wasd: true, when: () => !document.activeElement?.closest('iframe, [data-nav=off], .xterm, .cm-editor'), onQuit: () => { if (location.pathname !== '/') void goto('/'); } }));
 
   // Pages rise in softly instead of popping (kit motion helper).
   onNavigate(pageTransition);

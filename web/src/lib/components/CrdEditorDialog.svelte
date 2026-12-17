@@ -10,7 +10,7 @@
     Select,
     Textarea
   } from '@aelytud/kronos-ui';
-  import { ketoApi } from '../api/keto.js';
+  import { DESKTOP_IMAGE, desktopContainer, ketoApi } from '../api/keto.js';
   import { errorMessage } from '@aelytud/kronos-ui';
   import type { CrdEntryDto, CrdKindParam } from '../types/keto.js';
 
@@ -38,8 +38,8 @@
     description: '',
     icon: 'mdi:desktop-classic',
     tagsCsv: '',
-    image: 'lscr.io/linuxserver/webtop:debian-xfce',
-    shmSize: '1Gi',
+    image: DESKTOP_IMAGE,
+    shmSize: '2Gi',
     persistenceMode: 'ephemeral' as 'ephemeral' | 'persistent',
     persistenceSize: '10Gi',
     mountPath: '/config',
@@ -125,8 +125,8 @@
         description: asString(spec.description, ''),
         icon: currentEntry ? asString(spec.icon, '') : 'mdi:desktop-classic',
         tagsCsv: asStringList(spec.tags).join(', '),
-        image: asString(container.image, 'lscr.io/linuxserver/webtop:debian-xfce'),
-        shmSize: asString(container.shmSize, '1Gi'),
+        image: asString(container.image, DESKTOP_IMAGE),
+        shmSize: asString(container.shmSize, '2Gi'),
         persistenceMode:
           asString(persistence.mode, 'ephemeral') === 'persistent' ? 'persistent' : 'ephemeral',
         persistenceSize: asString(persistence.size, '10Gi'),
@@ -185,7 +185,7 @@
     }
   }
 
-  function buildCrdObject(): Record<string, unknown> {
+  function buildCrdObject(desktop?: Awaited<ReturnType<typeof desktopContainer>>): Record<string, unknown> {
     const base = entry
       ? (JSON.parse(JSON.stringify(entry.object)) as Record<string, unknown>)
       : {};
@@ -229,7 +229,7 @@
             image: tpl.image.trim(),
             shmSize: tpl.shmSize.trim() || '1Gi'
           };
-          if (!entry && tpl.image.trim().includes('linuxserver/')) {
+          if (!entry && (tpl.image.trim().includes('linuxserver/') || tpl.image.trim() === DESKTOP_IMAGE)) {
             if (!baseContainer.security) {
               container.security = {
                 preset: 's6-desktop',
@@ -245,7 +245,7 @@
               ];
             }
           }
-          return container;
+          return desktop ? { ...desktop, shmSize: container.shmSize } : container;
         })(),
         selkies: {
           ...asRecord(baseSpec.selkies),
@@ -399,7 +399,9 @@
     saving = true;
     error = null;
     try {
-      const payload = mode === 'yaml' ? { yaml: yamlText } : { object: buildCrdObject() };
+      const desktop = !entry && mode !== 'yaml' && kind === 'templates' && tpl.image.trim() === DESKTOP_IMAGE
+        ? await desktopContainer() : undefined;
+      const payload = mode === 'yaml' ? { yaml: yamlText } : { object: buildCrdObject(desktop) };
       if (entry) {
         await ketoApi.adminUpdateCrd(kind, entry.name, payload);
       } else {

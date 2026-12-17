@@ -66,7 +66,7 @@ const derivedItems = $derived.by<NotificationItem[]>(() => {
       });
     }
 
-    if (ws.status.phase === 'Ready' && ws.status.idleShutdownAt) {
+    if (ws.status.phase === 'Ready' && !ws.status.activeConnections && ws.status.idleShutdownAt) {
       const remSecs = Math.floor((Date.parse(ws.status.idleShutdownAt) - now) / 1000);
       if (Number.isFinite(remSecs) && remSecs > 0 && remSecs <= ws.idleWarningBeforeSecs) {
         const id = `ws-idle:${ws.name}:${ws.status.idleShutdownAt}`;

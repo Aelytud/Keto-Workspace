@@ -49,6 +49,7 @@ export interface WorkspaceTemplateSpec {
   container: {
     image: string;
     imagePullPolicy: string;
+    imagePullSecrets?: string[];
     shmSize: string;
   };
   selkies: {

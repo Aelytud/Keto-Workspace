@@ -17,7 +17,7 @@ function template(name: string, displayName: string, category: string, icon: str
       icon,
       tags: opts.tags,
       sortOrder: 0,
-      container: { image: `ghcr.io/aelytud/keto-${name}:latest`, imagePullPolicy: 'IfNotPresent', shmSize: '1Gi' },
+      container: { image: name === 'keto-desktop' ? 'ghcr.io/aelytud/keto-desktop:latest' : `ghcr.io/aelytud/keto-${name}:latest`, imagePullPolicy: 'IfNotPresent', shmSize: '1Gi' },
       selkies: { port: 8080, tokenMode: true, webrtcEnabled: true, defaultCodec: 'h264', multiMonitor: false },
       persistence: { mode: opts.persistent ? 'persistent' : 'ephemeral', size: '30Gi', mountPath: '/home/user', allowUserReset: true },
       resources: { requests: { cpu: '1', memory: '2Gi' }, limits: { cpu, memory: mem }, ...(opts.gpu ? { gpu: { resourceName: 'nvidia.com/gpu', count: 1 } } : {}) },
@@ -30,7 +30,7 @@ function template(name: string, displayName: string, category: string, icon: str
 }
 
 const templates = [
-  template('ubuntu-desktop', 'Ubuntu Desktop', 'Desktop', 'monitor', '4', '8Gi', { persistent: true, description: 'A full KDE desktop with Firefox, LibreOffice and VS Code.', tags: ['kde', 'office'] }),
+  template('keto-desktop', 'Linux Desktop', 'Desktop', 'monitor', '4', '8Gi', { persistent: true, description: 'A Debian XFCE desktop with Firefox, LibreOffice and Geany.', tags: ['xfce', 'office'] }),
   template('steam', 'Steam Gaming', 'Gaming', 'gamepad', '8', '16Gi', { gpu: true, persistent: true, description: 'Steam Big Picture on a GPU node, streamed with low latency.', tags: ['gpu', 'games'] }),
   template('browser', 'Private Browser', 'Tools', 'globe', '2', '3Gi', { description: 'A throw-away Firefox that forgets everything when it stops.', tags: ['ephemeral'] }),
   template('dev', 'Dev Box', 'Development', 'code', '6', '12Gi', { persistent: true, description: 'VS Code, Docker-in-Docker and the usual toolchains.', tags: ['code'] })
@@ -39,7 +39,7 @@ const templates = [
 type Phase = 'Pending' | 'PullingImage' | 'Starting' | 'Ready' | 'Stopping' | 'Stopped' | 'Failed';
 interface Ws { name: string; templateRef: string; desired: 'Running' | 'Stopped'; phase: Phase; startedAt?: string }
 const workspaces: Ws[] = [
-  { name: 'alex-ubuntu-desktop', templateRef: 'ubuntu-desktop', desired: 'Running', phase: 'Ready', startedAt: iso(42 * MIN) },
+  { name: 'alex-keto-desktop', templateRef: 'keto-desktop', desired: 'Running', phase: 'Ready', startedAt: iso(42 * MIN) },
   { name: 'alex-steam', templateRef: 'steam', desired: 'Stopped', phase: 'Stopped' }
 ];
 

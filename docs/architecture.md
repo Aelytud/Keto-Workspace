@@ -92,7 +92,7 @@ spec:
   sortOrder: 10
 
   container:
-    image: "lscr.io/linuxserver/webtop:debian-xfce"
+    image: "ghcr.io/aelytud/keto-desktop:latest"
     imagePullPolicy: IfNotPresent
     shmSize: "1Gi" # mounted as a memory-backed emptyDir at /dev/shm
     env:

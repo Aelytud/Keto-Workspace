@@ -421,6 +421,14 @@ mod tests {
         let eval_idle = evaluate_timeouts(&ws, &tpl, WorkspacePhase::Ready, now, 30);
         assert!(eval_idle.should_stop);
 
+        // A new run must never inherit an expired activity timestamp from the old pod.
+        ws.status = Some(WorkspaceStatus {
+            started_at: Some(now),
+            last_activity_at: Some(now - Duration::hours(6)),
+            ..Default::default()
+        });
+        assert!(!evaluate_timeouts(&ws, &tpl, WorkspacePhase::Ready, now, 30).should_stop);
+
         // Startup timeout marks Failed when never ready, but does NOT fire after ready_at is set
         ws.status = Some(WorkspaceStatus {
             phase: WorkspacePhase::PullingImage,

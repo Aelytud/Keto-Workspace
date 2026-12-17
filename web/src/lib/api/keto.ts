@@ -58,3 +58,23 @@ export const ketoApi = {
   adminDeleteCrd: (kind: CrdKindParam, name: string) =>
     api.delete<void>(`/admin/crds/${kind}/${encodeURIComponent(name)}`)
 };
+
+export const DESKTOP_IMAGE = 'ghcr.io/aelytud/keto-desktop:latest';
+
+// Follow the deployed chart's image tag, registry and pull secrets when creating another desktop.
+export async function desktopContainer() {
+  const catalog = await ketoApi.getTemplates();
+  const base = catalog.find(t => t.name === 'keto-desktop')?.spec.container;
+  return {
+    image: base?.image ?? DESKTOP_IMAGE,
+    imagePullPolicy: base?.imagePullPolicy ?? 'Always',
+    imagePullSecrets: base?.imagePullSecrets ?? [],
+    shmSize: base?.shmSize ?? '2Gi',
+    env: [{ name: 'PUID', value: '1000' }, { name: 'PGID', value: '1000' }, { name: 'TZ', value: 'UTC' }],
+    security: {
+      preset: 's6-desktop',
+      allowPrivilegeEscalation: false,
+      addCapabilities: ['CHOWN', 'SETUID', 'SETGID', 'DAC_OVERRIDE', 'FOWNER', 'KILL']
+    }
+  };
+}

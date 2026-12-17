@@ -674,7 +674,7 @@ pub async fn extend_workspace(
     if ws.spec.desired_state == DesiredState::Stopped
         || matches!(
             phase,
-            Some(WorkspacePhase::Stopped | WorkspacePhase::Failed)
+            Some(WorkspacePhase::Stopping | WorkspacePhase::Stopped | WorkspacePhase::Failed)
         )
     {
         return Err(ApiError::conflict(
@@ -689,10 +689,9 @@ pub async fn extend_workspace(
 
     let now = Utc::now();
     let new_deadline = now + idle_dur;
-    let nonce = Uuid::new_v4().to_string();
     let updated = state
         .store
-        .extend_workspace(&id, nonce, now, new_deadline)
+        .extend_workspace(&id, ws.metadata.resource_version.clone(), now, new_deadline)
         .await?;
     let owner_tok = ensure_owner_selkies_token(&state, &updated, tpl.as_ref(), false).await;
 

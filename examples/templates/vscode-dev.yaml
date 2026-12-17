@@ -4,15 +4,15 @@ metadata:
   name: vscode-dev
   namespace: keto-system
 spec:
-  displayName: "VS Code Workstation"
-  description: "Persistent Linux development workstation with IDE, Git, and terminal tooling"
+  displayName: "Development Workstation"
+  description: "Persistent Linux development workstation with Geany, Git, and terminal tooling"
   category: "Development"
-  icon: "mdi:microsoft-visual-studio-code"
-  tags: ["ide", "vscode", "dev", "persistent"]
+  icon: "mdi:code-braces"
+  tags: ["ide", "geany", "dev", "persistent"]
   sortOrder: 30
   container:
-    image: "ghcr.io/linuxserver/webtop:ubuntu-xfce"
-    imagePullPolicy: IfNotPresent
+    image: "ghcr.io/aelytud/keto-desktop:latest"
+    imagePullPolicy: Always
     shmSize: "2Gi"
     env:
       - name: PUID

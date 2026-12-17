@@ -31,7 +31,7 @@
   let frameEl = $state<HTMLIFrameElement | null>(null);
 
   const isReady = $derived(
-    !stream.deleted && !stream.fatalError && stream.workspace?.status.phase === 'Ready'
+    !stream.deleted && !stream.fatalError && stream.workspace?.spec.desiredState === 'Running' && stream.workspace.status.phase === 'Ready'
   );
 
   const canRetryInOverlay = $derived(
@@ -57,11 +57,16 @@
   }
 
   async function handleExtend(): Promise<void> {
-    if (!stream.workspace) return;
+    if (!stream.workspace || extending || stopping) return;
     extending = true;
     actionError = null;
     try {
-      stream.setWorkspace(await ketoApi.extendWorkspace(stream.workspace.name));
+      const updated = await ketoApi.extendWorkspace(stream.workspace.name);
+      // Keep the established stream URL and live phase when an HTTP reply races an SSE update.
+      const live = stream.workspace;
+      if (live?.name === updated.name && live.status.startedAt === updated.status.startedAt && live.status.phase === 'Ready' && live.spec.desiredState === 'Running') {
+        stream.setWorkspace({ ...live, status: { ...live.status, idleShutdownAt: updated.status.idleShutdownAt } });
+      }
     } catch (err) {
       actionError = errorMessage(err);
     } finally {

@@ -67,12 +67,12 @@ defaultTemplates:
   items:
     keto-desktop:
       displayName: Linux Desktop
-      description: A full Debian desktop with a browser, terminal and files. Your home folder stays between sessions.
+      description: Debian with Chromium, Firefox, LibreOffice, Geany, Inkscape and VLC. Your home folder stays between sessions.
       category: Desktop
       icon: mdi:desktop-classic
       tags: [linux, debian, persistent]
       sortOrder: 10
-      image: keto-desktop
+      image: &desktopImage keto-desktop
       shmSize: 2Gi
       multiMonitor: true
       persistentSize: 20Gi
@@ -87,7 +87,7 @@ defaultTemplates:
       icon: mdi:desktop-classic
       tags: [linux, debian, disposable]
       sortOrder: 11
-      image: keto-desktop
+      image: *desktopImage
       shmSize: 2Gi
       multiMonitor: true
       requests: { cpu: 500m, memory: 1Gi }

@@ -10,9 +10,9 @@
   <property name="color-use-theme" type="bool" value="false"/>
   <property name="color-foreground" type="string" value="#d7d9df"/>
   <property name="color-background" type="string" value="#0e0f12"/>
-  <property name="color-cursor" type="string" value="#f39a3b"/>
+  <property name="color-cursor" type="string" value="#e4e5eb"/>
   <property name="color-cursor-use-default" type="bool" value="false"/>
   <property name="color-bold-is-bright" type="bool" value="true"/>
   <property name="color-palette" type="string" value="#1b1d22;#e5676d;#8cc07a;#e8b25c;#6fa8e8;#c48ce0;#5cc2c2;#c9ccd3;#4a4e58;#f2858a;#a7d694;#f3c97c;#8fbff2;#d6a6ef;#7fd6d6;#f1f2f5"/>
-  <property name="tab-activity-color" type="string" value="#f39a3b"/>
+  <property name="tab-activity-color" type="string" value="#e4e5eb"/>
 </channel>

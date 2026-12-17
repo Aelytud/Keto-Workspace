@@ -66,7 +66,7 @@ pub trait ControlPlaneStore: Send + Sync {
     async fn extend_workspace(
         &self,
         name: &str,
-        extend_nonce: String,
+        resource_version: Option<String>,
         last_activity_at: chrono::DateTime<chrono::Utc>,
         idle_shutdown_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<Workspace, StoreError>;
@@ -280,18 +280,13 @@ impl ControlPlaneStore for KubeControlPlaneStore {
     async fn extend_workspace(
         &self,
         name: &str,
-        extend_nonce: String,
+        resource_version: Option<String>,
         last_activity_at: chrono::DateTime<chrono::Utc>,
         idle_shutdown_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<Workspace, StoreError> {
-        let spec_patch = serde_json::json!({
-            "spec": { "extendNonce": extend_nonce }
-        });
-        self.workspaces()
-            .patch(name, &PatchParams::default(), &Patch::Merge(&spec_patch))
-            .await?;
-
+        // One conditional status write. A simultaneous stop invalidates this snapshot.
         let status_patch = serde_json::json!({
+            "metadata": { "resourceVersion": resource_version },
             "status": {
                 "lastActivityAt": last_activity_at,
                 "idleShutdownAt": idle_shutdown_at,
@@ -333,6 +328,9 @@ impl ControlPlaneStore for KubeControlPlaneStore {
                 "podName": null,
                 "serviceName": null,
                 "secretName": null,
+                "lastActivityAt": null,
+                "proxyConnections": null,
+                "activeConnections": 0,
                 "idleShutdownAt": null
             }
         });
@@ -697,7 +695,7 @@ impl ControlPlaneStore for InMemoryControlPlaneStore {
     async fn extend_workspace(
         &self,
         name: &str,
-        extend_nonce: String,
+        resource_version: Option<String>,
         last_activity_at: chrono::DateTime<chrono::Utc>,
         idle_shutdown_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<Workspace, StoreError> {
@@ -706,7 +704,13 @@ impl ControlPlaneStore for InMemoryControlPlaneStore {
             .workspaces
             .get_mut(name)
             .ok_or_else(|| StoreError::NotFound(name.into()))?;
-        ws.spec.extend_nonce = Some(extend_nonce);
+        if ws.metadata.resource_version != resource_version
+            || ws.spec.desired_state == DesiredState::Stopped
+        {
+            return Err(StoreError::Internal(
+                "Workspace changed during extension".into(),
+            ));
+        }
         let status = ws.status.get_or_insert_with(Default::default);
         status.last_activity_at = Some(last_activity_at);
         status.idle_shutdown_at = Some(idle_shutdown_at);
@@ -752,6 +756,9 @@ impl ControlPlaneStore for InMemoryControlPlaneStore {
         status.pod_name = None;
         status.service_name = None;
         status.secret_name = None;
+        status.last_activity_at = None;
+        status.proxy_connections.clear();
+        status.active_connections = 0;
         status.idle_shutdown_at = None;
         let cloned = ws.clone();
         let _ = self.events_tx.send(WorkspaceUpdateEvent {

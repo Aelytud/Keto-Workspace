@@ -378,7 +378,7 @@ pub fn evaluate_timeouts(
     // No active connections: compute idle deadline from lastActivityAt, startedAt, or now.
     let anchor = status
         .and_then(|s| s.last_activity_at)
-        .or_else(|| status.and_then(|s| s.started_at))
+        .max(status.and_then(|s| s.started_at))
         .unwrap_or(now);
 
     let computed_deadline = anchor + idle_timeout;
