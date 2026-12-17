@@ -6,7 +6,7 @@
    *   /machines/new                 – pick a starting point
    *   /machines/new?start=firefox   – name, size, who can use it
    *   /machines/new?created=<name>  – done, with the way to start it
-   * The YAML editor in Admin stays for everything this page does not cover.
+   * The YAML editor in Templates stays for everything this page does not cover.
    */
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -15,14 +15,18 @@
     Button,
     Callout,
     Checkbox,
+    ChoiceGrid,
     Icon,
     Input,
+    SectionDisclosure,
     Select,
     Steps,
     TagInput,
     Textarea,
     errorMessage,
-    matchBrandIcon
+    matchBrandIcon,
+    type ChoiceItem,
+    type RailIconName
   } from '@aelytud/kronos-ui';
   import { DESKTOP_IMAGE, desktopContainer, ketoApi } from '$lib/api/keto.js';
   import { session } from '$lib/state/session.svelte.js';
@@ -56,9 +60,29 @@
   const canCreate = $derived(session.isAdmin || session.can('templates.manage'));
 
   // --- 1. Start -------------------------------------------------------------------------------
-  let chosen = $state<string | null>(null);
+  let chosen = $state('');
   const chosenStart = $derived(STARTS.find((s) => s.id === chosen) ?? null);
   const logoOf = (s: Start) => (s.brand ? matchBrandIcon({ name: s.brand }) : null);
+
+  function startIcon(s: Start): RailIconName {
+    const k = `${s.category} ${s.id}`.toLowerCase();
+    if (k.includes('browser')) return 'globe';
+    if (k.includes('office')) return 'file-text';
+    if (k.includes('creative')) return 'image';
+    if (s.id === 'custom') return 'box';
+    return 'monitor';
+  }
+
+  const startChoices = $derived<ChoiceItem[]>(
+    STARTS.map((s) => ({
+      id: s.id,
+      title: s.name,
+      description: s.blurb,
+      category: s.category,
+      icon: startIcon(s),
+      badge: s.keepFiles ? 'Persistent' : 'Ephemeral'
+    }))
+  );
 
   function begin(s: Start): void {
     void goto(`/machines/new?start=${encodeURIComponent(s.id)}`);
@@ -87,6 +111,7 @@
   let gpu = $state(false);
   let idleTimeout = $state('30m');
   let maxDuration = $state('12h');
+  let advancedOpen = $state(false);
   let submitting = $state(false);
   let submitError = $state<string | null>(null);
 
@@ -174,10 +199,10 @@
   const createdLabel = $derived(page.url.searchParams.get('label') ?? createdParam ?? '');
 </script>
 
-{#snippet mark(s: Start, box = 40)}
+{#snippet mark(s: Start)}
   {@const logo = logoOf(s)}
-  <span class="nm-mark" style:width="{box}px" style:height="{box}px" aria-hidden="true">
-    {#if logo}<BrandMark icon={logo} size={Math.round(box * 0.55)} />{:else}<Icon name={s.id === 'custom' ? 'box' : 'monitor'} size={Math.round(box * 0.45)} />{/if}
+  <span class="nm-mark" aria-hidden="true">
+    {#if logo}<BrandMark icon={logo} size={26} />{:else}<Icon name={s.id === 'custom' ? 'box' : 'monitor'} size={22} />{/if}
   </span>
 {/snippet}
 
@@ -197,15 +222,7 @@
           <h1 id="nm-title" class="u-flow-title">Add a machine</h1>
           <p class="u-flow-lede">A machine is something people can start from Keto and use in their browser. Pick what it runs; you choose name, size and who may use it next.</p>
         </header>
-        <div class="nm-grid" role="group" aria-label="Start from">
-          {#each STARTS as s (s.id)}
-            <button type="button" aria-pressed={chosen === s.id} class="nm-opt" class:is-on={chosen === s.id} onclick={() => (chosen = s.id)} ondblclick={() => begin(s)}>
-              {@render mark(s)}
-              <span class="nm-opt-text"><strong>{s.name}</strong><span>{s.blurb}</span></span>
-              <span class="nm-radio" aria-hidden="true"></span>
-            </button>
-          {/each}
-        </div>
+        <ChoiceGrid items={startChoices} bind:value={chosen} columns={2} />
         <footer class="u-flow-foot">
           <a class="u-flow-link" href="/">Cancel</a>
           <span class="u-flow-foot-spacer"></span>
@@ -222,10 +239,10 @@
         <form class="u-flow-card" onsubmit={create} novalidate aria-labelledby="nm-title">
           <header class="u-flow-head">
             <h1 id="nm-title" class="u-flow-title">Set up the machine</h1>
-            <p class="u-flow-lede">Everything here can be changed later in Admin.</p>
+            <p class="u-flow-lede">Everything here can be changed later in Templates.</p>
           </header>
 
-          <div class="nm-picked">{@render mark(start, 48)}<div><strong>{start.name}</strong><span>{start.blurb}</span></div></div>
+          <div class="nm-picked">{@render mark(start)}<div><strong>{start.name}</strong><span>{start.blurb}</span></div></div>
 
           <section class="nm-sec">
             <Input bind:value={displayName} label="Name" placeholder="Firefox for school" oninput={() => (nameTouched = true)} error={(nameTouched && nameProblem) || undefined} />
@@ -257,8 +274,12 @@
             <TagInput bind:value={groups} label="Groups" placeholder="Add an Authentik group…" hint={groups.length ? 'Only members of these groups see it.' : 'Leave empty and everyone who may start machines sees it.'} />
           </section>
 
-          <details class="nm-more">
-            <summary><Icon name="chevron-right" size={14} /> Limits and hardware <span class="u-muted">(advanced)</span></summary>
+          <SectionDisclosure
+            title="Limits and hardware"
+            description="Advanced container image, GPU allocation, and session timeouts."
+            summary={[gpu ? 'GPU' : 'CPU only', `Idle ${idleTimeout}`, `Max ${maxDuration}`]}
+            bind:open={advancedOpen}
+          >
             <div class="nm-more-body">
               {#if start.id !== 'custom'}<Input bind:value={image} label="Container image" mono error={(nameTouched && imageProblem) || undefined} />{/if}
               <Checkbox bind:checked={gpu} label="Give it a GPU" description="Needs an NVIDIA node in the cluster." />
@@ -267,7 +288,7 @@
                 <Input bind:value={maxDuration} label="Longest session" mono hint="e.g. 12h" />
               </div>
             </div>
-          </details>
+          </SectionDisclosure>
 
           {#if submitError}<Callout tone="danger" word="Not added">{submitError}</Callout>{/if}
 
@@ -295,34 +316,16 @@
 </div>
 
 <style>
-  .nm-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
-  .nm-opt { display: flex; align-items: center; gap: var(--space-3); min-width: 0; padding: 10px 12px; border: 0; border-radius: var(--radius-md); background: var(--bg-000); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); font: inherit; text-align: left; cursor: pointer; transition: box-shadow 120ms ease, background-color 120ms ease; }
-  .nm-opt:hover { background: var(--bg-200); }
-  .nm-opt.is-on { box-shadow: inset 0 0 0 2px var(--ink); }
-  .nm-opt:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-  .nm-opt-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
-  .nm-opt-text strong { font-weight: 500; }
-  .nm-opt-text span { font-size: 12px; line-height: 16px; color: var(--ink-muted); }
-  .nm-radio { width: 16px; height: 16px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--line-strong); }
-  .nm-opt.is-on .nm-radio { box-shadow: inset 0 0 0 5px var(--ink); }
-  .nm-mark { display: grid; place-items: center; flex: none; border-radius: 10px; background: var(--bg-100); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink-muted); }
-
+  .nm-mark { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: 10px; background: var(--bg-100); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink-muted); }
   .nm-picked { display: flex; align-items: center; gap: var(--space-3); }
   .nm-picked div { display: flex; flex-direction: column; min-width: 0; }
   .nm-picked span { font-size: 13px; color: var(--ink-muted); }
   .nm-sec { display: flex; flex-direction: column; gap: var(--space-3); }
   .nm-sec h2 { margin: 0; font-size: 15px; font-weight: 600; }
-  .nm-preview, .nm-note { margin: -4px 0 0; font-size: 13px; color: var(--ink-muted); }
+  .nm-preview, .nm-note { margin: calc(var(--space-1) * -1) 0 0; font-size: 13px; color: var(--ink-muted); }
   .nm-preview strong { font-weight: 500; color: var(--ink); }
   .nm-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
-  .nm-more { border-top: 1px solid var(--line); padding-top: var(--space-3); }
-  .nm-more summary { display: flex; align-items: center; gap: 8px; width: fit-content; font-size: 14px; font-weight: 500; cursor: pointer; list-style: none; border-radius: var(--radius-sm); }
-  .nm-more summary::-webkit-details-marker { display: none; }
-  .nm-more summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-  .nm-more summary :global(.u-icon) { transition: transform 150ms ease; color: var(--ink-muted); }
-  .nm-more[open] summary :global(.u-icon) { transform: rotate(90deg); }
-  .nm-more summary span { font-weight: 400; font-size: 13px; }
-  .nm-more-body { display: flex; flex-direction: column; gap: var(--space-3); padding-top: var(--space-4); }
+  .nm-more-body { display: flex; flex-direction: column; gap: var(--space-3); }
 
-  @media (max-width: 720px) { .nm-grid, .nm-2 { grid-template-columns: 1fr; } }
+  @media (max-width: 720px) { .nm-2 { grid-template-columns: 1fr; } }
 </style>

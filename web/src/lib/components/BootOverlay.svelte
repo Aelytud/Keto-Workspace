@@ -3,6 +3,7 @@
     AsciiLayer,
     Button,
     Callout,
+    SectionDisclosure,
     Status,
     Steps,
     Timeline,
@@ -49,6 +50,11 @@
   const isStopping = $derived(!isTerminal && workspace?.status.phase === 'Stopping');
   const isFailed = $derived(!isTerminal && workspace?.status.phase === 'Failed');
 
+  let eventsOpen = $state(false);
+  $effect(() => {
+    if (isFailed) eventsOpen = true;
+  });
+
   const failedMessage = $derived(
     workspace?.status.conditions.find((c) => c.status === 'False')?.message ||
       workspace?.status.conditions?.[0]?.message ||
@@ -79,7 +85,7 @@
     const ev = evs[evs.length - 1];
     if (!ev) return '';
     const m = /^Pulling image "([^"]+)"/.exec(ev.message);
-    if (m?.[1]) return `Downloading ${m[1].split("/").pop()}`;
+    if (m?.[1]) return `Downloading ${m[1].split('/').pop()}`;
     if (/^Successfully pulled image/.test(ev.message)) {
       const took = /in ([\d.]+m?s)/.exec(ev.message)?.[1];
       return took ? `Image ready after ${took}` : 'Image ready';
@@ -168,27 +174,30 @@
     {/if}
 
     {#if eventItems.length > 0}
-      <details class="boot-details" open={isFailed || undefined}>
-        <summary>What the cluster reports <span class="boot-count">{eventItems.length}</span></summary>
+      <SectionDisclosure
+        title="What the cluster reports"
+        summary={[`${eventItems.length} event${eventItems.length === 1 ? '' : 's'}`]}
+        bind:open={eventsOpen}
+      >
         <div class="boot-events">
           <Timeline dense items={eventItems} />
         </div>
-      </details>
+      </SectionDisclosure>
     {/if}
 
     <div class="boot-foot">
       {#if isTerminal}
-        <span class="u-muted" style:font-size="13px">Return to the launcher to open another session.</span>
+        <span class="u-type-small u-muted">Return to the launcher to open another session.</span>
       {:else if sseError}
         <Status tone="warning">{sseError}</Status>
       {:else if isStopping}
-        <span class="u-muted" style:font-size="13px">Stopping workspace…</span>
+        <span class="u-type-small u-muted">Stopping workspace…</span>
       {:else if isStopped}
-        <span class="u-muted" style:font-size="13px">Start it again to reconnect.</span>
+        <span class="u-type-small u-muted">Start it again to reconnect.</span>
       {:else if isFailed}
-        <span class="u-muted" style:font-size="13px">Retry starting or check the events above.</span>
+        <span class="u-type-small u-muted">Retry starting or check the events above.</span>
       {:else}
-        <span class="u-muted" style:font-size="13px">This usually takes under a minute.</span>
+        <span class="u-type-small u-muted">This usually takes under a minute.</span>
       {/if}
       <div class="boot-foot-actions">
         {#if (isStopped || isFailed) && onretry}
@@ -246,23 +255,16 @@
   }
 
   .boot-sub {
-    margin: 4px 0 0;
+    margin: var(--space-1) 0 0;
     font-family: var(--font-mono);
     font-size: 13px;
     color: var(--ink-muted);
   }
 
-  .boot-live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-muted); }
+  .boot-live { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 12px; color: var(--ink-muted); }
   .boot-live > span { width: 6px; height: 6px; border-radius: 50%; background: var(--success); animation: boot-breathe 2s ease-in-out infinite; }
   .boot-live.is-off > span { background: var(--warning); }
   @keyframes boot-breathe { 50% { opacity: 0.35; } }
-  .boot-details summary { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-muted); cursor: pointer; list-style: none; }
-  .boot-details summary::-webkit-details-marker { display: none; }
-  .boot-details summary::before { content: '›'; display: inline-block; transition: rotate 150ms ease; }
-  .boot-details[open] summary::before { rotate: 90deg; }
-  .boot-details summary:hover { color: var(--ink); }
-  .boot-count { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--ink-subtle); }
-  .boot-details .boot-events { margin-top: 10px; }
   @media (prefers-reduced-motion: reduce) { .boot-live > span { animation: none; } }
   .boot-events {
     max-height: 180px;

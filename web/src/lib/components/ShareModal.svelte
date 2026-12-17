@@ -2,6 +2,7 @@
   import {
     Button,
     Callout,
+    ConfirmDialog,
     CopyValue,
     Dialog,
     Input,
@@ -25,6 +26,8 @@
   let shares = $state<ShareDto[]>([]);
   let loading = $state(false);
   let creating = $state(false);
+  let revoking = $state(false);
+  let revokeTarget = $state<ShareDto | null>(null);
   let error = $state<string | null>(null);
 
   let role = $state<ShareRole>('Controller');
@@ -81,13 +84,19 @@
     }
   }
 
-  async function handleRevoke(shareId: string): Promise<void> {
+  async function confirmRevoke(): Promise<void> {
+    if (!revokeTarget) return;
+    const targetId = revokeTarget.grant.id;
+    revoking = true;
     error = null;
     try {
-      await ketoApi.revokeShare(workspaceId, shareId);
+      await ketoApi.revokeShare(workspaceId, targetId);
+      revokeTarget = null;
       await loadShares();
     } catch (err) {
       error = errorMessage(err);
+    } finally {
+      revoking = false;
     }
   }
 </script>
@@ -141,9 +150,9 @@
 
   <Section title="Active shares ({shares.length})">
     {#if loading}
-      <p class="u-muted" style:font-size="13px">Loading shares…</p>
+      <p class="u-type-small u-muted">Loading shares…</p>
     {:else if shares.length === 0}
-      <p class="u-muted" style:font-size="13px">No active share links.</p>
+      <p class="u-type-small u-muted">No active share links.</p>
     {:else}
       <div class="share-list">
         {#each shares as item (item.grant.id)}
@@ -160,7 +169,7 @@
                 variant="danger"
                 icon="trash"
                 label="Revoke share"
-                onclick={() => handleRevoke(item.grant.id)}
+                onclick={() => (revokeTarget = item)}
               />
             </div>
             <CopyValue value={resolvePortalUrl(item.portalUrl)} mono />
@@ -175,6 +184,17 @@
   {/snippet}
 </Dialog>
 
+<ConfirmDialog
+  open={revokeTarget !== null}
+  title="Revoke share link"
+  description="Anyone using share link {revokeTarget?.grant.id ?? ''} will immediately lose access to this session."
+  confirmLabel="Revoke link"
+  tone="danger"
+  loading={revoking}
+  onclose={() => (revokeTarget = null)}
+  onconfirm={confirmRevoke}
+/>
+
 <style>
   .share-list {
     display: flex;
@@ -185,7 +205,7 @@
   .share-row {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--space-2);
     padding: var(--space-3);
     border-radius: var(--radius-md);
     background: var(--bg-200);

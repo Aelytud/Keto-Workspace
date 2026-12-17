@@ -3,25 +3,33 @@
     Button,
     Callout,
     Checkbox,
-    Dialog,
+    CodeEditor,
+    Drawer,
     Input,
     NumberInput,
     Segmented,
     Select,
-    Textarea
+    Textarea,
+    errorMessage
   } from '@aelytud/kronos-ui';
   import { DESKTOP_IMAGE, desktopContainer, ketoApi } from '../api/keto.js';
-  import { errorMessage } from '@aelytud/kronos-ui';
   import type { CrdEntryDto, CrdKindParam } from '../types/keto.js';
 
   interface Props {
     open?: boolean;
     kind: CrdKindParam;
     entry: CrdEntryDto | null;
+    initialMode?: 'form' | 'yaml';
     onsaved?: () => void;
   }
 
-  let { open = $bindable(false), kind, entry, onsaved }: Props = $props();
+  let {
+    open = $bindable(false),
+    kind,
+    entry,
+    initialMode = 'form',
+    onsaved
+  }: Props = $props();
 
   let mode = $state<'form' | 'yaml'>('form');
   let yamlText = $state('');
@@ -185,7 +193,9 @@
     }
   }
 
-  function buildCrdObject(desktop?: Awaited<ReturnType<typeof desktopContainer>>): Record<string, unknown> {
+  function buildCrdObject(
+    desktop?: Awaited<ReturnType<typeof desktopContainer>>
+  ): Record<string, unknown> {
     const base = entry
       ? (JSON.parse(JSON.stringify(entry.object)) as Record<string, unknown>)
       : {};
@@ -229,7 +239,10 @@
             image: tpl.image.trim(),
             shmSize: tpl.shmSize.trim() || '1Gi'
           };
-          if (!entry && (tpl.image.trim().includes('linuxserver/') || tpl.image.trim() === DESKTOP_IMAGE)) {
+          if (
+            !entry &&
+            (tpl.image.trim().includes('linuxserver/') || tpl.image.trim() === DESKTOP_IMAGE)
+          ) {
             if (!baseContainer.security) {
               container.security = {
                 preset: 's6-desktop',
@@ -389,18 +402,20 @@
   $effect(() => {
     if (!open) return;
     error = null;
-    mode = 'form';
+    mode = initialMode;
     hydrateForms(entry, kind);
     yamlText = entry ? entry.rawYaml : `${serializeYamlValue(buildCrdObject())}\n`;
   });
 
   async function handleSave(): Promise<void> {
-    if (isGitOps) return;
+    if (isGitOps || saving) return;
     saving = true;
     error = null;
     try {
-      const desktop = !entry && mode !== 'yaml' && kind === 'templates' && tpl.image.trim() === DESKTOP_IMAGE
-        ? await desktopContainer() : undefined;
+      const desktop =
+        !entry && mode !== 'yaml' && kind === 'templates' && tpl.image.trim() === DESKTOP_IMAGE
+          ? await desktopContainer()
+          : undefined;
       const payload = mode === 'yaml' ? { yaml: yamlText } : { object: buildCrdObject(desktop) };
       if (entry) {
         await ketoApi.adminUpdateCrd(kind, entry.name, payload);
@@ -417,40 +432,48 @@
   }
 </script>
 
-<Dialog
+<Drawer
   bind:open
-  title={entry ? `${isGitOps ? 'View' : 'Edit'} ${entry.kind}: ${entry.name}` : (kind === 'templates' ? 'New machine' : kind === 'quotas' ? 'New quota' : 'New network policy')}
+  size="lg"
+  title={entry
+    ? `${isGitOps ? 'View' : 'Edit'} ${entry.kind}: ${entry.name}`
+    : kind === 'templates'
+      ? 'New template'
+      : kind === 'quotas'
+        ? 'New quota'
+        : 'New network policy'}
   description="Configure the resource visually or switch to raw Kubernetes YAML."
-  maxWidth="720px"
 >
-  <div class="flex items-center justify-between gap-2">
-    <Segmented
-      value={mode}
-      onchange={switchMode}
-      items={[
-        { value: 'form', label: 'Visual form' },
-        { value: 'yaml', label: 'YAML' }
-      ]}
-    />
-  </div>
+  <div class="crd-drawer-stack">
+    <div class="crd-mode-row">
+      <Segmented
+        value={mode}
+        onchange={switchMode}
+        items={[
+          { value: 'form', label: 'Visual form' },
+          { value: 'yaml', label: 'YAML' }
+        ]}
+      />
+    </div>
 
-  {#if isGitOps}
-    <Callout tone="warning" word="GitOps">
-      {entry?.gitops.reason || 'Managed by Flux/ArgoCD. Edit via your GitOps repository.'}
-    </Callout>
-  {/if}
+    {#if isGitOps}
+      <Callout tone="warning" word="GitOps">
+        {entry?.gitops.reason || 'Managed by Flux/ArgoCD. Edit via your GitOps repository.'}
+      </Callout>
+    {/if}
 
-  {#if error}
-    <Callout tone="danger" word="Error">{error}</Callout>
-  {/if}
+    {#if error}
+      <Callout tone="danger" word="Error">{error}</Callout>
+    {/if}
 
-  <div class="crd-scroll">
     {#if mode === 'yaml'}
-      <Textarea
+      <CodeEditor
         bind:value={yamlText}
-        rows={18}
-        mono
+        language="yaml"
+        label="Kubernetes resource YAML"
         readonly={isGitOps}
+        height="520px"
+        onsave={() => void handleSave()}
       />
     {:else if kind === 'templates'}
       <div class="space-y-4">
@@ -612,12 +635,19 @@
       </Button>
     {/if}
   {/snippet}
-</Dialog>
+</Drawer>
 
 <style>
-  .crd-scroll {
-    max-height: 62vh;
-    overflow-y: auto;
-    padding-right: 4px;
+  .crd-drawer-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+
+  .crd-mode-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
   }
 </style>

@@ -19,10 +19,10 @@
   import TemplateLogo, { kindIcon } from '$lib/components/TemplateLogo.svelte';
   import { ketoApi } from '$lib/api/keto.js';
   import { setWorkspaces } from '$lib/state/notifications.svelte.js';
+  import { defaultAdminHref } from '$lib/state/admin.js';
   import {
     canLaunchWorkspaces,
     canOpenAdmin as canOpenAdminSession,
-    canReadQuota,
     canReadTemplates,
     getQuota,
     refreshQuota,
@@ -328,8 +328,9 @@
   const showAdmin = $derived(canOpenAdmin || session.canViewAccess);
   let shareFor = $state<WorkspaceDto | null>(null);
   let shareOpen = $state(false);
+  const adminHref = $derived(defaultAdminHref());
   const accountMenu = $derived<MenuItem[]>([
-    ...(session.canViewAccess ? [{ label: 'Access & Groups', onSelect: () => void goto('/admin?tab=access') }] : []),
+    ...(session.canViewAccess ? [{ label: 'Access & Groups', onSelect: () => void goto('/access') }] : []),
     ...(session.user && session.user.method !== 'dev'
       ? [{ label: 'Sign out', onSelect: () => void session.logout() }]
       : [])
@@ -385,7 +386,7 @@
           <a class="kx-btn is-solid" href="/machines/new"><Icon name="plus" size={14} />New machine</a>
         {/if}
         {#if showAdmin}
-          <a class="kx-btn" href={canOpenAdmin ? '/admin' : '/admin?tab=access'}><Icon name="settings" size={14} />Admin</a>
+          <a class="kx-btn" href={adminHref}><Icon name="settings" size={14} />Admin</a>
         {/if}
         <AccountPanel placement="topbar" name={session.user?.displayName || session.user?.username || 'Signed in'}
           sub={session.user?.username} items={accountMenu} />
@@ -583,53 +584,52 @@
 {/if}
 
 <style>
-  .kx { position: fixed; inset: 0; padding: 6px; background: color-mix(in srgb, var(--bg-000) 72%, black); }
+  .kx { position: fixed; inset: 0; padding: var(--space-2); background: color-mix(in srgb, var(--bg-000) 72%, black); }
   :global([data-theme='light']) .kx { background: color-mix(in srgb, var(--bg-000) 94%, var(--ink)); }
   .kx-sheet { position: relative; isolation: isolate; display: flex; flex-direction: column; height: 100%; border-radius: 12px; background: var(--bg-000); box-shadow: 0 0 0 1px var(--line-strong); overflow: hidden; }
-  .kx-top { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; height: 52px; flex: none; padding: 0 14px 0 18px; }
-  .kx-brand { display: inline-flex; align-items: center; gap: 12px; color: var(--ink); font-size: 15px; line-height: 20px; font-weight: 600; text-decoration: none; }
+  .kx-top { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; height: 52px; flex: none; padding: 0 var(--space-4) 0 var(--space-5); }
+  .kx-brand { display: inline-flex; align-items: center; gap: var(--space-3); color: var(--ink); font-size: 15px; line-height: 20px; font-weight: 600; text-decoration: none; }
   .kx-brand img { border-radius: 6px; }
-  .kx-top-right { display: flex; align-items: center; gap: 6px; }
-  .kx-btn { display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 8px 0 10px; border: 0; border-radius: var(--radius-md); background: none; color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; }
-  .kx-btn { text-decoration: none; gap: 6px; padding: 0 10px; }
+  .kx-top-right { display: flex; align-items: center; gap: var(--space-2); }
+  .kx-btn { display: inline-flex; align-items: center; gap: var(--space-2); height: 34px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-md); background: none; color: var(--ink); font: inherit; font-size: 14px; text-decoration: none; cursor: pointer; }
   .kx-btn.is-solid { background: var(--ink); color: var(--bg-000); }
   .kx-btn.is-solid:hover { background: color-mix(in srgb, var(--ink) 85%, var(--bg-000)); }
   .kx-btn:hover { background: var(--bg-100); }
-  .kx-links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .kx-links { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
   .kx-btn:focus-visible, .kx-brand:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
   @media (max-width: 760px) {
     .kx-brand span, .kx-usage { display: none; }
-    .kx-btn { padding: 0 4px; }
+    .kx-btn { padding: 0 var(--space-1); }
   }
-  .kx-main { position: relative; z-index: 1; flex: 1; min-height: 0; overflow: auto; padding: 9vh 24px 24px; }
-  .kx-note { max-width: 980px; margin: 0 auto 24px; }
-  .kx-box { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 48px; max-width: 980px; margin: 0 auto; }
+  .kx-main { position: relative; z-index: 1; flex: 1; min-height: 0; overflow: auto; padding: 9vh var(--space-6) var(--space-6); }
+  .kx-note { max-width: 980px; margin: 0 auto var(--space-6); }
+  .kx-box { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--space-12); max-width: 980px; margin: 0 auto; }
 
-  .kx-input { width: 100%; height: 56px; padding: 0 4px; border: 0; border-bottom: 1px solid var(--line-strong); background: none; color: var(--ink); font: inherit; font-size: 24px; letter-spacing: -0.01em; }
+  .kx-input { width: 100%; height: 56px; padding: 0 var(--space-1); border: 0; border-bottom: 1px solid var(--line-strong); background: none; color: var(--ink); font: inherit; font-size: 24px; letter-spacing: -0.01em; }
   .kx-input:focus { outline: none; border-bottom-color: var(--ink); }
   .kx-input::placeholder { color: var(--ink-subtle); }
-  .kx-list { list-style: none; margin: 12px 0 0; padding: 0; }
-  .kx-sec { padding: 14px 8px 6px; font-size: 14px; color: var(--ink-muted); }
+  .kx-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; }
+  .kx-sec { padding: var(--space-3) var(--space-2) var(--space-2); font-size: 14px; color: var(--ink-muted); }
   @keyframes kxspin { to { transform: rotate(360deg); } }
-  .kx-empty { padding: 24px 8px; color: var(--ink-muted); font-size: 14px; }
+  .kx-empty { padding: var(--space-6) var(--space-2); color: var(--ink-muted); font-size: 14px; }
 
-  .kx-detail { position: sticky; top: 0; align-self: start; display: flex; flex-direction: column; gap: 14px; padding-top: 72px; }
+  .kx-detail { position: sticky; top: 0; align-self: start; display: flex; flex-direction: column; gap: var(--space-3); padding-top: calc(var(--space-12) + var(--space-6)); }
   .kx-detail h2 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
   .kx-preview-boot { position: relative; isolation: isolate; overflow: hidden; border-radius: 8px; box-shadow: 0 0 0 1px var(--line-strong); }
   .kx-preview-bg { position: absolute; inset: 0; z-index: -1; -webkit-mask-image: radial-gradient(ellipse 70% 80% at 50% 50%, transparent 20%, black 90%); mask-image: radial-gradient(ellipse 70% 80% at 50% 50%, transparent 20%, black 90%); }
   .kx-preview-boot[data-state='error'] .kx-preview-bg { --ascii-ink: var(--danger); }
   .kx-ground { position: absolute; inset: auto 0 0; height: 68%; z-index: 0; pointer-events: none; -webkit-mask-image: linear-gradient(to top, black 0%, black 15%, transparent 100%); mask-image: linear-gradient(to top, black 0%, black 15%, transparent 100%); }
-  .kx-preview-boot { display: grid; place-items: center; align-content: center; gap: 10px; width: 340px; height: 191px; background: var(--bg-100); color: var(--ink-muted); font-size: 13px; }
+  .kx-preview-boot { display: grid; place-items: center; align-content: center; gap: var(--space-3); width: 340px; height: 191px; background: var(--bg-100); color: var(--ink-muted); font-size: 13px; }
   .kx-hero { display: flex; }
-  .kx-desc { margin: -6px 0 0; color: var(--ink-muted); font-size: 14px; }
+  .kx-desc { margin: calc(var(--space-1) * -1) 0 0; color: var(--ink-muted); font-size: 14px; }
   .kx-bad { margin: 0; color: var(--danger); font-size: 14px; }
   .kx-hint { margin: 0; color: var(--ink-muted); font-size: 13px; }
-  .kx-actions { display: flex; gap: 6px; }
+  .kx-actions { display: flex; gap: var(--space-2); }
   .kx-more { padding: 0; border: 0; background: none; font: inherit; font-size: 14px; color: var(--ink-muted); text-decoration: none; cursor: pointer; }
   .kx-more:hover { color: var(--ink); text-decoration: underline; }
 
-  .kx-usage { margin-right: 10px; font-size: 13px; color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .kx-usage { margin-right: var(--space-3); font-size: 13px; color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
   @media (max-width: 900px) {
     .kx-box { grid-template-columns: 1fr; }

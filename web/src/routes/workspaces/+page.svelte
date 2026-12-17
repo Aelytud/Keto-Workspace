@@ -11,6 +11,7 @@
     KeyValue,
     LoadingBar,
     PageHeader,
+    PageLayout,
     Section,
     Segmented,
     SessionCard,
@@ -282,282 +283,284 @@
   <Status tone={phaseTone(r.status.phase)}>{r.status.phase}</Status>
 {/snippet}
 
-<div class="u-main-col">
-  <PageHeader
-    breadcrumbs={[{ label: 'Workspaces', href: '/' }, { label: 'My sessions' }]}
-    title="My sessions"
-    meta={headerMeta}
-  >
-    {#snippet actions()}
-      <Button icon="refresh" loading={loading} onclick={loadWorkspaces}>Refresh</Button>
-      <Button href="/" variant="primary" icon="plus" shortcut="c">Launch app</Button>
-    {/snippet}
-  </PageHeader>
+{#snippet wsInspector()}
+  {#if selectedWs}
+    <Inspector
+      title={selectedWs.template?.displayName || selectedWs.spec.templateRef}
+      subtitle="{selectedWs.name} · {selectedWs.status.nodeName || 'unscheduled'}"
+    >
+      {#snippet status()}
+        <Status tone={phaseTone(selectedWs.status.phase)}>{selectedWs.status.phase}</Status>
+      {/snippet}
 
-  {#if loading && workspaces.length > 0}
-    <LoadingBar />
-  {/if}
-
-  <div class="u-main-body">
-    {#if error}
-      <ErrorState title="Workspace request failed" description={error} onretry={loadWorkspaces} />
-    {/if}
-
-    <div class="u-toolbar">
-      <Input icon="search" placeholder="Filter workspaces" hotkey="/" bind:value={search} />
-      <Segmented
-        items={[
-          { value: 'cards', label: 'Cards' },
-          { value: 'table', label: 'Table' }
-        ]}
-        value={viewMode}
-        onchange={(v) => (viewMode = v === 'table' ? 'table' : 'cards')}
-      />
-      <span class="u-spacer"></span>
-      <span class="u-muted" style:font-size="13px">{filtered.length} shown</span>
-    </div>
-
-    {#if loading && workspaces.length === 0}
-      <Skeleton lines={5} />
-    {:else if filtered.length === 0}
-      <EmptyState
-        title="No running or saved workspaces yet."
-        description="Launch a desktop or browser environment from the catalog."
-      >
-        {#snippet action()}
-          <Button href="/" variant="primary" size="sm">Browse catalog</Button>
-        {/snippet}
-      </EmptyState>
-    {:else if viewMode === 'cards'}
-      <div class="k-session-grid">
-        {#each filtered as ws (ws.name)}
-          <SessionCard
-            name={ws.name}
-            detail={ws.template?.displayName || ws.spec.templateRef}
-            state={sessionState(ws.status.phase)}
-            icon={wsIcon(ws)}
-            hue={wsHue(ws.template?.displayName || ws.name)}
-            started={ws.status.startedAt ? new Date(ws.status.startedAt).getTime() : undefined}
-            facts={[
-              ...(ws.shareRole ? [`Shared (${ws.shareRole})`] : []),
-              ws.spec.ephemeral ? 'Ephemeral' : 'Persistent',
-              ws.status.nodeName || 'Scheduling',
-              `${ws.status.activeConnections} conn${ws.status.activeConnections === 1 ? '' : 's'}`
-            ]}
-            openLabel={ws.status.phase === 'Ready' ? 'Connect' : 'Open stream'}
-            onopen={() => void goto(workspaceHref(ws))}
+      {#snippet actions()}
+        {#if !isStoppedOrFailed(selectedWs)}
+          <Button
+            size="sm"
+            variant="secondary"
+            icon="external"
+            href={workspaceHref(selectedWs)}
           >
-            {#snippet actions()}
-              {#if !isStoppedOrFailed(ws)}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon="external"
-                  href={workspaceHref(ws)}
-                >
-                  Connect
-                </Button>
-                {#if ws.status.phase === 'Ready' && canControl(ws)}
-                  <Button
-                    size="sm"
-                    variant="warning"
-                    icon="clock"
-                    loading={busyId === ws.name}
-                    onclick={() => handleExtend(ws.name)}
-                  >
-                    Extend
-                  </Button>
-                {/if}
-                {#if canControl(ws)}
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    icon="power"
-                    loading={busyId === ws.name}
-                    onclick={() => handleStop(ws.name)}
-                  >
-                    Stop
-                  </Button>
-                {/if}
-              {:else}
-                {#if ws.status.phase === 'Failed'}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    icon="external"
-                    href={workspaceHref(ws)}
-                  >
-                    Events
-                  </Button>
-                {/if}
-                {#if canControl(ws)}
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon="power"
-                    loading={busyId === ws.name}
-                    onclick={() => handleResume(ws)}
-                  >
-                    {ws.status.phase === 'Failed' ? 'Retry' : 'Start'}
-                  </Button>
-                {/if}
-              {/if}
-              <Button
-                size="sm"
-                variant="ghost"
-                onclick={() => (selectedName = ws.name)}
-              >
-                Inspect
-              </Button>
-            {/snippet}
-          </SessionCard>
-        {/each}
-      </div>
-    {:else}
-      <Table
-        {columns}
-        rows={filtered as WsRow[]}
-        rowKey={(r) => r.name}
-        selected={selectedWs?.name ?? null}
-        onrowclick={(r) => (selectedName = r.name)}
-      >
-        {#snippet rowActions(r)}
-          {#if !isStoppedOrFailed(r)}
+            Connect
+          </Button>
+          {#if selectedWs.status.phase === 'Ready' && canControl(selectedWs)}
+            <Button
+              size="sm"
+              variant="warning"
+              icon="clock"
+              loading={busyId === selectedWs.name}
+              onclick={() => handleExtend(selectedWs.name)}
+            >
+              Extend
+            </Button>
+          {/if}
+          {#if canControl(selectedWs)}
+            <Button
+              size="sm"
+              variant="danger"
+              icon="power"
+              loading={busyId === selectedWs.name}
+              onclick={() => handleStop(selectedWs.name)}
+            >
+              Stop
+            </Button>
+          {/if}
+        {:else}
+          {#if selectedWs.status.phase === 'Failed'}
             <Button
               size="sm"
               variant="ghost"
               icon="external"
-              label="Connect"
-              href={workspaceHref(r)}
-            />
-          {:else if canControl(r)}
+              href={workspaceHref(selectedWs)}
+            >
+              Events
+            </Button>
+          {/if}
+          {#if canControl(selectedWs)}
             <Button
               size="sm"
-              variant="ghost"
+              variant="secondary"
               icon="power"
-              label={r.status.phase === 'Failed' ? 'Retry' : 'Start'}
-              loading={busyId === r.name}
-              onclick={() => handleResume(r)}
-            />
+              loading={busyId === selectedWs.name}
+              onclick={() => handleResume(selectedWs)}
+            >
+              {selectedWs.status.phase === 'Failed' ? 'Retry' : 'Start'}
+            </Button>
           {/if}
-        {/snippet}
-      </Table>
-    {/if}
-  </div>
-</div>
-
-{#if selectedWs}
-  <Inspector
-    title={selectedWs.template?.displayName || selectedWs.spec.templateRef}
-    subtitle="{selectedWs.name} · {selectedWs.status.nodeName || 'unscheduled'}"
-  >
-    {#snippet status()}
-      <Status tone={phaseTone(selectedWs.status.phase)}>{selectedWs.status.phase}</Status>
-    {/snippet}
-
-    {#snippet actions()}
-      {#if !isStoppedOrFailed(selectedWs)}
-        <Button
-          size="sm"
-          variant="secondary"
-          icon="external"
-          href={workspaceHref(selectedWs)}
-        >
-          Connect
-        </Button>
-        {#if selectedWs.status.phase === 'Ready' && canControl(selectedWs)}
+        {/if}
+        {#if selectedWs.resetAllowed && canControl(selectedWs)}
           <Button
             size="sm"
-            variant="warning"
-            icon="clock"
+            variant="ghost"
+            icon="refresh"
+            label="Reset PVC"
             loading={busyId === selectedWs.name}
-            onclick={() => handleExtend(selectedWs.name)}
-          >
-            Extend
-          </Button>
+            onclick={() => (resetTargetId = selectedWs.name)}
+          />
         {/if}
         {#if canControl(selectedWs)}
           <Button
             size="sm"
             variant="danger"
-            icon="power"
+            icon="trash"
+            label="Delete workspace"
             loading={busyId === selectedWs.name}
-            onclick={() => handleStop(selectedWs.name)}
-          >
-            Stop
-          </Button>
+            onclick={() => (deleteTargetId = selectedWs.name)}
+          />
         {/if}
-      {:else}
-        {#if selectedWs.status.phase === 'Failed'}
+      {/snippet}
+
+      <Section title="Details">
+        <KeyValue
+          items={[
+            { label: 'ID', value: selectedWs.name, mono: true, copy: true },
+            { label: 'Template', value: selectedWs.spec.templateRef, mono: true },
+            ...(selectedWs.shareRole
+              ? [
+                  { label: 'Owner', value: selectedWs.spec.owner.username },
+                  { label: 'Access', value: selectedWs.shareRole }
+                ]
+              : []),
+            { label: 'Mode', value: selectedWs.spec.ephemeral ? 'Ephemeral' : 'Persistent' },
+            { label: 'PVC', value: selectedWs.spec.pvcName || 'None', mono: true },
+            { label: 'Node', value: selectedWs.status.nodeName || 'Not placed yet', mono: true },
+            { label: 'Connections', value: selectedWs.status.activeConnections }
+          ]}
+        />
+      </Section>
+
+      {#if selectedTimeline.length > 0}
+        <Section title="Recent events">
+          <Timeline dense items={selectedTimeline} />
+        </Section>
+      {/if}
+    </Inspector>
+  {/if}
+{/snippet}
+
+<PageLayout inspector={selectedWs ? wsInspector : undefined}>
+  {#snippet header()}
+    <PageHeader
+      breadcrumbs={[{ label: 'Workspaces', href: '/' }, { label: 'My sessions' }]}
+      title="My sessions"
+      meta={headerMeta}
+    >
+      {#snippet actions()}
+        <Button icon="refresh" loading={loading} onclick={loadWorkspaces}>Refresh</Button>
+        <Button href="/" variant="primary" icon="plus" shortcut="c">Launch app</Button>
+      {/snippet}
+    </PageHeader>
+
+    {#if loading && workspaces.length > 0}
+      <LoadingBar />
+    {/if}
+  {/snippet}
+
+  {#if error}
+    <ErrorState title="Workspace request failed" description={error} onretry={loadWorkspaces} />
+  {/if}
+
+  <div class="u-toolbar">
+    <Input icon="search" placeholder="Filter workspaces" hotkey="/" bind:value={search} />
+    <Segmented
+      items={[
+        { value: 'cards', label: 'Cards' },
+        { value: 'table', label: 'Table' }
+      ]}
+      value={viewMode}
+      onchange={(v) => (viewMode = v === 'table' ? 'table' : 'cards')}
+    />
+    <span class="u-spacer"></span>
+    <span class="u-type-small u-muted">{filtered.length} shown</span>
+  </div>
+
+  {#if loading && workspaces.length === 0}
+    <Skeleton lines={5} />
+  {:else if filtered.length === 0}
+    <EmptyState
+      title="No running or saved workspaces yet."
+      description="Launch a desktop or browser environment from the catalog."
+    >
+      {#snippet action()}
+        <Button href="/" variant="primary" size="sm">Browse catalog</Button>
+      {/snippet}
+    </EmptyState>
+  {:else if viewMode === 'cards'}
+    <div class="k-session-grid">
+      {#each filtered as ws (ws.name)}
+        <SessionCard
+          name={ws.name}
+          detail={ws.template?.displayName || ws.spec.templateRef}
+          state={sessionState(ws.status.phase)}
+          icon={wsIcon(ws)}
+          hue={wsHue(ws.template?.displayName || ws.name)}
+          started={ws.status.startedAt ? new Date(ws.status.startedAt).getTime() : undefined}
+          facts={[
+            ...(ws.shareRole ? [`Shared (${ws.shareRole})`] : []),
+            ws.spec.ephemeral ? 'Ephemeral' : 'Persistent',
+            ws.status.nodeName || 'Scheduling',
+            `${ws.status.activeConnections} conn${ws.status.activeConnections === 1 ? '' : 's'}`
+          ]}
+          openLabel={ws.status.phase === 'Ready' ? 'Connect' : 'Open stream'}
+          onopen={() => void goto(workspaceHref(ws))}
+        >
+          {#snippet actions()}
+            {#if !isStoppedOrFailed(ws)}
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="external"
+                href={workspaceHref(ws)}
+              >
+                Connect
+              </Button>
+              {#if ws.status.phase === 'Ready' && canControl(ws)}
+                <Button
+                  size="sm"
+                  variant="warning"
+                  icon="clock"
+                  loading={busyId === ws.name}
+                  onclick={() => handleExtend(ws.name)}
+                >
+                  Extend
+                </Button>
+              {/if}
+              {#if canControl(ws)}
+                <Button
+                  size="sm"
+                  variant="danger"
+                  icon="power"
+                  loading={busyId === ws.name}
+                  onclick={() => handleStop(ws.name)}
+                >
+                  Stop
+                </Button>
+              {/if}
+            {:else}
+              {#if ws.status.phase === 'Failed'}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon="external"
+                  href={workspaceHref(ws)}
+                >
+                  Events
+                </Button>
+              {/if}
+              {#if canControl(ws)}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon="power"
+                  loading={busyId === ws.name}
+                  onclick={() => handleResume(ws)}
+                >
+                  {ws.status.phase === 'Failed' ? 'Retry' : 'Start'}
+                </Button>
+              {/if}
+            {/if}
+            <Button
+              size="sm"
+              variant="ghost"
+              onclick={() => (selectedName = ws.name)}
+            >
+              Inspect
+            </Button>
+          {/snippet}
+        </SessionCard>
+      {/each}
+    </div>
+  {:else}
+    <Table
+      {columns}
+      rows={filtered as WsRow[]}
+      rowKey={(r) => r.name}
+      selected={selectedWs?.name ?? null}
+      onrowclick={(r) => (selectedName = r.name)}
+    >
+      {#snippet rowActions(r)}
+        {#if !isStoppedOrFailed(r)}
           <Button
             size="sm"
             variant="ghost"
             icon="external"
-            href={workspaceHref(selectedWs)}
-          >
-            Events
-          </Button>
-        {/if}
-        {#if canControl(selectedWs)}
+            label="Connect"
+            href={workspaceHref(r)}
+          />
+        {:else if canControl(r)}
           <Button
             size="sm"
-            variant="secondary"
+            variant="ghost"
             icon="power"
-            loading={busyId === selectedWs.name}
-            onclick={() => handleResume(selectedWs)}
-          >
-            {selectedWs.status.phase === 'Failed' ? 'Retry' : 'Start'}
-          </Button>
+            label={r.status.phase === 'Failed' ? 'Retry' : 'Start'}
+            loading={busyId === r.name}
+            onclick={() => handleResume(r)}
+          />
         {/if}
-      {/if}
-      {#if selectedWs.resetAllowed && canControl(selectedWs)}
-        <Button
-          size="sm"
-          variant="ghost"
-          icon="refresh"
-          label="Reset PVC"
-          loading={busyId === selectedWs.name}
-          onclick={() => (resetTargetId = selectedWs.name)}
-        />
-      {/if}
-      {#if canControl(selectedWs)}
-        <Button
-          size="sm"
-          variant="danger"
-          icon="trash"
-          label="Delete workspace"
-          loading={busyId === selectedWs.name}
-          onclick={() => (deleteTargetId = selectedWs.name)}
-        />
-      {/if}
-    {/snippet}
-
-    <Section title="Details">
-      <KeyValue
-        items={[
-          { label: 'ID', value: selectedWs.name, mono: true, copy: true },
-          { label: 'Template', value: selectedWs.spec.templateRef, mono: true },
-          ...(selectedWs.shareRole
-            ? [
-                { label: 'Owner', value: selectedWs.spec.owner.username },
-                { label: 'Access', value: selectedWs.shareRole }
-              ]
-            : []),
-          { label: 'Mode', value: selectedWs.spec.ephemeral ? 'Ephemeral' : 'Persistent' },
-          { label: 'PVC', value: selectedWs.spec.pvcName || 'None', mono: true },
-          { label: 'Node', value: selectedWs.status.nodeName || 'Not placed yet', mono: true },
-          { label: 'Connections', value: selectedWs.status.activeConnections }
-        ]}
-      />
-    </Section>
-
-    {#if selectedTimeline.length > 0}
-      <Section title="Recent events">
-        <Timeline dense items={selectedTimeline} />
-      </Section>
-    {/if}
-  </Inspector>
-{/if}
+      {/snippet}
+    </Table>
+  {/if}
+</PageLayout>
 
 <ConfirmDialog
   open={resetTargetId !== null}

@@ -313,6 +313,7 @@
   let handle = $state<HTMLButtonElement>();
   let closeButton = $state<HTMLButtonElement>();
   let fullscreen = $state(false);
+  let homeOpen = $state(false);
   let clipboardOpen = $state(false);
 
   async function togglePanel(next: boolean) {
@@ -460,15 +461,17 @@
         </section>
       {/if}
       {#if !viewer && workspace.resetAllowed}
-        <details>
-          <summary class="row">
+        <div class="home-section">
+          <button type="button" class="row" aria-expanded={homeOpen} onclick={() => (homeOpen = !homeOpen)}>
             <Icon name="hard-drive" size={16} />Home folder
-            <span class="end"><Icon name="chevron-down" size={14} /></span>
-          </summary>
-          <button type="button" class="row wipe" disabled={resetting} onclick={() => (confirmResetOpen = true)}>
-            <Icon name="trash" size={16} />Wipe home folder…
+            <span class="end"><Icon name={homeOpen ? 'chevron-up' : 'chevron-down'} size={14} /></span>
           </button>
-        </details>
+          {#if homeOpen}
+            <button type="button" class="row wipe" disabled={resetting} onclick={() => (confirmResetOpen = true)}>
+              <Icon name="trash" size={16} />Wipe home folder…
+            </button>
+          {/if}
+        </div>
       {/if}
     </div>
 
@@ -505,7 +508,7 @@
 
 <style>
   .handle, .scrim, .panel, .hud-warning { position: absolute; }
-  .handle, .scrim, .panel button, summary {
+  .handle, .scrim, .panel button {
     border: 0;
     background: none;
     color: inherit;
@@ -560,49 +563,46 @@
     max-width: calc(100% - 24px);
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 6px 6px 6px 14px;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
   }
   .panel .auto { justify-self: end; background: none; border: none; color: var(--ink-muted); font-size: 12px; cursor: pointer; }
   .panel .auto:disabled { cursor: default; }
-  .facts { display: block; margin: 0 18px 14px; font-size: 12px; color: var(--ink-muted); }
+  .facts { display: block; margin: 0 var(--space-4) var(--space-3); font-size: 12px; color: var(--ink-muted); }
   .body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   header, .status, .commands, .commands button, .row, .clip-actions, .idle, .hud-upload {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-2);
   }
-  header { padding: 16px 12px 14px 18px; gap: 11px; }
+  header { padding: var(--space-4) var(--space-3) var(--space-3) var(--space-4); gap: var(--space-3); }
   .title { min-width: 0; flex: 1; }
   .title strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; line-height: 22px; }
   .status, .end, .idle, .clip-actions, .hud-upload { color: var(--ink-muted); font-size: 12px; }
   .dot { width: 6px; height: 6px; background: var(--success); border-radius: 50%; flex: none; }
-  .fps { border-left: 1px solid var(--line-strong); padding-left: 8px; line-height: 12px; }
+  .fps { border-left: 1px solid var(--line-strong); padding-left: var(--space-2); line-height: 12px; }
   .close, .end { display: grid; place-items: center; }
   .panel .close { width: 32px; height: 32px; color: var(--ink-muted); border-radius: 6px; }
-  .commands { padding: 0 16px 14px; gap: 6px; flex-wrap: wrap; }
-  .commands button { justify-content: center; gap: 5px; flex: auto; min-height: 32px; padding: 0 7px; border-radius: 6px; font-size: 12px; border: 1px solid var(--line-strong); }
-  .panel button:hover, summary:hover { background: var(--hover); color: var(--ink); }
-  button:focus-visible, summary:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-  section, details, footer { border-top: 1px solid var(--line); }
-  section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 16px 18px; }
-  h3 { font-weight: 500; font-size: 13px; margin: 0 0 -4px; }
-  .transfer, details { padding: 5px 10px; gap: 0; }
-  .transfer:has(+ details) { padding-bottom: 0; }
-  .transfer + details { border-top: 0; padding-top: 0; }
-  summary { display: flex; align-items: center; gap: 8px; list-style: none; }
-  summary::-webkit-details-marker { display: none; }
-  details[open] summary .end { transform: rotate(180deg); }
+  .commands { padding: 0 var(--space-4) var(--space-3); gap: var(--space-2); flex-wrap: wrap; }
+  .commands button { justify-content: center; gap: var(--space-1); flex: auto; min-height: 32px; padding: 0 var(--space-2); border-radius: 6px; font-size: 12px; border: 1px solid var(--line-strong); }
+  .panel button:hover { background: var(--hover); color: var(--ink); }
+  button:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  section, .home-section, footer { border-top: 1px solid var(--line); }
+  section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding: var(--space-4); }
+  h3 { font-weight: 500; font-size: 13px; margin: 0 0 calc(var(--space-1) * -1); }
+  .transfer, .home-section { padding: var(--space-1) var(--space-2); gap: 0; }
+  .transfer:has(+ .home-section) { padding-bottom: 0; }
+  .transfer + .home-section { border-top: 0; padding-top: 0; }
   section :global(.u-slider) { --inverse: var(--accent); }
   section :global(.u-slider-value) { font-size: 13px; }
   section :global(.u-field-label) { font-weight: 400; }
-  .panel .row { width: 100%; padding: 9px 8px; border-radius: 6px; text-align: left; }
+  .panel .row { width: 100%; padding: var(--space-2); border-radius: 6px; text-align: left; }
   .row :global(svg), .commands :global(svg) { color: var(--ink-muted); }
   .end { margin-left: auto; }
   .panel .wipe, .panel .wipe:hover { color: var(--danger); }
   textarea {
-    margin: 4px 8px;
-    padding: 8px 10px;
+    margin: var(--space-1) var(--space-2);
+    padding: var(--space-2) var(--space-3);
     background: var(--bg-000);
     border: 1px solid var(--line-strong);
     border-radius: 6px;
@@ -612,27 +612,27 @@
     min-width: 0;
   }
   .clip-actions, .idle { justify-content: space-between; }
-  .clip-actions { margin: 4px 8px; }
-  .hud-upload { margin: 4px 8px; overflow-wrap: anywhere; }
+  .clip-actions { margin: var(--space-1) var(--space-2); }
+  .hud-upload { margin: var(--space-1) var(--space-2); overflow-wrap: anywhere; }
   .is-failed { color: var(--danger); }
-  footer { padding: 12px 16px 16px; background: var(--bg-100); }
-  .idle { flex-wrap: wrap; margin-bottom: 10px; }
-  .actions { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+  footer { padding: var(--space-3) var(--space-4) var(--space-4); background: var(--bg-100); }
+  .idle { flex-wrap: wrap; margin-bottom: var(--space-3); }
+  .actions { display: grid; grid-template-columns: 1fr auto; gap: var(--space-2); }
   @media (max-width: 390px), (max-height: 550px) {
     .panel { overflow-y: auto; }
     .body, header, footer { flex: none; }
     .body { overflow: visible; }
     .actions { grid-template-columns: 1fr; }
-    section { padding: 12px; overflow-x: auto; }
+    section { padding: var(--space-3); overflow-x: auto; }
   }
   @media (pointer: coarse) {
     .handle { width: 40px; }
     .panel .row, .commands button { min-height: 42px; }
   }
-  .hud-link { align-self: flex-start; padding: 2px 4px; border: 0; background: none; color: var(--ink-muted); font: inherit; font-size: 12px; cursor: pointer; }
+  .hud-link { align-self: flex-start; padding: 2px var(--space-1); border: 0; background: none; color: var(--ink-muted); font: inherit; font-size: 12px; cursor: pointer; }
   .hud-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
   /* Connection note: one quiet line at the top. */
-  .hud-conn { position: absolute; top: var(--space-3); left: 50%; translate: -50% 0; z-index: 45; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px); padding: 6px 12px; border-radius: 10px; background: var(--bg-100); box-shadow: inset 0 0 0 1px var(--line-strong); font-size: 12px; flex-wrap: wrap; }
+  .hud-conn { position: absolute; top: var(--space-3); left: 50%; translate: -50% 0; z-index: 45; display: flex; align-items: center; gap: var(--space-2); max-width: calc(100% - 32px); padding: var(--space-2) var(--space-3); border-radius: 10px; background: var(--bg-100); box-shadow: inset 0 0 0 1px var(--line-strong); font-size: 12px; flex-wrap: wrap; }
   .hud-conn .u-mono { color: var(--ink-muted); }
   .hud-conn-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
 </style>

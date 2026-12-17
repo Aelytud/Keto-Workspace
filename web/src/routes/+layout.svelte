@@ -4,7 +4,8 @@
     KronosShell,
     ToastViewport,
     initKronosTheme,
-    keyboardActions, installKeyNav,
+    keyboardActions,
+    installKeyNav,
     kronosApps,
     pageTransition,
     type CommandGroup,
@@ -14,7 +15,7 @@
   import '../app.css';
   import { untrack, type Snippet } from 'svelte';
   import { goto, onNavigate } from '$app/navigation';
-  import { adminSections } from '$lib/state/admin.js';
+  import { buildNavGroups, canAccessSettings } from '$lib/state/admin.js';
   import { page } from '$app/state';
   import { notifications, refreshWorkspaces } from '$lib/state/notifications.svelte.js';
   import {
@@ -60,39 +61,16 @@
   // The start page brings its own slim frame; the shell is for the technical views.
   const isLauncher = $derived(currentPath === '/');
 
-  const sections = $derived(adminSections());
-  const canManageTokens = $derived(session.isAdmin || session.can('tokens.manage'));
-
-  const hasNoPermissions = $derived(
-    Boolean(
-      session.user &&
-        !session.isAdmin &&
-        (session.user.permissions?.length ?? 0) === 0
-    )
-  );
-
-  const ketoGroups = $derived(
-    (session.user?.groups ?? []).filter((g) => g.startsWith('grp-keto-'))
-  );
-
-  const navGroups = $derived.by<NavGroupDef[]>(() => {
-    const items: NavGroupDef['items'] = [
-      { label: 'Back to launcher', icon: 'arrow-left', href: '/', active: false, shortcut: 'g c' }
-    ];
-    const selected = sections.find(t => t.value === page.url.searchParams.get('tab')) ?? sections[0];
-    for (const section of sections) {
-      const { label, icon, value } = section;
-      items.push({ label, icon, href: '/admin?tab=' + value, active: currentPath === '/admin' && section === selected,
-        shortcut: value === 'access' ? 'g p' : section === sections[0] ? 'g a' : undefined });
-    }
-    if (canManageTokens) items.push({ label: 'API tokens', icon: 'key', href: '/tokens', active: currentPath === '/tokens', shortcut: 'g t' });
-    return [{ items }];
-  });
+  const navGroups = $derived.by<NavGroupDef[]>(() => buildNavGroups(currentPath));
 
   const commandGroups = $derived.by<CommandGroup[]>(() => {
-    const nav = navGroups.flatMap(group => group.items.map(({ label, shortcut, href }) => ({
-      label, shortcut, onRun: () => void goto(href!)
-    })));
+    const nav = navGroups.flatMap((group) =>
+      group.items.map(({ label, shortcut, href }) => ({
+        label,
+        shortcut,
+        onRun: () => void goto(href!)
+      }))
+    );
     const groups: CommandGroup[] = [{ title: 'Go to', items: nav }];
     if (session.user && session.user.method !== 'dev') {
       groups.push({
@@ -104,13 +82,23 @@
   });
 
   // Arrows or W A S D move, E or Enter presses, Q closes or goes back.
-  $effect(() => keyboardActions([
-    ['C', 'Session controls'],
-    ['F', 'Find workspace / fullscreen in session controls'],
-    ['Y', 'Extend session'],
-    ['R', 'Retry failed workspace']
-  ]));
-  $effect(() => installKeyNav({ wasd: true, when: () => !document.activeElement?.closest('iframe, [data-nav=off], .xterm, .cm-editor'), onQuit: () => { if (location.pathname !== '/') void goto('/'); } }));
+  $effect(() =>
+    keyboardActions([
+      ['C', 'Session controls'],
+      ['F', 'Find workspace / fullscreen in session controls'],
+      ['Y', 'Extend session'],
+      ['R', 'Retry failed workspace']
+    ])
+  );
+  $effect(() =>
+    installKeyNav({
+      wasd: true,
+      when: () => !document.activeElement?.closest('iframe, [data-nav=off], .xterm, .cm-editor'),
+      onQuit: () => {
+        if (location.pathname !== '/') void goto('/');
+      }
+    })
+  );
 
   // Pages rise in softly instead of popping (kit motion helper).
   onNavigate(pageTransition);
@@ -135,25 +123,24 @@
     onNotificationsUnread={(id) => notifications.unread(id)}
     onNotificationsDismiss={(ids) => notifications.dismiss(ids)}
     appName="Keto Workspace"
-    brandLinks={[
-      { label: 'Add a machine', icon: 'plus', href: '/machines/new' },
-      { label: 'API tokens', icon: 'key', href: '/tokens' }
-    ]}
+    brandLinks={[]}
     showRail={false}
     {navGroups}
     {commandGroups}
     principal={session.shellPrincipal}
-    accessHref={session.canViewAccess ? '/admin?tab=access' : undefined}
+    settingsHref={canAccessSettings() ? '/settings' : undefined}
+    accessHref={session.canViewAccess ? '/access' : undefined}
     onSignOut={() => void session.logout()}
   >
     {#snippet logo()}<img src="/logo.svg" alt="" width="32" height="32" />{/snippet}
-    {#if hasNoPermissions}
+    {#if session.user && !session.isAdmin && (session.user.permissions?.length ?? 0) === 0}
+      {@const ketoGroups = (session.user?.groups ?? []).filter((g) => g.startsWith('grp-keto-'))}
       <div class="no-perm-banner">
         <Callout tone="warning" word="No permissions">
           Your account currently has no workspace permissions assigned.
           {#if ketoGroups.length > 0}
             Your Authentik groups (<span class="u-mono">{ketoGroups.join(', ')}</span>) have been discovered. Ask an administrator in
-            <span class="u-mono">Access & Permissions</span> to grant permissions.
+            <span class="u-mono">Access &amp; Groups</span> to grant permissions.
           {:else}
             Ask an administrator to add your user to a <span class="u-mono">grp-keto-*</span> group in Authentik.
           {/if}
