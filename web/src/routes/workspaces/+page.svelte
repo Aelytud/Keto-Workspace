@@ -284,8 +284,8 @@
 
 <div class="u-main-col">
   <PageHeader
-    breadcrumbs={[{ label: 'Workspaces', href: '/' }, { label: 'Sessions' }]}
-    title="Sessions"
+    breadcrumbs={[{ label: 'Workspaces', href: '/' }, { label: 'My sessions' }]}
+    title="My sessions"
     meta={headerMeta}
   >
     {#snippet actions()}

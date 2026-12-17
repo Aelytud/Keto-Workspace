@@ -14,10 +14,10 @@
   import '../app.css';
   import { untrack, type Snippet } from 'svelte';
   import { goto, onNavigate } from '$app/navigation';
+  import { adminSections } from '$lib/state/admin.js';
   import { page } from '$app/state';
   import { notifications, refreshWorkspaces } from '$lib/state/notifications.svelte.js';
   import {
-    canOpenAdmin as canOpenAdminSession,
     canReadQuota,
     canReadWorkspaces,
     refreshQuota,
@@ -60,7 +60,7 @@
   // The start page brings its own slim frame; the shell is for the technical views.
   const isLauncher = $derived(currentPath === '/');
 
-  const canOpenAdmin = $derived(canOpenAdminSession());
+  const sections = $derived(adminSections());
   const canManageTokens = $derived(session.isAdmin || session.can('tokens.manage'));
 
   const hasNoPermissions = $derived(
@@ -76,45 +76,24 @@
   );
 
   const navGroups = $derived.by<NavGroupDef[]>(() => {
-    const groups: NavGroupDef[] = [
-      {
-        items: [
-          { label: 'Back to launcher', icon: 'arrow-left', href: '/', active: false, shortcut: 'g c' }
-        ]
-      }
+    const items: NavGroupDef['items'] = [
+      { label: 'Back to launcher', icon: 'arrow-left', href: '/', active: false, shortcut: 'g c' }
     ];
-    if (canOpenAdmin) {
-      groups.push({
-        title: 'Admin',
-        items: [{ label: 'Admin', icon: 'settings', href: '/admin', active: currentPath === '/admin', shortcut: 'g a' }]
-      });
+    if (canReadWorkspaces()) items.push({ label: 'My sessions', icon: 'monitor', href: '/workspaces', active: currentPath === '/workspaces' });
+    const selected = sections.find(t => t.value === page.url.searchParams.get('tab')) ?? sections[0];
+    for (const section of sections) {
+      const { label, icon, value } = section;
+      items.push({ label, icon, href: '/admin?tab=' + value, active: currentPath === '/admin' && section === selected,
+        shortcut: value === 'access' ? 'g p' : section === sections[0] ? 'g a' : undefined });
     }
-    if (canManageTokens) {
-      groups.push({
-        title: 'Automation',
-        items: [{ label: 'API tokens', icon: 'key', href: '/tokens', active: currentPath === '/tokens', shortcut: 'g t' }]
-      });
-    }
-    return groups;
+    if (canManageTokens) items.push({ label: 'API tokens', icon: 'key', href: '/tokens', active: currentPath === '/tokens', shortcut: 'g t' });
+    return [{ items }];
   });
 
   const commandGroups = $derived.by<CommandGroup[]>(() => {
-    const nav = [
-      { label: 'Launcher', shortcut: 'g c', onRun: () => void goto('/') }
-    ];
-    if (canOpenAdmin) {
-      nav.push({ label: 'Admin', shortcut: 'g a', onRun: () => void goto('/admin') });
-    }
-    if (canManageTokens) {
-      nav.push({ label: 'API tokens', shortcut: 'g t', onRun: () => void goto('/tokens') });
-    }
-    if (session.canViewAccess) {
-      nav.push({
-        label: 'Access & permissions',
-        shortcut: 'g p',
-        onRun: () => void goto('/admin?tab=access')
-      });
-    }
+    const nav = navGroups.flatMap(group => group.items.map(({ label, shortcut, href }) => ({
+      label, shortcut, onRun: () => void goto(href!)
+    })));
     const groups: CommandGroup[] = [{ title: 'Go to', items: nav }];
     if (session.user && session.user.method !== 'dev') {
       groups.push({

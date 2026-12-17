@@ -6,11 +6,10 @@
     AsciiLayer,
     Button,
     Callout,
-    Dropdown,
+    AccountPanel,
     Icon,
     KeyValue,
     SessionRow,
-    ThemeMenu,
     errorMessage,
     pushToast,
     registerHotkey,
@@ -331,20 +330,11 @@
   let shareFor = $state<WorkspaceDto | null>(null);
   let shareOpen = $state(false);
   const accountMenu = $derived<MenuItem[]>([
-    { heading: session.user?.displayName ?? session.user?.username ?? 'Signed in' },
+    ...(session.canViewAccess ? [{ label: 'Access & Groups', onSelect: () => void goto('/admin?tab=access') }] : []),
     ...(session.user && session.user.method !== 'dev'
       ? [{ label: 'Sign out', onSelect: () => void session.logout() }]
       : [])
   ]);
-  const initials = $derived(
-    (session.user?.displayName ?? session.user?.username ?? '?')
-      .split(/\s+/)
-      .map((w) => w[0])
-      .join('')
-      .slice(0, 2)
-      .toUpperCase()
-  );
-
   const usage = $derived.by(() => {
     if (!quota) return [];
     const cpuLimitMillis = limits?.maxTotalCpu ? parseCpuMillicores(limits.maxTotalCpu) : null;
@@ -392,18 +382,17 @@
       <a class="kx-brand" href="/"><img src="/logo.svg" alt="" width="32" height="32" /><span>Keto Workspace</span></a>
       <div class="kx-top-right">
         {#if usage.length > 1}<span class="kx-usage" title="Your current usage">{usage.slice(1).join(' · ')}</span>{/if}
+        {#if canReadWorkspaces()}
+          <a class="kx-btn" href="/workspaces" aria-label="My sessions"><Icon name="monitor" size={14} /><span>My sessions</span></a>
+        {/if}
         {#if canCreateMachine}
           <a class="kx-btn is-solid" href="/machines/new"><Icon name="plus" size={14} />New machine</a>
         {/if}
         {#if showAdmin}
           <a class="kx-btn" href={canOpenAdmin ? '/admin' : '/admin?tab=access'}><Icon name="settings" size={14} />Admin</a>
         {/if}
-        <ThemeMenu />
-        <Dropdown items={accountMenu} align="end">
-          {#snippet trigger({ toggle, open })}
-            <button type="button" class="kx-avatar" aria-label="Account" aria-expanded={open} onclick={toggle}>{initials}</button>
-          {/snippet}
-        </Dropdown>
+        <AccountPanel placement="topbar" name={session.user?.displayName || session.user?.username || 'Signed in'}
+          sub={session.user?.username} items={accountMenu} />
       </div>
     </header>
 
@@ -605,9 +594,12 @@
   .kx-btn.is-solid:hover { background: color-mix(in srgb, var(--ink) 85%, var(--bg-000)); }
   .kx-btn:hover { background: var(--bg-100); }
   .kx-links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-  .kx-avatar { display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 50%; background: var(--bg-200); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
-  .kx-btn:focus-visible, .kx-avatar:focus-visible, .kx-brand:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .kx-btn:focus-visible, .kx-brand:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
+  @media (max-width: 760px) {
+    .kx-brand span, .kx-usage, .kx-btn span { display: none; }
+    .kx-btn { padding: 0 4px; }
+  }
   .kx-main { position: relative; z-index: 1; flex: 1; min-height: 0; overflow: auto; padding: 9vh 24px 24px; }
   .kx-note { max-width: 980px; margin: 0 auto 24px; }
   .kx-box { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 48px; max-width: 980px; margin: 0 auto; }
@@ -625,7 +617,7 @@
   .kx-preview-boot { position: relative; isolation: isolate; overflow: hidden; border-radius: 8px; box-shadow: 0 0 0 1px var(--line-strong); }
   .kx-preview-bg { position: absolute; inset: 0; z-index: -1; -webkit-mask-image: radial-gradient(ellipse 70% 80% at 50% 50%, transparent 20%, black 90%); mask-image: radial-gradient(ellipse 70% 80% at 50% 50%, transparent 20%, black 90%); }
   .kx-preview-boot[data-state='error'] .kx-preview-bg { --ascii-ink: var(--danger); }
-  .kx-ground { position: absolute; inset: auto 0 0; height: 68%; z-index: 0; pointer-events: none; -webkit-mask-image: linear-gradient(to top, black 0%, black 48%, transparent 100%); mask-image: linear-gradient(to top, black 0%, black 48%, transparent 100%); }
+  .kx-ground { position: absolute; inset: auto 0 0; height: 68%; z-index: 0; pointer-events: none; -webkit-mask-image: linear-gradient(to top, black 0%, black 15%, transparent 100%); mask-image: linear-gradient(to top, black 0%, black 15%, transparent 100%); }
   .kx-preview-boot { display: grid; place-items: center; align-content: center; gap: 10px; width: 340px; height: 191px; background: var(--bg-100); color: var(--ink-muted); font-size: 13px; }
   .kx-hero { display: flex; }
   .kx-desc { margin: -6px 0 0; color: var(--ink-muted); font-size: 14px; }

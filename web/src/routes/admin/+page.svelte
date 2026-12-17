@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { goto } from '$app/navigation';
+  import { adminSections } from '$lib/state/admin.js';
   import { page } from '$app/state';
   import {
     AccessManager,
@@ -17,13 +17,12 @@
     Panel,
     Skeleton,
     Status,
-    Tabs,
+    CapacityBar,
     Table,
     TagInput,
     errorMessage,
     pushToast,
     type BarGaugeItem,
-    type TabItem,
     type TableColumn
   } from '@aelytud/kronos-ui';
   import { api } from '$lib/api/client.js';
@@ -41,47 +40,10 @@
     WorkspaceDto
   } from '$lib/types/keto.js';
 
-  type AdminTab = 'sessions' | 'capacity' | 'templates' | 'quotas' | 'network-policies' | 'access';
-
-  const visibleTabs = $derived.by<TabItem[]>(() => {
-    const items: TabItem[] = [];
-    if (session.isAdmin || session.can('workspaces.manage')) {
-      items.push({ value: 'sessions', label: 'Live sessions' });
-    }
-    if (session.isAdmin || session.can('capacity.read')) {
-      items.push({ value: 'capacity', label: 'Cluster & GPU' });
-    }
-    if (session.isAdmin || session.canAny('templates.read', 'templates.manage')) {
-      items.push({ value: 'templates', label: 'Templates' });
-    }
-    if (session.isAdmin || session.canAny('quotas.read', 'quotas.manage')) {
-      items.push({ value: 'quotas', label: 'Quotas' });
-    }
-    if (session.isAdmin || session.canAny('network_policies.read', 'network_policies.manage')) {
-      items.push({ value: 'network-policies', label: 'Network policies' });
-    }
-    if (session.canViewAccess) {
-      items.push({ value: 'access', label: 'Access & Groups' });
-    }
-    return items;
-  });
-
-  const requestedTab = $derived(page.url.searchParams.get('tab') as AdminTab | null);
-
-  let activeTab = $state<AdminTab>('sessions');
-  $effect(() => {
-    const allowedIds = visibleTabs.map((t) => t.value as AdminTab);
-    if (requestedTab && allowedIds.includes(requestedTab)) {
-      activeTab = requestedTab;
-    } else if (allowedIds[0] && !allowedIds.includes(activeTab)) {
-      activeTab = allowedIds[0];
-    }
-  });
-
-  function switchTab(next: string): void {
-    activeTab = next as AdminTab;
-    void goto(`/admin?tab=${encodeURIComponent(next)}`, { replaceState: true, noScroll: true });
-  }
+  const visibleTabs = $derived(adminSections());
+  const section = $derived(visibleTabs.find(t => t.value === page.url.searchParams.get('tab')) ?? visibleTabs[0]);
+  const activeTab = $derived(section?.value ?? 'sessions');
+  const title = $derived(section?.label ?? 'Access restricted');
 
   let sessions = $state<WorkspaceDto[]>([]);
   let capacity = $state<ClusterCapacity | null>(null);
@@ -274,21 +236,8 @@
 
   const nodeColumns: TableColumn<NodeRow>[] = [
     { key: 'name', label: 'Node', mono: true, sortable: true },
-    {
-      key: 'cpu',
-      label: 'CPU requested',
-      mono: true,
-      num: true,
-      text: (n) =>
-        `${(n.cpuRequestedMillicores / 1000).toFixed(1)} / ${(n.cpuAllocatableMillicores / 1000).toFixed(1)} vCPU`
-    },
-    {
-      key: 'mem',
-      label: 'Memory requested',
-      mono: true,
-      num: true,
-      text: (n) => `${formatGiB(n.memoryRequestedBytes)} / ${formatGiB(n.memoryAllocatableBytes)}`
-    },
+    { key: 'cpu', label: 'CPU', render: cpuCell },
+    { key: 'mem', label: 'Memory', render: memoryCell },
     { key: 'ready', label: 'State', render: nodeStateCell }
   ];
 
@@ -299,28 +248,6 @@
     { key: 'gitops', label: 'Management', render: crdGitOpsCell }
   ];
 
-
-  const cpuNodeGauges = $derived.by<BarGaugeItem[]>(() =>
-    (capacity?.nodes ?? []).map((n) => ({
-      label: n.name,
-      value: Number((n.cpuRequestedMillicores / 1000).toFixed(2)),
-      max: Math.max(1, Number((n.cpuAllocatableMillicores / 1000).toFixed(2))),
-      display: `${(n.cpuRequestedMillicores / 1000).toFixed(1)} / ${(n.cpuAllocatableMillicores / 1000).toFixed(1)} vCPU`,
-      warnAt: 0.8,
-      dangerAt: 0.95
-    }))
-  );
-
-  const memNodeGauges = $derived.by<BarGaugeItem[]>(() =>
-    (capacity?.nodes ?? []).map((n) => ({
-      label: n.name,
-      value: Number((n.memoryRequestedBytes / 1024 ** 3).toFixed(2)),
-      max: Math.max(1, Number((n.memoryAllocatableBytes / 1024 ** 3).toFixed(2))),
-      display: `${formatGiB(n.memoryRequestedBytes)} / ${formatGiB(n.memoryAllocatableBytes)}`,
-      warnAt: 0.8,
-      dangerAt: 0.95
-    }))
-  );
 
   const gpuBars = $derived.by<BarGaugeItem[]>(() =>
     (capacity?.gpus ?? []).map((g) => ({
@@ -340,6 +267,22 @@
   </Status>
 {/snippet}
 
+{#snippet allocation(total: number, reserved: number, format: (n: number) => string)}
+  {@const free = format(Math.max(0, total - reserved))}
+  <div class="kx-allocation">
+    <span><strong>{free}</strong> free of {format(total)}</span>
+    <CapacityBar {total} {reserved} primary={reserved} label={format(reserved) + ' reserved, ' + free + ' free'} />
+  </div>
+{/snippet}
+
+{#snippet cpuCell(n: NodeRow)}
+  {@render allocation(n.cpuAllocatableMillicores, n.cpuRequestedMillicores, m => (m / 1000).toFixed(2) + ' vCPU')}
+{/snippet}
+
+{#snippet memoryCell(n: NodeRow)}
+  {@render allocation(n.memoryAllocatableBytes, n.memoryRequestedBytes, formatGiB)}
+{/snippet}
+
 {#snippet nodeStateCell(n: NodeRow)}
   <Status tone={n.ready ? 'success' : 'danger'}>{n.ready ? 'Ready' : 'NotReady'}</Status>
 {/snippet}
@@ -354,9 +297,8 @@
 
 <div class="u-main-col">
   <PageHeader
-    breadcrumbs={[{ label: 'Keto Workspace' }, { label: 'Admin console' }]}
-    title="Admin console"
-    description="Cluster utilization, active sessions, GitOps-aware CRD management, and Authentik group RBAC."
+    breadcrumbs={[{ label: 'Keto Workspace' }]}
+    {title}
   >
     {#snippet actions()}
       {#if activeTab !== 'access'}
@@ -374,12 +316,6 @@
       {/if}
     {/snippet}
   </PageHeader>
-
-  {#if visibleTabs.length > 0}
-    <div style="padding: 0 var(--space-6); border-bottom: 1px solid var(--border-subtle)">
-      <Tabs items={visibleTabs} value={activeTab} onchange={switchTab} />
-    </div>
-  {/if}
 
   {#if loading}
     <LoadingBar />
@@ -541,20 +477,13 @@
     {#if loading && !capacity}
       <div class="u-main-body"><Skeleton lines={6} /></div>
     {:else if capacity}
-      <div class="u-board">
+      <div class="u-main-body">
         <p class="x-sum">
           {capacity.readyNodes} of {capacity.nodes.length} nodes ready{#if capacity.readyNodes < capacity.nodes.length} (<strong>{capacity.nodes.length - capacity.readyNodes} not reachable</strong>){/if}.
           Machines have reserved {(capacity.requestedCpuMillicores / 1000).toFixed(1)} of {(capacity.totalCpuMillicores / 1000).toFixed(1)} CPU cores
           and {(capacity.requestedMemoryBytes / 1024 ** 3).toFixed(1)} of {formatGiB(capacity.totalMemoryBytes)} memory.
         </p>
-        <div class="k-charts-2">
-          <ChartPanel title="Node CPU allocation" description="Requested vCPU vs allocatable node capacity">
-            <BarGauge items={cpuNodeGauges} />
-          </ChartPanel>
-          <ChartPanel title="Node memory allocation" description="Requested GiB vs allocatable node memory">
-            <BarGauge items={memNodeGauges} />
-          </ChartPanel>
-        </div>
+
         {#if gpuBars.length > 0}
           <ChartPanel title="Cluster GPU pools" description="Allocated accelerators across node pools">
             <BarGauge items={gpuBars} />
@@ -639,6 +568,7 @@
 />
 
 <style>
+  .kx-allocation { display: grid; gap: 6px; min-width: 150px; font-variant-numeric: tabular-nums; }
   .x-sum { margin: 0; font-size: 14px; line-height: 22px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
   .x-sum strong { color: var(--ink); font-weight: 500; }
   .kx-access-stack { display: flex; flex-direction: column; gap: 20px; }
