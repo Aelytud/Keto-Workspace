@@ -378,7 +378,7 @@
 
 <div class="kx">
   <div class="kx-sheet">
-    <div class="kx-ground" aria-hidden="true"><AsciiLayer variant="contours" strength={0.16} speed={0.4} /></div>
+    <div class="kx-ground" aria-hidden="true"><AsciiLayer variant="contours" strength={0.26} /></div>
     <header class="kx-top">
       <a class="kx-brand" href="/"><img src="/logo.svg" alt="" width="32" height="32" /><span>Keto Workspace</span></a>
       <div class="kx-top-right">
@@ -479,7 +479,7 @@
               <div class="kx-preview-boot" data-state={st}>
                 {#key st}
                   <span class="kx-preview-bg" aria-hidden="true">
-                    <AsciiLayer variant={st === 'running' ? 'wind' : st === 'error' ? 'grain' : 'hexdump'} cell={11} strength={st === 'running' ? 0.34 : 0.3} speed={st === 'running' ? 0.6 : 0.8} />
+                    <AsciiLayer variant={st === 'running' ? 'wind' : st === 'error' ? 'grain' : 'hexdump'} cell={11} strength={st === 'running' ? 0.4 : 0.35} speed={st === 'running' ? 0.8 : 1} />
                   </span>
                 {/key}
                 <TemplateLogo template={ws.template} size={28} />
@@ -617,7 +617,7 @@
   .kx-preview-boot { position: relative; isolation: isolate; overflow: hidden; border-radius: 8px; box-shadow: 0 0 0 1px var(--line-strong); }
   .kx-preview-bg { position: absolute; inset: 0; z-index: -1; -webkit-mask-image: radial-gradient(ellipse 70% 80% at 50% 50%, transparent 20%, black 90%); mask-image: radial-gradient(ellipse 70% 80% at 50% 50%, transparent 20%, black 90%); }
   .kx-preview-boot[data-state='error'] .kx-preview-bg { --ascii-ink: var(--danger); }
-  .kx-ground { position: absolute; inset: auto 0 0; height: 46%; pointer-events: none; -webkit-mask-image: linear-gradient(to top, black, transparent); mask-image: linear-gradient(to top, black, transparent); }
+  .kx-ground { position: absolute; inset: auto 0 0; height: 62%; pointer-events: none; -webkit-mask-image: linear-gradient(to top, black 10%, transparent); mask-image: linear-gradient(to top, black 10%, transparent); }
   .kx-preview-boot { display: grid; place-items: center; align-content: center; gap: 10px; width: 340px; height: 191px; background: var(--bg-100); color: var(--ink-muted); font-size: 13px; }
   .kx-hero { display: flex; }
   .kx-desc { margin: -6px 0 0; color: var(--ink-muted); font-size: 14px; }
