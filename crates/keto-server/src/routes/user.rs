@@ -102,10 +102,22 @@ pub struct WorkspaceLogsResponse {
     pub logs: String,
 }
 
-fn require_any_workspace_perm(principal: &Principal, perms: &[&str]) -> Result<(), ApiError> {
+async fn require_user_or_grant(
+    state: &ServerState,
+    principal: &Principal,
+    perms: &[&str],
+) -> Result<(), ApiError> {
     if principal.is_admin()
         || principal.has_permission("workspaces.manage")
         || principal.has_any_permission(perms)
+    {
+        return Ok(());
+    }
+    if state
+        .template_access
+        .get()
+        .await
+        .is_ok_and(|p| p.has_any_grant(principal))
     {
         return Ok(());
     }
@@ -130,7 +142,7 @@ pub async fn get_quota(
     State(state): State<ServerState>,
     principal: Principal,
 ) -> Result<Json<QuotaResponse>, ApiError> {
-    require_any_workspace_perm(&principal, &["workspaces.read", "quotas.read"])?;
+    require_user_or_grant(&state, &principal, &["workspaces.read", "quotas.read"]).await?;
     let quotas = state.store.list_quotas().await?;
     let workspaces = state.store.list_workspaces().await?;
     let templates: BTreeMap<String, WorkspaceTemplate> = state
@@ -156,19 +168,24 @@ pub async fn list_templates(
 ) -> Result<Json<Vec<CatalogTemplateDto>>, ApiError> {
     let can_manage = principal.is_admin()
         || principal.has_any_permission(&["templates.manage", "workspaces.manage"]);
-    if !can_manage {
-        principal
-            .require_permission("templates.read")
-            .map_err(|e| ApiError::forbidden(e.to_string()))?;
+    let policy = state.template_access.get().await.unwrap_or_default();
+    if !can_manage
+        && !principal.has_permission("templates.read")
+        && !policy.has_any_grant(&principal)
+    {
+        return Err(ApiError::forbidden(
+            "Missing required permission: templates.read or app/desktop access grant",
+        ));
     }
     let mut templates = state.store.list_templates().await?;
     templates.retain(|t| {
+        let tpl_name = t.metadata.name.as_deref().unwrap_or_default();
         t.spec.allows_principal_with_manage(
             &principal.subject,
             &principal.username,
             &principal.groups,
             can_manage,
-        )
+        ) || policy.allows_template(&principal, tpl_name)
     });
     templates.sort_by(|a, b| {
         a.spec
@@ -211,10 +228,14 @@ pub async fn get_template(
 ) -> Result<Json<CatalogTemplateDto>, ApiError> {
     let can_manage = principal.is_admin()
         || principal.has_any_permission(&["templates.manage", "workspaces.manage"]);
-    if !can_manage {
-        principal
-            .require_permission("templates.read")
-            .map_err(|e| ApiError::forbidden(e.to_string()))?;
+    let policy = state.template_access.get().await.unwrap_or_default();
+    if !can_manage
+        && !principal.has_permission("templates.read")
+        && !policy.has_any_grant(&principal)
+    {
+        return Err(ApiError::forbidden(
+            "Missing required permission: templates.read or app/desktop access grant",
+        ));
     }
     let Some(tpl) = state.store.get_template(&name).await? else {
         return Err(ApiError::not_found(format!("Template '{name}' not found")));
@@ -224,7 +245,8 @@ pub async fn get_template(
         &principal.username,
         &principal.groups,
         can_manage,
-    ) {
+    ) && !policy.allows_template(&principal, &name)
+    {
         return Err(ApiError::not_found(format!("Template '{name}' not found")));
     }
 
@@ -252,7 +274,7 @@ pub async fn list_workspaces(
     State(state): State<ServerState>,
     principal: Principal,
 ) -> Result<Json<Vec<WorkspaceDto>>, ApiError> {
-    require_any_workspace_perm(&principal, &["workspaces.read"])?;
+    require_user_or_grant(&state, &principal, &["workspaces.read"]).await?;
     let templates: BTreeMap<String, WorkspaceTemplate> = state
         .store
         .list_templates()
@@ -318,10 +340,14 @@ pub async fn create_workspace(
 ) -> Result<(StatusCode, Json<WorkspaceDto>), ApiError> {
     let can_manage = principal.is_admin()
         || principal.has_any_permission(&["templates.manage", "workspaces.manage"]);
-    if !can_manage {
-        principal
-            .require_permission("workspaces.launch")
-            .map_err(|e| ApiError::forbidden(e.to_string()))?;
+    let policy = state.template_access.get().await.unwrap_or_default();
+    if !can_manage
+        && !principal.has_permission("workspaces.launch")
+        && !policy.has_any_grant(&principal)
+    {
+        return Err(ApiError::forbidden(
+            "Missing required permission: workspaces.launch or app/desktop access grant",
+        ));
     }
     let Some(tpl) = state.store.get_template(&req.template_ref).await? else {
         return Err(ApiError::not_found(format!(
@@ -335,7 +361,8 @@ pub async fn create_workspace(
         &principal.username,
         &principal.groups,
         can_manage,
-    ) {
+    ) && !policy.allows_template(&principal, &req.template_ref)
+    {
         return Err(ApiError::forbidden(format!(
             "Not authorized to launch template '{}'",
             req.template_ref
@@ -495,7 +522,7 @@ pub async fn get_workspace(
     Query(query): Query<ShareQuery>,
     headers: HeaderMap,
 ) -> Result<Json<WorkspaceDto>, ApiError> {
-    require_any_workspace_perm(&principal, &["workspaces.read"])?;
+    require_user_or_grant(&state, &principal, &["workspaces.read"]).await?;
     let ws = state
         .store
         .get_workspace(&id)
@@ -533,7 +560,7 @@ pub async fn start_workspace(
     principal: Principal,
     Path(id): Path<String>,
 ) -> Result<Json<WorkspaceDto>, ApiError> {
-    require_any_workspace_perm(&principal, &["workspaces.launch"])?;
+    require_user_or_grant(&state, &principal, &["workspaces.launch"]).await?;
     let user_lock = state
         .user_launch_locks
         .entry(principal.subject.clone())
@@ -606,7 +633,7 @@ pub async fn stop_workspace(
     principal: Principal,
     Path(id): Path<String>,
 ) -> Result<Json<WorkspaceDto>, ApiError> {
-    require_any_workspace_perm(&principal, &["workspaces.launch"])?;
+    require_user_or_grant(&state, &principal, &["workspaces.launch"]).await?;
     let ws = require_owned_workspace(&state, &principal, &id).await?;
     let updated = state
         .store
@@ -630,7 +657,7 @@ pub async fn restart_workspace(
     principal: Principal,
     Path(id): Path<String>,
 ) -> Result<Json<WorkspaceDto>, ApiError> {
-    require_any_workspace_perm(&principal, &["workspaces.launch"])?;
+    require_user_or_grant(&state, &principal, &["workspaces.launch"]).await?;
     let ws = require_owned_workspace(&state, &principal, &id).await?;
     let phase = ws.status.as_ref().map(|s| s.phase);
     if ws.spec.desired_state == DesiredState::Stopped
@@ -668,7 +695,7 @@ pub async fn extend_workspace(
     principal: Principal,
     Path(id): Path<String>,
 ) -> Result<Json<WorkspaceDto>, ApiError> {
-    require_any_workspace_perm(&principal, &["workspaces.launch"])?;
+    require_user_or_grant(&state, &principal, &["workspaces.launch"]).await?;
     let ws = require_owned_workspace(&state, &principal, &id).await?;
     let phase = ws.status.as_ref().map(|s| s.phase);
     if ws.spec.desired_state == DesiredState::Stopped
@@ -711,7 +738,7 @@ pub async fn reset_workspace_pvc(
     principal: Principal,
     Path(id): Path<String>,
 ) -> Result<Json<WorkspaceDto>, ApiError> {
-    require_any_workspace_perm(&principal, &["workspaces.launch"])?;
+    require_user_or_grant(&state, &principal, &["workspaces.launch"]).await?;
     let ws = require_owned_workspace(&state, &principal, &id).await?;
     if ws.spec.ephemeral {
         return Err(ApiError::bad_request(
@@ -751,7 +778,7 @@ pub async fn delete_workspace(
     principal: Principal,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_any_workspace_perm(&principal, &["workspaces.launch"])?;
+    require_user_or_grant(&state, &principal, &["workspaces.launch"]).await?;
     let _ws = require_owned_workspace(&state, &principal, &id).await?;
     state.owner_tokens.remove(&id);
     state.store.delete_workspace(&id).await?;
@@ -765,7 +792,7 @@ pub async fn get_workspace_logs(
     Path(id): Path<String>,
     Query(query): Query<LogsQuery>,
 ) -> Result<Json<WorkspaceLogsResponse>, ApiError> {
-    require_any_workspace_perm(&principal, &["workspaces.read"])?;
+    require_user_or_grant(&state, &principal, &["workspaces.read"]).await?;
     let ws = state
         .store
         .get_workspace(&id)
@@ -801,7 +828,7 @@ pub async fn workspace_events(
     Query(query): Query<ShareQuery>,
     headers: HeaderMap,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
-    require_any_workspace_perm(&principal, &["workspaces.read"])?;
+    require_user_or_grant(&state, &principal, &["workspaces.read"]).await?;
     let ws = state
         .store
         .get_workspace(&id)

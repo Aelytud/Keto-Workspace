@@ -5,6 +5,7 @@ pub mod rbac_store;
 pub mod routes;
 pub mod selkies;
 pub mod store;
+pub mod template_access;
 pub mod token_store;
 
 pub use capacity::{
@@ -19,6 +20,10 @@ pub use rbac_store::KubeRbacStore;
 pub use routes::{ServerState, router};
 pub use selkies::SelkiesTokenClient;
 pub use store::{ControlPlaneStore, InMemoryControlPlaneStore, KubeControlPlaneStore, StoreError};
+pub use template_access::{
+    InMemoryTemplateAccessStore, KubeTemplateAccessStore, TemplateAccessGroup,
+    TemplateAccessPolicy, TemplateAccessStore, UserTemplateAccess,
+};
 pub use token_store::{
     ApiTokenRecord, ApiTokenStore, InMemoryApiTokenStore, KetoTokenVerifier, KubeApiTokenStore,
     NewApiToken,

@@ -10,11 +10,10 @@
     Icon,
     KeyValue,
     SessionRow,
+    ThemeMenu,
     errorMessage,
-    getKronosTheme,
     pushToast,
     registerHotkey,
-    toggleLightDark,
     type MenuItem
   } from '@aelytud/kronos-ui';
   import ShareModal from '$lib/components/ShareModal.svelte';
@@ -77,44 +76,54 @@
         quota.usage.concurrentWorkspaces >= limits.maxConcurrentWorkspaces
     )
   );
-  const canLaunch = $derived(canLaunchWorkspaces());
+  const canLaunch = $derived(canLaunchWorkspaces() || templates.length > 0);
   const canOpenAdmin = $derived(canOpenAdminSession());
+  let deniedAccess = $state(false);
   const noPermissions = $derived(
-    Boolean(session.user && !session.isAdmin && (session.user.permissions?.length ?? 0) === 0)
+    deniedAccess ||
+      Boolean(
+        loaded &&
+          !loadError &&
+          session.user &&
+          !session.isAdmin &&
+          templates.length === 0 &&
+          workspaces.length === 0 &&
+          (session.user.permissions?.length ?? 0) === 0
+      )
   );
 
   let loadId = 0;
 
   async function load(): Promise<boolean> {
     const id = ++loadId;
-    if (!canReadTemplates() && !canReadWorkspaces()) {
-      if (canReadQuota()) void refreshQuota();
-      templates = [];
-      workspaces = [];
-      setWorkspaces([]);
-      loadError = null;
-      loaded = true;
-      now = Date.now();
-      return false;
-    }
+    deniedAccess = false;
 
     try {
       const [t, w] = await Promise.all([
-        canReadTemplates() ? ketoApi.getTemplates() : Promise.resolve<CatalogTemplateDto[]>([]),
-        canReadWorkspaces() ? ketoApi.getWorkspaces() : Promise.resolve<WorkspaceDto[]>([]),
-        canReadQuota() ? refreshQuota() : Promise.resolve(null)
+        ketoApi.getTemplates(),
+        ketoApi.getWorkspaces(),
+        ketoApi.getQuota().then((q) => q.quota).catch(() => null)
       ]);
       // A stop or extend action can trigger a newer load during a poll.
       if (id !== loadId) return true;
       templates = t.slice().sort((a, b) => a.spec.sortOrder - b.spec.sortOrder);
       workspaces = w;
       setWorkspaces(w);
+      void refreshQuota();
       loadError = null;
       return true;
     } catch (err) {
       if (id !== loadId) return true;
+      if (err instanceof ApiError && err.status === 403) {
+        templates = [];
+        workspaces = [];
+        setWorkspaces([]);
+        deniedAccess = true;
+        loadError = null;
+        return false;
+      }
       loadError = errorMessage(err);
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      if (err instanceof ApiError && err.status === 401) {
         return false;
       }
       return true;
@@ -389,7 +398,7 @@
         {#if showAdmin}
           <a class="kx-btn" href={canOpenAdmin ? '/admin' : '/admin?tab=access'}><Icon name="settings" size={14} />Admin</a>
         {/if}
-        <button type="button" class="kx-icon" aria-label="Switch theme" onclick={() => toggleLightDark()}><Icon name={getKronosTheme() === 'light' ? 'moon' : 'sun'} size={16} /></button>
+        <ThemeMenu />
         <Dropdown items={accountMenu} align="end">
           {#snippet trigger({ toggle, open })}
             <button type="button" class="kx-avatar" aria-label="Account" aria-expanded={open} onclick={toggle}>{initials}</button>
@@ -400,7 +409,7 @@
 
     <main class="kx-main">
       {#if noPermissions}
-        <div class="kx-note"><Callout tone="warning" word="No access yet">Ask an administrator to add you to a <span class="u-mono">grp-keto-*</span> group.</Callout></div>
+        <div class="kx-note"><Callout tone="warning" word="No access yet">No apps or desktops are assigned to your account yet. Ask an administrator to grant access.</Callout></div>
       {/if}
 
       <div class="kx-box">
@@ -422,7 +431,7 @@
           {:else if !loaded}
             <p class="kx-empty">Loading…</p>
           {:else if noPermissions}
-            <p class="kx-empty">No workspace permissions assigned yet.</p>
+            <p class="kx-empty">No apps or desktops are assigned to you yet.</p>
           {:else}
             <ul class="kx-list" data-nav-main id="kx-results" aria-label="Results" onfocusin={(event) => {
               const row = (event.target as HTMLElement).closest<HTMLElement>('[data-index]');
@@ -586,7 +595,7 @@
   .kx { position: fixed; inset: 0; padding: 6px; background: color-mix(in srgb, var(--bg-000) 72%, black); }
   :global([data-theme='light']) .kx { background: color-mix(in srgb, var(--bg-000) 94%, var(--ink)); }
   .kx-sheet { position: relative; isolation: isolate; display: flex; flex-direction: column; height: 100%; border-radius: 12px; background: var(--bg-000); box-shadow: 0 0 0 1px var(--line-strong); overflow: hidden; }
-  .kx-top { position: relative; display: flex; align-items: center; justify-content: space-between; height: 52px; flex: none; padding: 0 14px 0 18px; }
+  .kx-top { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; height: 52px; flex: none; padding: 0 14px 0 18px; }
   .kx-brand { display: inline-flex; align-items: center; gap: 12px; color: var(--ink); font-size: 15px; line-height: 20px; font-weight: 600; text-decoration: none; }
   .kx-brand img { border-radius: 6px; }
   .kx-top-right { display: flex; align-items: center; gap: 6px; }
@@ -594,13 +603,12 @@
   .kx-btn { text-decoration: none; gap: 6px; padding: 0 10px; }
   .kx-btn.is-solid { background: var(--ink); color: var(--bg-000); }
   .kx-btn.is-solid:hover { background: color-mix(in srgb, var(--ink) 85%, var(--bg-000)); }
-  .kx-btn:hover, .kx-icon:hover { background: var(--bg-100); }
+  .kx-btn:hover { background: var(--bg-100); }
   .kx-links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
-  .kx-icon { display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: var(--radius-md); background: none; color: var(--ink-muted); cursor: pointer; }
   .kx-avatar { display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 50%; background: var(--bg-200); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
-  .kx-btn:focus-visible, .kx-icon:focus-visible, .kx-avatar:focus-visible, .kx-brand:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .kx-btn:focus-visible, .kx-avatar:focus-visible, .kx-brand:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
-  .kx-main { position: relative; flex: 1; min-height: 0; overflow: auto; padding: 9vh 24px 24px; }
+  .kx-main { position: relative; z-index: 1; flex: 1; min-height: 0; overflow: auto; padding: 9vh 24px 24px; }
   .kx-note { max-width: 980px; margin: 0 auto 24px; }
   .kx-box { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 48px; max-width: 980px; margin: 0 auto; }
 
@@ -617,7 +625,7 @@
   .kx-preview-boot { position: relative; isolation: isolate; overflow: hidden; border-radius: 8px; box-shadow: 0 0 0 1px var(--line-strong); }
   .kx-preview-bg { position: absolute; inset: 0; z-index: -1; -webkit-mask-image: radial-gradient(ellipse 70% 80% at 50% 50%, transparent 20%, black 90%); mask-image: radial-gradient(ellipse 70% 80% at 50% 50%, transparent 20%, black 90%); }
   .kx-preview-boot[data-state='error'] .kx-preview-bg { --ascii-ink: var(--danger); }
-  .kx-ground { position: absolute; inset: auto 0 0; height: 62%; pointer-events: none; -webkit-mask-image: linear-gradient(to top, black 10%, transparent); mask-image: linear-gradient(to top, black 10%, transparent); }
+  .kx-ground { position: absolute; inset: auto 0 0; height: 68%; z-index: 0; pointer-events: none; -webkit-mask-image: linear-gradient(to top, black 0%, black 48%, transparent 100%); mask-image: linear-gradient(to top, black 0%, black 48%, transparent 100%); }
   .kx-preview-boot { display: grid; place-items: center; align-content: center; gap: 10px; width: 340px; height: 191px; background: var(--bg-100); color: var(--ink-muted); font-size: 13px; }
   .kx-hero { display: flex; }
   .kx-desc { margin: -6px 0 0; color: var(--ink-muted); font-size: 14px; }

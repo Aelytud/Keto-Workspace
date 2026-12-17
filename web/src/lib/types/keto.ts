@@ -226,3 +226,32 @@ export interface CrdEntryDto {
   rawYaml: string;
   object: Record<string, unknown>;
 }
+
+export interface TemplateAccessGroup {
+  name: string;
+  description?: string | null;
+  members: string[];
+  templates: string[];
+}
+
+export interface UserTemplateAccess {
+  username: string;
+  templates: string[];
+}
+
+export interface TemplateAccessPolicy {
+  groups: TemplateAccessGroup[];
+  users: UserTemplateAccess[];
+}
+
+export interface TemplateAccessTargetDto {
+  name: string;
+  displayName: string;
+  category: string;
+}
+
+export interface TemplateAccessResponse {
+  policy: TemplateAccessPolicy;
+  templates: TemplateAccessTargetDto[];
+  rbacGroups: string[];
+}

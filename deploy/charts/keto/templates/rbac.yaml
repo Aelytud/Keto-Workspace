@@ -76,6 +76,9 @@ rules:
   - apiGroups: ["keto.io"]
     resources: ["workspaces", "workspaces/status", "workspacetemplates", "workspacequotas", "workspacenetworkpolicies", "accessgroups", "apitokens"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "create", "update", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

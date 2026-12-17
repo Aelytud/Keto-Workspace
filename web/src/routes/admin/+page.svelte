@@ -5,10 +5,13 @@
     AccessManager,
     BarGauge,
     Button,
+    Callout,
     ChartPanel,
+    Checkbox,
     ConfirmDialog,
     EmptyState,
     ErrorState,
+    Input,
     LoadingBar,
     PageHeader,
     Panel,
@@ -16,6 +19,7 @@
     Status,
     Tabs,
     Table,
+    TagInput,
     errorMessage,
     pushToast,
     type BarGaugeItem,
@@ -32,6 +36,8 @@
     CrdEntryDto,
     CrdKindParam,
     NodeCapacity,
+    TemplateAccessPolicy,
+    TemplateAccessTargetDto,
     WorkspaceDto
   } from '$lib/types/keto.js';
 
@@ -88,6 +94,15 @@
   let editorEntry = $state<CrdEntryDto | null>(null);
   let deleteTarget = $state<{ kind: CrdKindParam; entry: CrdEntryDto } | null>(null);
 
+  let tplPolicy = $state<TemplateAccessPolicy>({ groups: [], users: [] });
+  let tplTargets = $state<TemplateAccessTargetDto[]>([]);
+  let tplRbacGroups = $state<string[]>([]);
+  let tplAccessLoaded = $state(false);
+  let tplAccessSaving = $state(false);
+  let newGroupName = $state('');
+  let newGroupDesc = $state('');
+  let newUserName = $state('');
+
   const canManageCurrentCrd = $derived.by(() => {
     if (session.isAdmin) return true;
     if (activeTab === 'templates') return session.can('templates.manage');
@@ -96,10 +111,83 @@
     return false;
   });
 
+  function toggleTplItem(list: string[], name: string): string[] {
+    return list.includes(name) ? list.filter((x) => x !== name) : [...list, name];
+  }
+
+  function addAccessGroup(): void {
+    const name = newGroupName.trim();
+    if (!name) return;
+    if (tplPolicy.groups.some((g) => g.name.toLowerCase() === name.toLowerCase())) {
+      pushToast({ title: `Group "${name}" already exists`, tone: 'warning' });
+      return;
+    }
+    tplPolicy = {
+      ...tplPolicy,
+      groups: [
+        ...tplPolicy.groups,
+        { name, description: newGroupDesc.trim() || null, members: [], templates: [] }
+      ]
+    };
+    newGroupName = '';
+    newGroupDesc = '';
+  }
+
+  function removeAccessGroup(idx: number): void {
+    tplPolicy = {
+      ...tplPolicy,
+      groups: tplPolicy.groups.filter((_, i) => i !== idx)
+    };
+  }
+
+  function addAccessUser(): void {
+    const username = newUserName.trim();
+    if (!username) return;
+    if (tplPolicy.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
+      pushToast({ title: `User "${username}" already exists`, tone: 'warning' });
+      return;
+    }
+    tplPolicy = {
+      ...tplPolicy,
+      users: [...tplPolicy.users, { username, templates: [] }]
+    };
+    newUserName = '';
+  }
+
+  function removeAccessUser(idx: number): void {
+    tplPolicy = {
+      ...tplPolicy,
+      users: tplPolicy.users.filter((_, i) => i !== idx)
+    };
+  }
+
+  async function saveTemplateAccess(): Promise<void> {
+    tplAccessSaving = true;
+    try {
+      tplPolicy = await ketoApi.adminSaveTemplateAccess(tplPolicy);
+      pushToast({ title: 'App & desktop access saved', tone: 'success' });
+    } catch (err) {
+      pushToast({ title: 'Could not save access policy', description: errorMessage(err), tone: 'danger' });
+    } finally {
+      tplAccessSaving = false;
+    }
+  }
+
   async function loadTab(): Promise<void> {
     if (activeTab === 'access') {
       error = null;
-      loading = false;
+      loading = true;
+      try {
+        const res = await ketoApi.adminGetTemplateAccess();
+        tplPolicy = res.policy;
+        tplTargets = res.templates;
+        tplRbacGroups = res.rbacGroups;
+        tplAccessLoaded = true;
+      } catch (err) {
+        error = errorMessage(err);
+      } finally {
+        loading = false;
+      }
       return;
     }
     if (visibleTabs.length === 0) {
@@ -309,7 +397,119 @@
       <ErrorState title="Admin request failed" description={error} onretry={loadTab} />
     </div>
   {:else if activeTab === 'access'}
-    <div class="u-main-body">
+    <div class="u-main-body kx-access-stack">
+      <Panel title="Apps & desktops access" pill="Default deny">
+        {#snippet aside()}
+          {#if session.canManageAccess || session.can('templates.manage')}
+            <Button size="sm" variant="primary" loading={tplAccessSaving} onclick={() => void saveTemplateAccess()}>Save access</Button>
+          {/if}
+        {/snippet}
+        <div class="kx-acl">
+          <Callout tone="info" word="Default deny">
+            Users without an explicit group or user assignment see zero apps or desktops. Match Authentik group names (e.g. <span class="u-mono">grp-friends</span>) or list usernames directly inside custom Keto groups.
+          </Callout>
+
+          <section class="kx-acl-sec">
+            <div class="kx-acl-head">
+              <h3>Groups ({tplPolicy.groups.length})</h3>
+              {#if tplRbacGroups.length > 0}
+                <span class="kx-acl-hint">Known Authentik groups: {tplRbacGroups.join(', ')}</span>
+              {/if}
+            </div>
+            {#if session.canManageAccess || session.can('templates.manage')}
+              <div class="kx-acl-add">
+                <Input bind:value={newGroupName} placeholder="Group name (e.g. friends or grp-friends)" />
+                <Input bind:value={newGroupDesc} placeholder="Description (optional)" />
+                <Button size="sm" onclick={addAccessGroup}>Add group</Button>
+              </div>
+            {/if}
+            {#if tplAccessLoaded && tplPolicy.groups.length === 0}
+              <p class="kx-acl-empty">No app access groups configured yet.</p>
+            {:else}
+              <div class="kx-acl-cards">
+                {#each tplPolicy.groups as g, gi (g.name)}
+                  <div class="kx-acl-card">
+                    <div class="kx-acl-card-top">
+                      <div>
+                        <strong>{g.name}</strong>
+                        {#if g.description}<span> · {g.description}</span>{/if}
+                      </div>
+                      {#if session.canManageAccess || session.can('templates.manage')}
+                        <Button size="sm" variant="ghost" onclick={() => removeAccessGroup(gi)}>Remove</Button>
+                      {/if}
+                    </div>
+                    <TagInput
+                      bind:value={g.members}
+                      label="Extra member usernames (in addition to Authentik group members)"
+                      placeholder="Add username..."
+                      disabled={!session.canManageAccess && !session.can('templates.manage')}
+                    />
+                    <div class="kx-acl-tpls">
+                      <span class="kx-acl-tpls-lbl">Allowed apps & desktops:</span>
+                      <div class="kx-acl-checks">
+                        {#each tplTargets as tpl (tpl.name)}
+                          <Checkbox
+                            label={tpl.displayName}
+                            checked={g.templates.includes(tpl.name)}
+                            disabled={!session.canManageAccess && !session.can('templates.manage')}
+                            onchange={() => {
+                              g.templates = toggleTplItem(g.templates, tpl.name);
+                            }}
+                          />
+                        {/each}
+                      </div>
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          </section>
+
+          <section class="kx-acl-sec">
+            <div class="kx-acl-head">
+              <h3>Individual users ({tplPolicy.users.length})</h3>
+            </div>
+            {#if session.canManageAccess || session.can('templates.manage')}
+              <div class="kx-acl-add">
+                <Input bind:value={newUserName} placeholder="Username (e.g. alice)" />
+                <Button size="sm" onclick={addAccessUser}>Add user</Button>
+              </div>
+            {/if}
+            {#if tplAccessLoaded && tplPolicy.users.length === 0}
+              <p class="kx-acl-empty">No direct user overrides configured.</p>
+            {:else}
+              <div class="kx-acl-cards">
+                {#each tplPolicy.users as u, ui (u.username)}
+                  <div class="kx-acl-card">
+                    <div class="kx-acl-card-top">
+                      <strong>{u.username}</strong>
+                      {#if session.canManageAccess || session.can('templates.manage')}
+                        <Button size="sm" variant="ghost" onclick={() => removeAccessUser(ui)}>Remove</Button>
+                      {/if}
+                    </div>
+                    <div class="kx-acl-tpls">
+                      <span class="kx-acl-tpls-lbl">Allowed apps & desktops:</span>
+                      <div class="kx-acl-checks">
+                        {#each tplTargets as tpl (tpl.name)}
+                          <Checkbox
+                            label={tpl.displayName}
+                            checked={u.templates.includes(tpl.name)}
+                            disabled={!session.canManageAccess && !session.can('templates.manage')}
+                            onchange={() => {
+                              u.templates = toggleTplItem(u.templates, tpl.name);
+                            }}
+                          />
+                        {/each}
+                      </div>
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          </section>
+        </div>
+      </Panel>
+
       <AccessManager {api} canManage={session.canManageAccess} />
     </div>
   {:else if activeTab === 'sessions'}
@@ -441,4 +641,20 @@
 <style>
   .x-sum { margin: 0; font-size: 14px; line-height: 22px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
   .x-sum strong { color: var(--ink); font-weight: 500; }
+  .kx-access-stack { display: flex; flex-direction: column; gap: 20px; }
+  .kx-acl { display: flex; flex-direction: column; gap: 20px; }
+  .kx-acl-sec { display: flex; flex-direction: column; gap: 10px; }
+  .kx-acl-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .kx-acl-head h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
+  .kx-acl-hint { font-size: 12px; color: var(--ink-subtle); }
+  .kx-acl-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .kx-acl-add > :global(.u-field) { flex: 1; min-width: 180px; }
+  .kx-acl-empty { margin: 0; font-size: 13px; color: var(--ink-muted); }
+  .kx-acl-cards { display: flex; flex-direction: column; gap: 10px; }
+  .kx-acl-card { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: var(--radius-md); background: var(--bg-200); box-shadow: inset 0 0 0 1px var(--line); }
+  .kx-acl-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+  .kx-acl-card-top span { color: var(--ink-muted); }
+  .kx-acl-tpls { display: flex; flex-direction: column; gap: 6px; }
+  .kx-acl-tpls-lbl { font-size: 12px; color: var(--ink-muted); }
+  .kx-acl-checks { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 </style>

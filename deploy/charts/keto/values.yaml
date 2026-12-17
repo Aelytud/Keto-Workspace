@@ -55,8 +55,8 @@ namespaces:
 # add their own in the admin pages; these come back as defined here on every upgrade.
 defaultTemplates:
   enabled: true
-  # Groups that may start them; add the groups of your identity provider.
-  allowedGroups: [workspace-users, admins]
+  # Groups that may start default templates (empty = deny all until granted in Keto Access & Groups).
+  allowedGroups: []
   timezone: UTC
   # The Keto desktop (desktop/ in this repository): XFCE with a dark theme and Keto wallpaper.
   desktopImage:

@@ -16,8 +16,8 @@ use keto_core::{
     rbac::DEFAULT_ACCESS_PERMISSIONS,
 };
 use keto_server::{
-    ControlPlaneStore, InMemoryApiTokenStore, InMemoryControlPlaneStore, KetoTokenVerifier,
-    ServerState,
+    ControlPlaneStore, InMemoryApiTokenStore, InMemoryControlPlaneStore,
+    InMemoryTemplateAccessStore, KetoTokenVerifier, ServerState,
 };
 use kronos_auth::{Auth, hash_api_token};
 use kronos_rbac::MemoryRbacStore;
@@ -130,6 +130,7 @@ async fn setup_app_with_tokens() -> (
         keto_server::SelkiesTokenClient::new(),
         rbac,
         Arc::new(token_store.clone()),
+        Arc::new(InMemoryTemplateAccessStore::new()),
     );
 
     // The production stack: Kronos middleware + auth + Keto routes.
@@ -463,6 +464,7 @@ async fn token_mode_mints_owner_token_in_stream_url() {
 
     let mut token_tpl = sample_tpl("selkies-token-ws", false, false);
     token_tpl.spec.selkies.token_mode = true;
+    token_tpl.spec.access.allowed_groups = vec!["workspace-users".to_string()];
     store.upsert_template(token_tpl).await.unwrap();
 
     let resp = app
@@ -1012,4 +1014,100 @@ async fn token_lifecycle_scopes_expiration_and_single_getters() {
             .status(),
         StatusCode::UNAUTHORIZED
     );
+}
+
+#[tokio::test]
+async fn default_deny_template_access_grants_only_assigned_apps_and_desktops() {
+    let (app, store, _tokens) = setup_app_with_tokens().await;
+    // Template with no allowedGroups/allowedUsers must deny by default.
+    store
+        .upsert_template(sample_tpl("locked-app", false, false))
+        .await
+        .unwrap();
+
+    // Unlisted user 'frank' gets 403 by default before any grants exist.
+    let mut denied_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/templates")
+        .header("X-authentik-username", "frank")
+        .header("X-authentik-uid", "uid-frank")
+        .header("X-authentik-groups", "friends")
+        .body(Body::empty())
+        .unwrap();
+    denied_req
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40000))));
+    let denied = app.clone().oneshot(denied_req).await.unwrap();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+    // Admin grants group 'friends' access to 'locked-app' and individual user 'gina' access to 'firefox-ephemeral'.
+    let mut save_req = Request::builder()
+        .method("PUT")
+        .uri("/api/v1/admin/template-access")
+        .header("X-authentik-username", "root")
+        .header("X-authentik-uid", "uid-root")
+        .header("X-authentik-groups", "admins")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            serde_json::json!({
+                "groups": [
+                    {
+                        "name": "friends",
+                        "description": "Friends group",
+                        "members": [],
+                        "templates": ["locked-app"]
+                    }
+                ],
+                "users": [
+                    {
+                        "username": "gina",
+                        "templates": ["firefox-ephemeral"]
+                    }
+                ]
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    save_req
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40001))));
+    let saved = app.clone().oneshot(save_req).await.unwrap();
+    assert_eq!(saved.status(), StatusCode::OK);
+
+    // 'frank' (in group 'friends') now sees ONLY 'locked-app'.
+    let mut frank_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/templates")
+        .header("X-authentik-username", "frank")
+        .header("X-authentik-uid", "uid-frank")
+        .header("X-authentik-groups", "friends")
+        .body(Body::empty())
+        .unwrap();
+    frank_req
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40002))));
+    let frank_res = app.clone().oneshot(frank_req).await.unwrap();
+    assert_eq!(frank_res.status(), StatusCode::OK);
+    let frank_val = read_json(frank_res).await;
+    let frank_list = frank_val.as_array().unwrap();
+    assert_eq!(frank_list.len(), 1);
+    assert_eq!(frank_list[0]["name"], "locked-app");
+
+    // 'gina' (direct user grant) sees ONLY 'firefox-ephemeral', and cannot launch 'locked-app'.
+    let mut gina_launch = Request::builder()
+        .method("POST")
+        .uri("/api/v1/workspaces")
+        .header("X-authentik-username", "gina")
+        .header("X-authentik-uid", "uid-gina")
+        .header("X-authentik-groups", "")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            serde_json::json!({ "templateRef": "locked-app" }).to_string(),
+        ))
+        .unwrap();
+    gina_launch
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40003))));
+    let gina_denied = app.oneshot(gina_launch).await.unwrap();
+    assert_eq!(gina_denied.status(), StatusCode::FORBIDDEN);
 }

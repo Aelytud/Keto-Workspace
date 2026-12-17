@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::capacity::{ClusterCapacity, compute_cluster_capacity};
 use crate::routes::user::WorkspaceDto;
 use crate::routes::{ServerState, compute_workspace_dto};
+use crate::template_access::TemplateAccessPolicy;
 use kronos_http::ApiError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -557,4 +558,71 @@ fn serialize_crd_dto<T: Serialize>(
         raw_yaml,
         object,
     })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateAccessTargetDto {
+    pub name: String,
+    pub display_name: String,
+    pub category: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateAccessResponse {
+    pub policy: TemplateAccessPolicy,
+    pub templates: Vec<TemplateAccessTargetDto>,
+    pub rbac_groups: Vec<String>,
+}
+
+/// `GET /api/v1/admin/template-access` – Lists template access groups, per-user grants, and catalog targets.
+pub async fn get_template_access(
+    State(state): State<ServerState>,
+    principal: Principal,
+) -> Result<Json<TemplateAccessResponse>, ApiError> {
+    require_any_perm(
+        &principal,
+        &["rbac.read", "rbac.manage", "templates.manage"],
+    )?;
+    let policy = state.template_access.get().await?;
+    let mut templates = state.store.list_templates().await?;
+    templates.sort_by(|a, b| {
+        a.spec
+            .sort_order
+            .cmp(&b.spec.sort_order)
+            .then_with(|| a.metadata.name.cmp(&b.metadata.name))
+    });
+    let templates = templates
+        .into_iter()
+        .filter_map(|t| {
+            t.metadata.name.map(|name| TemplateAccessTargetDto {
+                name,
+                display_name: t.spec.display_name,
+                category: t.spec.category,
+            })
+        })
+        .collect();
+    let rbac_groups = state
+        .rbac
+        .list_groups()
+        .await
+        .map_or_default(|gs| gs.into_iter().map(|g| g.name).collect());
+
+    Ok(Json(TemplateAccessResponse {
+        policy,
+        templates,
+        rbac_groups,
+    }))
+}
+
+/// `PUT /api/v1/admin/template-access` – Replaces the default-deny app & desktop access policy.
+pub async fn put_template_access(
+    State(state): State<ServerState>,
+    principal: Principal,
+    Json(policy): Json<TemplateAccessPolicy>,
+) -> Result<Json<TemplateAccessPolicy>, ApiError> {
+    require_any_perm(&principal, &["rbac.manage", "templates.manage"])?;
+    let saved = state.template_access.save(policy).await?;
+    Ok(Json(saved))
 }

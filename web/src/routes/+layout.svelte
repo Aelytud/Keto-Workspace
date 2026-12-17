@@ -3,6 +3,7 @@
     Callout,
     KronosShell,
     ToastViewport,
+    initKronosTheme,
     keyboardActions, installKeyNav,
     kronosApps,
     pageTransition,
@@ -33,6 +34,10 @@
 
   const currentPath = $derived(page.url.pathname);
   const onLogin = $derived(currentPath.startsWith('/login'));
+
+  $effect(() => {
+    initKronosTheme();
+  });
 
   // Anonymous users are redirected to /login by the API client (401 handler).
   $effect(() => {

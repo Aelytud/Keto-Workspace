@@ -96,7 +96,7 @@ impl WorkspaceTemplateSpec {
         let no_restrictions =
             self.access.allowed_groups.is_empty() && self.access.allowed_users.is_empty();
         if no_restrictions {
-            return true;
+            return false;
         }
 
         if self

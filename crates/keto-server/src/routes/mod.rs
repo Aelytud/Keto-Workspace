@@ -19,6 +19,7 @@ use uuid::Uuid;
 use crate::quota::QuotaError;
 use crate::selkies::SelkiesTokenClient;
 use crate::store::{ControlPlaneStore, StoreError};
+use crate::template_access::TemplateAccessStore;
 use crate::token_store::ApiTokenStore;
 
 /// Cached per-workspace owner token used when `selkies.tokenMode` is enabled.
@@ -37,6 +38,7 @@ pub struct ServerState {
     pub selkies: SelkiesTokenClient,
     pub rbac: kronos_rbac::RbacService,
     pub tokens: Arc<dyn ApiTokenStore>,
+    pub template_access: Arc<dyn TemplateAccessStore>,
     pub owner_tokens: Arc<DashMap<String, OwnerTokenEntry>>,
     pub user_launch_locks: Arc<DashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -50,6 +52,7 @@ impl ServerState {
         selkies: SelkiesTokenClient,
         rbac: kronos_rbac::RbacService,
         tokens: Arc<dyn ApiTokenStore>,
+        template_access: Arc<dyn TemplateAccessStore>,
     ) -> Self {
         Self {
             config,
@@ -57,6 +60,7 @@ impl ServerState {
             selkies,
             rbac,
             tokens,
+            template_access,
             owner_tokens: Arc::new(DashMap::new()),
             user_launch_locks: Arc::new(DashMap::new()),
         }
@@ -143,6 +147,10 @@ pub fn router(state: ServerState) -> Router {
             get(admin::get_crd)
                 .put(admin::update_crd)
                 .delete(admin::delete_crd),
+        )
+        .route(
+            "/admin/template-access",
+            get(admin::get_template_access).put(admin::put_template_access),
         );
 
     Router::new()

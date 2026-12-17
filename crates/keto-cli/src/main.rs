@@ -12,7 +12,7 @@ use keto_proxy::{
 };
 use keto_server::{
     ApiTokenStore, KetoTokenVerifier, KubeApiTokenStore, KubeControlPlaneStore, KubeRbacStore,
-    SelkiesTokenClient, ServerState,
+    KubeTemplateAccessStore, SelkiesTokenClient, ServerState,
 };
 use kronos_auth::Auth;
 use kronos_config::{AppConfig as _, Source};
@@ -215,9 +215,13 @@ async fn run(source: Source, roles: &[Role]) -> anyhow::Result<()> {
     if roles.contains(&Role::Api) {
         let ns = &cfg.kubernetes;
         let store = Arc::new(KubeControlPlaneStore::spawn(
-            kube,
+            kube.clone(),
             ns.system_namespace.clone(),
             ns.workspaces_namespace.clone(),
+        ));
+        let template_access = Arc::new(KubeTemplateAccessStore::new(
+            kube,
+            ns.system_namespace.clone(),
         ));
         let state = ServerState::new(
             Arc::clone(&cfg),
@@ -225,6 +229,7 @@ async fn run(source: Source, roles: &[Role]) -> anyhow::Result<()> {
             SelkiesTokenClient::new(),
             rbac,
             token_store.context("token store")?,
+            template_access,
         );
         let api = auth.context("auth")?.install(keto_server::router(state));
         let shutdown = shutdown.clone();

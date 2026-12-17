@@ -6,6 +6,8 @@ import type {
   QuotaResponse,
   ShareDto,
   ShareRole,
+  TemplateAccessPolicy,
+  TemplateAccessResponse,
   WorkspaceDto
 } from '../types/keto.js';
 
@@ -56,7 +58,11 @@ export const ketoApi = {
   ) =>
     api.put<CrdEntryDto>(`/admin/crds/${kind}/${encodeURIComponent(name)}`, payload),
   adminDeleteCrd: (kind: CrdKindParam, name: string) =>
-    api.delete<void>(`/admin/crds/${kind}/${encodeURIComponent(name)}`)
+    api.delete<void>(`/admin/crds/${kind}/${encodeURIComponent(name)}`),
+  adminGetTemplateAccess: () =>
+    api.get<TemplateAccessResponse>('/admin/template-access'),
+  adminSaveTemplateAccess: (policy: TemplateAccessPolicy) =>
+    api.put<TemplateAccessPolicy>('/admin/template-access', policy)
 };
 
 export const DESKTOP_IMAGE = 'ghcr.io/aelytud/keto-desktop:latest';
