@@ -1,0 +1,5 @@
+[Plugins]
+blurEnabled=false
+
+[org.kde.kdecoration2]
+library=org.kde.breeze

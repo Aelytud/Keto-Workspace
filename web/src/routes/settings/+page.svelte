@@ -186,7 +186,7 @@
 
 {#snippet gitopsCell(entry: CrdRow)}
   {#if entry.gitops.managed}
-    <Status tone="warning">GitOps ({gitopsManagerLabel(entry.gitops.manager)})</Status>
+    <Status quiet>GitOps ({gitopsManagerLabel(entry.gitops.manager)})</Status>
   {:else}
     <Status tone="info" quiet>UI managed</Status>
   {/if}
@@ -195,7 +195,6 @@
 <PageLayout variant="settings">
   {#snippet header()}
     <PageHeader
-      breadcrumbs={[{ label: 'System' }, { label: 'Settings' }]}
       title="Settings"
       description="Configure workspace resource quotas and network egress policies."
       meta={headerMeta}

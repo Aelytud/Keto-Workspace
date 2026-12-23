@@ -213,7 +213,7 @@
 
 {#snippet gitopsCell(entry: TemplateRow)}
   {#if entry.gitops.managed}
-    <Status tone="warning">GitOps ({gitopsManagerLabel(entry.gitops.manager)})</Status>
+    <Status quiet>GitOps ({gitopsManagerLabel(entry.gitops.manager)})</Status>
   {:else}
     <Status tone="info" quiet>UI managed</Status>
   {/if}
@@ -222,7 +222,6 @@
 <PageLayout>
   {#snippet header()}
     <PageHeader
-      breadcrumbs={[{ label: 'Infrastructure' }, { label: 'Templates' }]}
       title="Templates"
       description="Manage workspace machine templates, container images, and resource profiles."
       meta={canView ? headerMeta : undefined}
@@ -271,7 +270,7 @@
       fields={filterFields}
       bind:filters
       bind:search
-      searchPlaceholder="Filter templates by name, category, or image…"
+      searchPlaceholder="Search name, category or image"
       summary="{filtered.length} of {crds.length}"
     />
 

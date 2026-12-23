@@ -115,7 +115,7 @@ export function buildNavGroups(currentPath: string): NavGroupDef[] {
   const system: NavGroupDef['items'] = [];
   if (canAccessTemplatePolicy()) {
     system.push({
-      label: 'Access & Groups',
+      label: 'Access & groups',
       icon: 'shield',
       href: '/access',
       active: currentPath === '/access',

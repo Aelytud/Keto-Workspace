@@ -7,7 +7,6 @@
 <PageLayout>
   {#snippet header()}
     <PageHeader
-      breadcrumbs={[{ label: 'System' }, { label: 'API tokens' }]}
       title="API tokens"
       description="Create scoped, expiring Bearer tokens for scripts, automation, and AI integrations."
     />

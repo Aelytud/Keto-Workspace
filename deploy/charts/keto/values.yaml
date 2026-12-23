@@ -58,7 +58,7 @@ defaultTemplates:
   # Groups that may start default templates (empty = deny all until granted in Keto Access & Groups).
   allowedGroups: []
   timezone: UTC
-  # The Keto desktop (desktop/ in this repository): XFCE with a dark theme and Keto wallpaper.
+  # The Keto desktop (desktop/ in this repository): KDE Plasma with the look of the Sencium dotfiles.
   desktopImage:
     repository: ghcr.io/aelytud/keto-desktop
     tag: "" # defaults to Chart.appVersion
@@ -67,59 +67,72 @@ defaultTemplates:
   items:
     keto-desktop:
       displayName: Linux Desktop
-      description: Debian with Chromium, Firefox, LibreOffice, Geany, Inkscape and VLC. Your home folder stays between sessions.
+      description: KDE Plasma on Arch with Firefox, Thunderbird, VS Code, Obsidian and LibreOffice. Your home folder stays between sessions.
       category: Desktop
       icon: mdi:desktop-classic
-      tags: [linux, debian, persistent]
+      tags: [linux, kde, persistent]
       sortOrder: 10
       image: &desktopImage keto-desktop
       shmSize: 2Gi
       multiMonitor: true
       persistentSize: 20Gi
-      requests: { cpu: 500m, memory: 1Gi }
+      requests: { cpu: 500m, memory: 1536Mi }
       limits: { cpu: "4", memory: 8Gi }
       prepull: true
     # The same desktop, same image and look; only the rules differ: nothing is kept.
     keto-desktop-temporary:
       displayName: Linux Desktop (temporary)
-      description: The same Debian desktop, starting clean every time. Nothing is kept when it stops.
+      description: The same desktop, starting clean every time. Nothing is kept when it stops.
       category: Desktop
       icon: mdi:desktop-classic
-      tags: [linux, debian, disposable]
+      tags: [linux, kde, disposable]
       sortOrder: 11
       image: *desktopImage
       shmSize: 2Gi
       multiMonitor: true
-      requests: { cpu: 500m, memory: 1Gi }
+      requests: { cpu: 500m, memory: 1536Mi }
       limits: { cpu: "4", memory: 8Gi }
       idleTimeout: 30m
       maxDuration: 8h
+    helium:
+      displayName: Helium
+      description: A lean Chromium browser without Google. Forgets everything when you close it.
+      category: Browser
+      icon: mdi:web
+      tags: [browser, disposable]
+      sortOrder: 20
+      image: lscr.io/linuxserver/helium:latest
+      shmSize: 2Gi
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { cpu: "2", memory: 4Gi }
+      idleTimeout: 20m
+      maxDuration: 6h
     firefox:
       displayName: Firefox
       description: A clean browser that forgets everything when you close it.
       category: Browser
       icon: mdi:firefox
       tags: [browser, disposable]
-      sortOrder: 20
+      sortOrder: 21
       image: lscr.io/linuxserver/firefox:latest
       requests: { cpu: 250m, memory: 512Mi }
       limits: { cpu: "2", memory: 4Gi }
       idleTimeout: 20m
       maxDuration: 6h
       prepull: true
-    chromium:
-      displayName: Chromium
-      description: Chromium for sites that want a Chrome engine. Nothing is kept afterwards.
-      category: Browser
-      icon: simple-icons:googlechrome
-      tags: [browser, disposable]
-      sortOrder: 21
-      image: lscr.io/linuxserver/chromium:latest
-      shmSize: 2Gi
+    thunderbird:
+      displayName: Thunderbird
+      description: Mail, calendar and contacts. Accounts and settings stay between sessions.
+      category: Mail
+      icon: simple-icons:thunderbird
+      tags: [mail, persistent]
+      sortOrder: 25
+      image: lscr.io/linuxserver/thunderbird:latest
+      persistentSize: 10Gi
       requests: { cpu: 250m, memory: 512Mi }
       limits: { cpu: "2", memory: 4Gi }
-      idleTimeout: 20m
-      maxDuration: 6h
+      idleTimeout: 45m
+      maxDuration: 16h
     vscodium:
       displayName: VSCodium
       description: The open build of VS Code for programming, with your projects kept between sessions.
@@ -134,17 +147,19 @@ defaultTemplates:
       limits: { cpu: "4", memory: 8Gi }
       idleTimeout: 45m
       maxDuration: 16h
-    libreoffice:
-      displayName: LibreOffice
-      description: Documents, spreadsheets and slides. Files stay in your home folder.
+    onlyoffice:
+      displayName: OnlyOffice
+      description: Documents, spreadsheets and slides in Word, Excel and PowerPoint format. Files stay in your home folder.
       category: Office
-      icon: simple-icons:libreoffice
+      icon: simple-icons:onlyoffice
       tags: [office, persistent]
       sortOrder: 40
-      image: lscr.io/linuxserver/libreoffice:latest
+      image: lscr.io/linuxserver/onlyoffice:latest
       persistentSize: 10Gi
       requests: { cpu: 250m, memory: 768Mi }
       limits: { cpu: "2", memory: 4Gi }
+      idleTimeout: 45m
+      maxDuration: 16h
     obsidian:
       displayName: Obsidian
       description: Notes in plain Markdown files, kept in your own vault.
@@ -156,6 +171,48 @@ defaultTemplates:
       persistentSize: 5Gi
       requests: { cpu: 250m, memory: 512Mi }
       limits: { cpu: "2", memory: 3Gi }
+      idleTimeout: 45m
+      maxDuration: 16h
+    krita:
+      displayName: Krita
+      description: Drawing and painting. Pictures stay in your home folder.
+      category: Creative
+      icon: simple-icons:krita
+      tags: [creative, persistent]
+      sortOrder: 60
+      image: lscr.io/linuxserver/krita:latest
+      shmSize: 2Gi
+      persistentSize: 10Gi
+      requests: { cpu: 500m, memory: 1Gi }
+      limits: { cpu: "4", memory: 8Gi }
+      idleTimeout: 45m
+      maxDuration: 16h
+    audacity:
+      displayName: Audacity
+      description: Record and edit sound. Projects stay in your home folder.
+      category: Creative
+      icon: simple-icons:audacity
+      tags: [creative, persistent]
+      sortOrder: 61
+      image: lscr.io/linuxserver/audacity:latest
+      persistentSize: 10Gi
+      requests: { cpu: 250m, memory: 512Mi }
+      limits: { cpu: "2", memory: 4Gi }
+      idleTimeout: 45m
+      maxDuration: 16h
+    filezilla:
+      displayName: FileZilla
+      description: Move files over FTP and SFTP. Saved servers stay between sessions.
+      category: Tools
+      icon: simple-icons:filezilla
+      tags: [files, persistent]
+      sortOrder: 70
+      image: lscr.io/linuxserver/filezilla:latest
+      persistentSize: 2Gi
+      requests: { cpu: 250m, memory: 256Mi }
+      limits: { cpu: "2", memory: 2Gi }
+      idleTimeout: 45m
+      maxDuration: 16h
 
 # CRDs live in crds/: Helm installs them once and never upgrades or deletes them
 # (`helm install --skip-crds` to manage them yourself via `keto crds`).

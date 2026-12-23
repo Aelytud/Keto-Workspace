@@ -44,10 +44,12 @@
 
   // linuxserver.io images that stream a desktop through Selkies, the way Keto expects.
   const STARTS: Start[] = [
-    { id: 'desktop', name: 'Linux desktop', blurb: 'Debian with browsers, LibreOffice, Geany and media tools.', category: 'Desktop', image: DESKTOP_IMAGE, brand: 'debian', keepFiles: true },
+    { id: 'desktop', name: 'Linux desktop', blurb: 'KDE Plasma on Arch with browser, mail, VS Code and office.', category: 'Desktop', image: DESKTOP_IMAGE, brand: 'archlinux', keepFiles: true },
     { id: 'firefox', name: 'Firefox', blurb: 'Just the browser, for sites that should not run on your own computer.', category: 'Browser', image: 'ghcr.io/linuxserver/firefox:latest', brand: 'firefox', keepFiles: false },
-    { id: 'chromium', name: 'Chromium', blurb: 'The open-source Chrome, clean each time.', category: 'Browser', image: 'ghcr.io/linuxserver/chromium:latest', brand: 'chromium', keepFiles: false },
-    { id: 'libreoffice', name: 'LibreOffice', blurb: 'Documents, spreadsheets and slides.', category: 'Office', image: 'ghcr.io/linuxserver/libreoffice:latest', brand: 'libreoffice', keepFiles: true },
+    { id: 'helium', name: 'Helium', blurb: 'A lean Chromium browser without Google.', category: 'Browser', image: 'ghcr.io/linuxserver/helium:latest', keepFiles: false },
+    { id: 'thunderbird', name: 'Thunderbird', blurb: 'Mail, calendar and contacts.', category: 'Office', image: 'ghcr.io/linuxserver/thunderbird:latest', brand: 'thunderbird', keepFiles: true },
+    { id: 'onlyoffice', name: 'OnlyOffice', blurb: 'Documents, spreadsheets and slides.', category: 'Office', image: 'ghcr.io/linuxserver/onlyoffice:latest', brand: 'onlyoffice', keepFiles: true },
+    { id: 'krita', name: 'Krita', blurb: 'Drawing and painting.', category: 'Creative', image: 'ghcr.io/linuxserver/krita:latest', brand: 'krita', keepFiles: true },
     { id: 'gimp', name: 'GIMP', blurb: 'Photo and image editing.', category: 'Creative', image: 'ghcr.io/linuxserver/gimp:latest', brand: 'gimp', keepFiles: true },
     { id: 'blender', name: 'Blender', blurb: '3D modelling and rendering. Wants a GPU.', category: 'Creative', image: 'ghcr.io/linuxserver/blender:latest', brand: 'blender', keepFiles: true },
     { id: 'custom', name: 'Your own image', blurb: 'Any container image that serves a desktop on port 3000.', category: 'Desktop', image: '', keepFiles: false }

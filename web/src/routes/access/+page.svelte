@@ -195,8 +195,7 @@
 <PageLayout>
   {#snippet header()}
     <PageHeader
-      breadcrumbs={[{ label: 'System' }, { label: 'Access & Groups' }]}
-      title="Access & Groups"
+      title="Access & groups"
       description="Manage RBAC permission groups and default-deny app & desktop template access."
       tabs={tabItems.length > 0 ? tabItems : undefined}
       {activeTab}

@@ -401,7 +401,6 @@
 <PageLayout inspector={selectedWs ? wsInspector : undefined}>
   {#snippet header()}
     <PageHeader
-      breadcrumbs={[{ label: 'Workspaces', href: '/' }, { label: 'My sessions' }]}
       title="My sessions"
       meta={headerMeta}
     >

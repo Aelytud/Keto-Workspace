@@ -30,7 +30,7 @@ function template(name: string, displayName: string, category: string, icon: str
 }
 
 const templates = [
-  template('keto-desktop', 'Linux Desktop', 'Desktop', 'monitor', '4', '8Gi', { persistent: true, description: 'A Debian XFCE desktop with Firefox, LibreOffice and Geany.', tags: ['xfce', 'office'] }),
+  template('keto-desktop', 'Linux Desktop', 'Desktop', 'monitor', '4', '8Gi', { persistent: true, description: 'A KDE Plasma desktop with Firefox, VS Code, LibreOffice.', tags: ['xfce', 'office'] }),
   template('steam', 'Steam Gaming', 'Gaming', 'gamepad', '8', '16Gi', { gpu: true, persistent: true, description: 'Steam Big Picture on a GPU node, streamed with low latency.', tags: ['gpu', 'games'] }),
   template('browser', 'Private Browser', 'Tools', 'globe', '2', '3Gi', { description: 'A throw-away Firefox that forgets everything when it stops.', tags: ['ephemeral'] }),
   template('dev', 'Dev Box', 'Development', 'code', '6', '12Gi', { persistent: true, description: 'VS Code, Docker-in-Docker and the usual toolchains.', tags: ['code'] })

@@ -1,7 +1,0 @@
-[user]
-pinned=/usr/share/applications/chromium.desktop;/usr/share/applications/thunar.desktop;/usr/share/applications/xfce4-terminal.desktop;/usr/share/applications/geany.desktop;/usr/share/applications/libreoffice-writer.desktop;/usr/share/applications/xfce-settings-manager.desktop;
-indicatorOrientation=0
-indicatorStyle=1
-indicatorColorFromTheme=false
-indicatorColor=rgb(222,224,230)
-inactiveColor=rgb(140,145,155)

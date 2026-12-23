@@ -110,7 +110,6 @@
   <PageLayout>
     {#snippet header()}
       <PageHeader
-        breadcrumbs={[{ label: 'Workspaces', href: '/workspaces' }, { label: 'Live sessions' }]}
         title="Live sessions"
         description="Inspect and control active user workspaces across the cluster."
         meta={canView ? headerMeta : undefined}

@@ -330,7 +330,7 @@
   let shareOpen = $state(false);
   const adminHref = $derived(defaultAdminHref());
   const accountMenu = $derived<MenuItem[]>([
-    ...(session.canViewAccess ? [{ label: 'Access & Groups', onSelect: () => void goto('/access') }] : []),
+    ...(session.canViewAccess ? [{ label: 'Access & groups', onSelect: () => void goto('/access') }] : []),
     ...(session.user && session.user.method !== 'dev'
       ? [{ label: 'Sign out', onSelect: () => void session.logout() }]
       : [])
@@ -389,7 +389,7 @@
           <a class="kx-btn" href={adminHref}><Icon name="settings" size={14} />Admin</a>
         {/if}
         <AccountPanel placement="topbar" name={session.user?.displayName || session.user?.username || 'Signed in'}
-          sub={session.user?.username} items={accountMenu} />
+          sub={session.user?.username} email={session.user?.email ?? undefined} items={accountMenu} />
       </div>
     </header>
 
@@ -591,7 +591,7 @@
   .kx-brand { display: inline-flex; align-items: center; gap: var(--space-3); color: var(--ink); font-size: 15px; line-height: 20px; font-weight: 600; text-decoration: none; }
   .kx-brand img { border-radius: 6px; }
   .kx-top-right { display: flex; align-items: center; gap: var(--space-2); }
-  .kx-btn { display: inline-flex; align-items: center; gap: var(--space-2); height: 34px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-md); background: none; color: var(--ink); font: inherit; font-size: 14px; text-decoration: none; cursor: pointer; }
+  .kx-btn { display: inline-flex; align-items: center; gap: var(--space-2); height: var(--control-md); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-md); background: none; color: var(--ink); font: inherit; font-size: 14px; text-decoration: none; cursor: pointer; }
   .kx-btn.is-solid { background: var(--ink); color: var(--bg-000); }
   .kx-btn.is-solid:hover { background: color-mix(in srgb, var(--ink) 85%, var(--bg-000)); }
   .kx-btn:hover { background: var(--bg-100); }
@@ -601,12 +601,13 @@
   @media (max-width: 760px) {
     .kx-brand span, .kx-usage { display: none; }
     .kx-btn { padding: 0 var(--space-1); }
+    .kx-btn.is-solid { padding: 0 var(--space-3); }
   }
   .kx-main { position: relative; z-index: 1; flex: 1; min-height: 0; overflow: auto; padding: 9vh var(--space-6) var(--space-6); }
   .kx-note { max-width: 980px; margin: 0 auto var(--space-6); }
   .kx-box { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--space-12); max-width: 980px; margin: 0 auto; }
 
-  .kx-input { width: 100%; height: 56px; padding: 0 var(--space-1); border: 0; border-bottom: 1px solid var(--line-strong); background: none; color: var(--ink); font: inherit; font-size: 24px; letter-spacing: -0.01em; }
+  .kx-input { width: 100%; height: 56px; padding: 0 var(--space-2); border: 0; border-bottom: 1px solid var(--line-strong); background: none; color: var(--ink); font: inherit; font-size: 24px; letter-spacing: -0.01em; }
   .kx-input:focus { outline: none; border-bottom-color: var(--ink); }
   .kx-input::placeholder { color: var(--ink-subtle); }
   .kx-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; }

@@ -204,7 +204,6 @@
   <PageLayout>
     {#snippet header()}
       <PageHeader
-        breadcrumbs={[{ label: 'Infrastructure' }, { label: 'Nodes & GPU' }]}
         title="Nodes & GPU"
       />
     {/snippet}
@@ -217,7 +216,6 @@
   <PageLayout>
     {#snippet header()}
       <PageHeader
-        breadcrumbs={[{ label: 'Infrastructure' }, { label: 'Nodes & GPU' }]}
         title="Nodes & GPU"
       />
     {/snippet}
@@ -230,7 +228,6 @@
     {gpuPools}
     bind:selectedId
     widthKey="keto-cluster-nodes"
-    breadcrumbs={[{ label: 'Infrastructure' }, { label: 'Nodes & GPU' }]}
     title="Nodes & GPU"
     description="Cluster compute, memory, and GPU accelerator capacity across Kubernetes nodes."
     meta={headerMeta}
