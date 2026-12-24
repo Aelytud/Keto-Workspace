@@ -1,0 +1,2 @@
+#!/bin/bash
+exec dbus-launch --exit-with-session zeditor --foreground

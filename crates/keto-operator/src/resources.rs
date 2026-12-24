@@ -280,6 +280,26 @@ pub fn build_pod(
         );
     }
 
+    // Sharp text: full colour resolution and a finer quality than Selkies' defaults. Browsers that
+    // cannot decode 4:4:4 fall back to 4:2:0 and get the exact pixels once the picture holds still.
+    for (name, value) in [
+        ("SELKIES_VIDEO_FULLCOLOR", "true"),
+        ("SELKIES_VIDEO_CRF", "20,5-50"),
+        ("SELKIES_VIDEO_PAINTOVER_CRF", "10,5-50"),
+        ("SELKIES_VIDEO_LOSSLESS_STILL", "true"),
+    ] {
+        if !env.iter().any(|e| e.name == name) {
+            upsert_env(
+                &mut env,
+                EnvVar {
+                    name: name.to_string(),
+                    value: Some(value.to_string()),
+                    value_from: None,
+                },
+            );
+        }
+    }
+
     if tpl.spec.selkies.token_mode {
         upsert_env(
             &mut env,

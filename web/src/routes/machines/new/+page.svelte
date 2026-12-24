@@ -46,7 +46,7 @@
   const STARTS: Start[] = [
     { id: 'desktop', name: 'Linux desktop', blurb: 'KDE Plasma on Arch with browser, mail, VS Code and office.', category: 'Desktop', image: DESKTOP_IMAGE, brand: 'archlinux', keepFiles: true },
     { id: 'firefox', name: 'Firefox', blurb: 'Just the browser, for sites that should not run on your own computer.', category: 'Browser', image: 'ghcr.io/linuxserver/firefox:latest', brand: 'firefox', keepFiles: false },
-    { id: 'helium', name: 'Helium', blurb: 'A lean Chromium browser without Google.', category: 'Browser', image: 'ghcr.io/linuxserver/helium:latest', keepFiles: false },
+    { id: 'helium', name: 'Helium', blurb: 'A lean Chromium browser without Google.', category: 'Browser', image: 'ghcr.io/linuxserver/helium:latest', brand: 'helium', keepFiles: false },
     { id: 'thunderbird', name: 'Thunderbird', blurb: 'Mail, calendar and contacts.', category: 'Office', image: 'ghcr.io/linuxserver/thunderbird:latest', brand: 'thunderbird', keepFiles: true },
     { id: 'onlyoffice', name: 'OnlyOffice', blurb: 'Documents, spreadsheets and slides.', category: 'Office', image: 'ghcr.io/linuxserver/onlyoffice:latest', brand: 'onlyoffice', keepFiles: true },
     { id: 'krita', name: 'Krita', blurb: 'Drawing and painting.', category: 'Creative', image: 'ghcr.io/linuxserver/krita:latest', brand: 'krita', keepFiles: true },
@@ -82,6 +82,7 @@
       description: s.blurb,
       category: s.category,
       icon: startIcon(s),
+      brand: logoOf(s),
       badge: s.keepFiles ? 'Persistent' : 'Ephemeral'
     }))
   );

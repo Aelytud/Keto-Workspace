@@ -8,8 +8,10 @@
 {{- range $name, $t := $d.items }}
 {{- if ne (toString $t.enabled) "false" }}
 {{- $image := $t.image }}
-{{- if eq $image "keto-desktop" }}
-{{- $image = printf "%s:%s" $d.desktopImage.repository (default $root.Chart.AppVersion $d.desktopImage.tag) }}
+{{- /* The two images Keto builds itself follow the chart's version. */}}
+{{- $own := get (dict "keto-desktop" $d.desktopImage "keto-zed" $d.zedImage) $image }}
+{{- if $own }}
+{{- $image = printf "%s:%s" $own.repository (default $root.Chart.AppVersion $own.tag) }}
 {{- end }}
 ---
 apiVersion: keto.io/v1alpha1
@@ -29,8 +31,8 @@ spec:
   container:
     image: {{ $image | quote }}
     imagePullPolicy: IfNotPresent
-    {{- if and (eq $t.image "keto-desktop") $d.desktopImage.pullSecrets }}
-    imagePullSecrets: {{ toJson $d.desktopImage.pullSecrets }}
+    {{- if and $own $own.pullSecrets }}
+    imagePullSecrets: {{ toJson $own.pullSecrets }}
     {{- end }}
     shmSize: {{ default "1Gi" $t.shmSize | quote }}
     env:

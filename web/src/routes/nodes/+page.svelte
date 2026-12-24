@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    Button,
+    RefreshButton,
     ClusterNodes,
     EmptyState,
     ErrorState,
@@ -236,7 +236,7 @@
     emptyDescription="Waiting for Kubernetes node capacity metrics."
   >
     {#snippet actions()}
-      <Button icon="refresh" {loading} onclick={loadCapacity}>Refresh</Button>
+      <RefreshButton onrefresh={async () => { await loadCapacity(); return !error; }}>Refresh</RefreshButton>
     {/snippet}
     {#snippet before()}
       {#if error}

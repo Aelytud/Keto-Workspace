@@ -21,7 +21,7 @@
    * the template is (desktop, browser, development …), never letters standing in for a logo.
    */
   interface Props {
-    template: { name: string; displayName: string; category?: string } | undefined;
+    template: { name: string; displayName: string; category?: string; icon?: string } | undefined;
     size?: number;
     /** Square box around the mark in px; 0 for none. */
     box?: number;

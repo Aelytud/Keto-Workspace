@@ -35,6 +35,9 @@ jobs:
           - suffix: "-desktop"
             context: desktop
             dockerfile: desktop/Dockerfile
+          - suffix: "-zed"
+            context: zed
+            dockerfile: zed/Dockerfile
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3

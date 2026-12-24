@@ -447,7 +447,7 @@
                     {@const off = r.t.availability.status === 'NodeOffline'}
                     <SessionRow
                       title={r.t.spec.displayName}
-                      icon={templateLogo({ name: r.t.name, displayName: r.t.spec.displayName })}
+                      icon={templateLogo({ name: r.t.name, displayName: r.t.spec.displayName, icon: r.t.spec.icon })}
                       fallbackIcon={kindIcon(r.t.spec.category, r.t.name)}
                       meta={off ? 'unavailable' : kept(r.t) ? 'your files are waiting' : r.t.spec.category}
                       {off}

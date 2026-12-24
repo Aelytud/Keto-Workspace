@@ -1,8 +1,11 @@
 <script lang="ts">
   import {
     AsciiLayer,
+    brandColor,
+    BrandMark,
     Button,
     Callout,
+    getKronosTheme,
     SectionDisclosure,
     Status,
     Steps,
@@ -10,11 +13,11 @@
     type StepItem,
     type TimelineItem
   } from '@aelytud/kronos-ui';
+  import { templateLogo } from '../workspace.js';
   import type { WorkspaceDto, WorkspacePhase } from '../types/keto.js';
 
   interface Props {
     workspace: WorkspaceDto | null;
-    sseConnected: boolean;
     sseError: string | null;
     deleted?: boolean;
     fatalError?: string | null;
@@ -24,7 +27,6 @@
 
   let {
     workspace,
-    sseConnected,
     sseError,
     deleted = false,
     fatalError = null,
@@ -61,23 +63,24 @@
       'Check recent Kubernetes events below.'
   );
 
-  // A clock for the running step: waiting feels shorter when you see it move.
+  /** The app being started gives the window its colour: logo, progress and background. */
+  const logo = $derived(
+    workspace?.template
+      ? templateLogo({ name: workspace.spec.templateRef, displayName: workspace.template.displayName ?? '', icon: workspace.template.icon })
+      : null
+  );
+  const tint = $derived((logo && brandColor(logo, getKronosTheme() === 'light' ? 'light' : 'dark')) || 'var(--brand-keto)');
+
+  // A clock for the whole start: waiting feels shorter when you see it move.
   let now = $state(Date.now());
   $effect(() => {
     const t = setInterval(() => (now = Date.now()), 1000);
     return () => clearInterval(t);
   });
-  let stageStart = $state(Date.now());
-  let lastIndex = -1;
-  $effect(() => {
-    if (currentIndex !== lastIndex) {
-      lastIndex = currentIndex;
-      stageStart = Date.now();
-    }
-  });
+  const opened = Date.now();
   const elapsed = $derived.by(() => {
-    const s = Math.max(0, Math.round((now - stageStart) / 1000));
-    return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+    const t = Math.max(0, Math.round((now - opened) / 1000));
+    return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
   });
   /** The newest event, in plain words, under the step it belongs to. */
   const latestEvent = $derived.by(() => {
@@ -99,7 +102,7 @@
       hint: stage.hint,
       detail:
         idx === currentIndex && !isFailed && !isStopped && !isTerminal
-          ? [elapsed, latestEvent].filter(Boolean).join(' · ')
+          ? latestEvent || undefined
           : undefined
     }))
   );
@@ -120,12 +123,13 @@
   );
 </script>
 
-<div class="boot-root">
-  <div class="boot-bg" aria-hidden="true"><AsciiLayer variant="hexdump" cell={12} strength={0.18} speed={0.5} /></div>
+<div class="boot-root" style:--boot={tint}>
+  <div class="boot-bg" aria-hidden="true"><AsciiLayer variant="hexdump" cell={12} ink={tint} strength={0.32} speed={0.5} /></div>
 
   <div class="boot-card">
     <div class="boot-head">
-      <div>
+      {#if logo}<BrandMark icon={logo} size={36} />{/if}
+      <div class="boot-name">
         <h1 class="boot-title">
           {workspace?.template?.displayName || workspace?.spec.templateRef || 'Starting workspace'}
         </h1>
@@ -143,9 +147,7 @@
       {:else if isFailed}
         <Status tone="danger">Failed</Status>
       {:else}
-        <span class="boot-live" class:is-off={!sseConnected} title={sseConnected ? 'Updates arrive live' : 'Waiting for live updates'}>
-          <span aria-hidden="true"></span>{sseConnected ? 'Live' : 'Reconnecting'}
-        </span>
+        <span class="boot-time" title="Time since you opened this page">{elapsed}</span>
       {/if}
     </div>
 
@@ -164,13 +166,15 @@
         </Callout>
       {/if}
 
-      <Steps
-        items={stepItems}
-        current={currentIndex}
-        running={!isFailed && !isStopping}
-        failed={isFailed}
-        vertical
-      />
+      <div class="boot-steps">
+        <Steps
+          items={stepItems}
+          current={currentIndex}
+          running={!isFailed && !isStopping}
+          failed={isFailed}
+          vertical
+        />
+      </div>
     {/if}
 
     {#if eventItems.length > 0}
@@ -241,10 +245,13 @@
 
   .boot-head {
     display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
+    align-items: center;
     gap: var(--space-4);
   }
+
+  .boot-name { flex: 1; min-width: 0; }
+  /* The progress rail in the app's colour; the labels keep the text colour. */
+  .boot-steps :global(.u-step-bar) { --ink: var(--boot); }
 
   .boot-title {
     margin: 0;
@@ -261,11 +268,7 @@
     color: var(--ink-muted);
   }
 
-  .boot-live { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 12px; color: var(--ink-muted); }
-  .boot-live > span { width: 6px; height: 6px; border-radius: 50%; background: var(--success); animation: boot-breathe 2s ease-in-out infinite; }
-  .boot-live.is-off > span { background: var(--warning); }
-  @keyframes boot-breathe { 50% { opacity: 0.35; } }
-  @media (prefers-reduced-motion: reduce) { .boot-live > span { animation: none; } }
+  .boot-time { flex: none; font-family: var(--font-mono); font-size: 14px; line-height: 20px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
   .boot-events {
     max-height: 180px;
     overflow: auto;

@@ -535,6 +535,12 @@ mod tests {
         );
         assert_eq!(
             env.iter()
+                .find(|e| e.name == "SELKIES_VIDEO_FULLCOLOR")
+                .and_then(|e| e.value.as_deref()),
+            Some("true")
+        );
+        assert_eq!(
+            env.iter()
                 .find(|e| e.name == "SELKIES_TURN_HOST")
                 .and_then(|e| e.value.as_deref()),
             Some("turn.example.com")

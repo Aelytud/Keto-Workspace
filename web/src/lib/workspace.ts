@@ -1,4 +1,4 @@
-import { matchBrandIcon, type BrandIcon } from '@aelytud/kronos-ui';
+import { brandIcon, matchBrandIcon, type BrandIcon } from '@aelytud/kronos-ui';
 import type { CatalogTemplateDto, GitOpsManager, WorkspaceDto, WorkspacePhase } from './types/keto.js';
 
 export type SessionState = 'starting' | 'running' | 'paused' | 'stopping' | 'stopped' | 'error';
@@ -150,11 +150,15 @@ export function phaseLabel(phase: WorkspacePhase): string {
 }
 
 const logoCache = new Map<string, BrandIcon | null>();
-/** Brand logo for a template (Firefox, VS Code …) from the kit's icon pack, or null. */
-export function templateLogo(t: { name: string; displayName: string } | undefined): BrandIcon | null {
+/** Brand logo for a template from the kit's icon pack: its own `simple-icons:` icon, else by name, or null. */
+export function templateLogo(t: { name: string; displayName: string; icon?: string } | undefined): BrandIcon | null {
   if (!t) return null;
-  if (!logoCache.has(t.name)) logoCache.set(t.name, matchBrandIcon({ name: t.displayName, slug: t.name }));
-  return logoCache.get(t.name) ?? null;
+  const key = `${t.name} ${t.icon ?? ''}`;
+  if (!logoCache.has(key)) {
+    const own = t.icon?.startsWith('simple-icons:') ? brandIcon(t.icon.slice('simple-icons:'.length)) : null;
+    logoCache.set(key, own ?? matchBrandIcon({ name: t.displayName, slug: t.name }));
+  }
+  return logoCache.get(key) ?? null;
 }
 
 /** "2 h 14 min" since an ISO time, or ''. */

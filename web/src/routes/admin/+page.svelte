@@ -3,6 +3,7 @@
   import { page } from '$app/state';
   import {
     Button,
+    RefreshButton,
     ConfirmDialog,
     EmptyState,
     ErrorState,
@@ -116,7 +117,7 @@
       >
         {#snippet actions()}
           {#if canView}
-            <Button icon="refresh" {loading} onclick={loadSessions}>Refresh</Button>
+            <RefreshButton onrefresh={async () => { await loadSessions(); return !error; }}>Refresh</RefreshButton>
           {/if}
         {/snippet}
       </PageHeader>

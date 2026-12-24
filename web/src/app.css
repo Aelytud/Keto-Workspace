@@ -2,6 +2,9 @@
 @import "tailwindcss";
 @import "@aelytud/kronos-ui/tailwind.css";
 
+/* The first colour of the Keto logo. */
+:root { --brand-keto: oklch(0.71 0.17 51); }
+
 .k-session-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));

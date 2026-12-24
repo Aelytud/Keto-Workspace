@@ -64,12 +64,17 @@ defaultTemplates:
     tag: "" # defaults to Chart.appVersion
     # Pull secrets in the system namespace; the operator copies them next to the workspaces.
     pullSecrets: []
+  # The Zed editor (zed/ in this repository); tag and pull secrets as for desktopImage.
+  zedImage:
+    repository: ghcr.io/aelytud/keto-zed
+    tag: ""
+    pullSecrets: []
   items:
     keto-desktop:
       displayName: Linux Desktop
       description: KDE Plasma on Arch with Firefox, Thunderbird, VS Code, Obsidian and LibreOffice. Your home folder stays between sessions.
       category: Desktop
-      icon: mdi:desktop-classic
+      icon: simple-icons:archlinux
       tags: [linux, kde, persistent]
       sortOrder: 10
       image: &desktopImage keto-desktop
@@ -84,7 +89,7 @@ defaultTemplates:
       displayName: Linux Desktop (temporary)
       description: The same desktop, starting clean every time. Nothing is kept when it stops.
       category: Desktop
-      icon: mdi:desktop-classic
+      icon: simple-icons:archlinux
       tags: [linux, kde, disposable]
       sortOrder: 11
       image: *desktopImage
@@ -98,7 +103,7 @@ defaultTemplates:
       displayName: Helium
       description: A lean Chromium browser without Google. Forgets everything when you close it.
       category: Browser
-      icon: mdi:web
+      icon: simple-icons:heliumbrowser
       tags: [browser, disposable]
       sortOrder: 20
       image: lscr.io/linuxserver/helium:latest
@@ -111,7 +116,7 @@ defaultTemplates:
       displayName: Firefox
       description: A clean browser that forgets everything when you close it.
       category: Browser
-      icon: mdi:firefox
+      icon: simple-icons:firefox
       tags: [browser, disposable]
       sortOrder: 21
       image: lscr.io/linuxserver/firefox:latest
@@ -133,14 +138,14 @@ defaultTemplates:
       limits: { cpu: "2", memory: 4Gi }
       idleTimeout: 45m
       maxDuration: 16h
-    vscodium:
-      displayName: VSCodium
-      description: The open build of VS Code for programming, with your projects kept between sessions.
+    zed:
+      displayName: Zed
+      description: The fast code editor, set up like in the Sencium dotfiles. Your projects stay between sessions.
       category: Development
-      icon: simple-icons:vscodium
+      icon: simple-icons:zedindustries
       tags: [ide, dev, persistent]
       sortOrder: 30
-      image: lscr.io/linuxserver/vscodium:latest
+      image: keto-zed
       shmSize: 2Gi
       persistentSize: 20Gi
       requests: { cpu: 500m, memory: 1Gi }
@@ -198,19 +203,6 @@ defaultTemplates:
       persistentSize: 10Gi
       requests: { cpu: 250m, memory: 512Mi }
       limits: { cpu: "2", memory: 4Gi }
-      idleTimeout: 45m
-      maxDuration: 16h
-    filezilla:
-      displayName: FileZilla
-      description: Move files over FTP and SFTP. Saved servers stay between sessions.
-      category: Tools
-      icon: simple-icons:filezilla
-      tags: [files, persistent]
-      sortOrder: 70
-      image: lscr.io/linuxserver/filezilla:latest
-      persistentSize: 2Gi
-      requests: { cpu: 250m, memory: 256Mi }
-      limits: { cpu: "2", memory: 2Gi }
       idleTimeout: 45m
       maxDuration: 16h
 

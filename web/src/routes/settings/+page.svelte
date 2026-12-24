@@ -3,6 +3,7 @@
   import { page } from '$app/state';
   import {
     Button,
+    RefreshButton,
     ConfirmDialog,
     EmptyState,
     ErrorState,
@@ -204,7 +205,7 @@
     >
       {#snippet actions()}
         {#if tabItems.length > 0}
-          <Button icon="refresh" {loading} onclick={loadCrds}>Refresh</Button>
+          <RefreshButton onrefresh={async () => { await loadCrds(); return !error; }}>Refresh</RefreshButton>
           {#if canManageCurrent}
             <Button variant="primary" icon="plus" shortcut="c" onclick={openCreate}>
               New {activeTab === 'quotas' ? 'quota' : 'network policy'}

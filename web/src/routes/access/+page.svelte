@@ -3,7 +3,7 @@
   import { page } from '$app/state';
   import {
     AccessManager,
-    Button,
+    RefreshButton,
     EmptyState,
     ErrorState,
     PageHeader,
@@ -203,7 +203,7 @@
     >
       {#snippet actions()}
         {#if activeTab === 'templates' && canViewTemplatePolicy}
-          <Button icon="refresh" loading={tplLoading} onclick={loadTemplateAccess}>Refresh</Button>
+          <RefreshButton onrefresh={async () => { await loadTemplateAccess(); return !tplError; }}>Refresh</RefreshButton>
         {/if}
       {/snippet}
     </PageHeader>

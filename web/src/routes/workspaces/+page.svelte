@@ -3,6 +3,7 @@
   import { goto } from '$app/navigation';
   import {
     Button,
+    RefreshButton,
     ConfirmDialog,
     EmptyState,
     ErrorState,
@@ -405,7 +406,7 @@
       meta={headerMeta}
     >
       {#snippet actions()}
-        <Button icon="refresh" loading={loading} onclick={loadWorkspaces}>Refresh</Button>
+        <RefreshButton onrefresh={async () => { await loadWorkspaces(); return !error; }}>Refresh</RefreshButton>
         <Button href="/" variant="primary" icon="plus" shortcut="c">Launch app</Button>
       {/snippet}
     </PageHeader>

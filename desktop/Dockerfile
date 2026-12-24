@@ -15,7 +15,7 @@ RUN pacman -Syu --noconfirm --needed \
       fish eza bat fastfetch micro alacritty ttf-meslo-nerd noto-fonts noto-fonts-emoji ttf-liberation \
       git jq ripgrep fd btop wl-clipboard unzip zip \
       firefox thunderbird libreoffice-fresh code obsidian \
-      okular gwenview ark kcalc spectacle vlc vlc-plugins-all filezilla \
+      okular gwenview ark kcalc spectacle vlc vlc-plugins-all \
  && pacman -Scc --noconfirm \
  && find /usr/share/fonts -iname 'Meslo*' ! -name 'MesloLGSNerdFont-*' -delete \
  && rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/*

@@ -82,16 +82,18 @@
     }
   }
 
-  // Each new session starts at 1080p. Preserve per-resolution scale overrides across sessions.
+  // Each new session starts at the window's own pixels: any other size is stretched and looks soft.
+  // Only screens beyond QHD start at Full HD, 4K is much work for a CPU encoder. Scale overrides are kept.
   type Prefs = { res: string; scales?: Record<string, number>; sound: boolean; volume: number; mic: boolean };
   const key = $derived(`keto.stream.${workspace.name}`);
-  const defaults: Prefs = { res: '1080', sound: true, volume: 100, mic: false };
+  const startRes = () => (window.innerWidth * window.devicePixelRatio <= 2560 ? 'fit' : '1080');
+  const defaults: Prefs = { res: 'fit', sound: true, volume: 100, mic: false };
   let prefs = $state<Prefs>({ ...defaults });
   $effect(() => {
     try {
       const raw = localStorage.getItem(key);
       const saved = raw ? JSON.parse(raw) : {};
-      prefs = { ...defaults, ...saved, res: defaults.res };
+      prefs = { ...defaults, ...saved, res: startRes() };
     } catch {
       /* ignore broken entries */
     }
@@ -105,16 +107,31 @@
     }
   }
 
-  const RES: Record<string, [number, number]> = { '720': [1280, 720], '1080': [1920, 1080], '1440': [2560, 1440], '2160': [3840, 2160] };
+  const RES: Record<string, { label: string; size: [number, number] }> = {
+    '720': { label: 'HD', size: [1280, 720] },
+    '1080': { label: 'Full HD', size: [1920, 1080] },
+    '1440': { label: 'QHD', size: [2560, 1440] },
+    '2160': { label: '4K', size: [3840, 2160] }
+  };
+  /** The size in the shape of the screen the window is on: Full HD is 1920×1200 at 16:10 and 2560×1080 at 21:9. */
+  function sizeOf(v: string): [number, number] | null {
+    const base = RES[v]?.size;
+    if (!base) return null;
+    const [w, h] = base;
+    const shape = window.screen.width / window.screen.height || w / h;
+    const even = (n: number) => Math.min(4080, Math.round(n / 2) * 2); // encoders want even sides, Selkies stops at 4080
+    return shape < w / h ? [w, even(w / shape)] : [even(h * shape), h];
+  }
+  let streamed = $state<[number, number] | null>(null);
   /**
    * A fixed resolution is streamed at that size and stretched over the whole window by the
-   * browser, like a video player switching quality: 1080p on a 4K screen fills it, it does not sit
-   * small in a corner. An exact multiple (1080p on 4K) is scaled pixel for pixel and stays sharp.
+   * browser, like a video player switching quality: Full HD on a 4K screen fills it, it does not sit
+   * small in a corner. An exact multiple (Full HD on 4K) is scaled pixel for pixel and stays sharp.
    */
   let nativeHeight = $state(1080);
   let settle: number | undefined;
   const automatic = $derived(Math.min(300, Math.max(100,
-    Math.round(((RES[prefs.res]?.[1] ?? nativeHeight) / 1080) * 4) * 25)));
+    Math.round(((RES[prefs.res]?.size[1] ?? nativeHeight) / 1080) * 4) * 25)));
   const scale = $derived(prefs.scales?.[prefs.res] ?? automatic);
 
   function applyScale(pct: number): void {
@@ -123,7 +140,8 @@
   function setRes(v: string): void {
     if (viewer) return;
     save({ res: v });
-    const r = RES[v];
+    const r = sizeOf(v);
+    streamed = r;
     if (r) {
       send({ type: 'setScaleLocally', value: true });
       send({ type: 'setManualResolution', width: r[0], height: r[1] });
@@ -145,7 +163,7 @@
       el.id = 'keto-stream-style';
       doc.head.appendChild(el);
     }
-    const r = RES[prefs.res];
+    const r = sizeOf(prefs.res);
     const px = (frame?.clientWidth ?? 0) * window.devicePixelRatio;
     const factor = r && px ? px / r[0] : 0;
     const exact = factor >= 2 && Math.abs(factor - Math.round(factor)) < 0.01;
@@ -349,7 +367,7 @@
     <span class="hud-conn-dot" aria-hidden="true"></span>
     <span>Weak connection{#if connFacts.length}<span class="u-mono"> · {connFacts.join(' · ')}</span>{/if}</span>
     {#if !viewer && prefs.res !== '1080' && prefs.res !== '720'}
-      <button type="button" class="hud-link" onclick={() => setRes('1080')}>Use 1080p</button>
+      <button type="button" class="hud-link" onclick={() => setRes('1080')}>Use Full HD</button>
     {/if}
   </div>
 {/if}
@@ -409,11 +427,9 @@
             <h3>Resolution</h3>
             <Segmented block value={prefs.res} items={[
               { value: 'fit', label: 'Native' },
-              { value: '720', label: '720p' },
-              { value: '1080', label: '1080p' },
-              { value: '1440', label: '1440p' },
-              { value: '2160', label: '4K' }
+              ...Object.entries(RES).map(([value, r]) => ({ value, label: r.label }))
             ]} onchange={setRes} />
+            <p class="size">{streamed ? `${streamed[0]} × ${streamed[1]}` : 'Follows the window, sharpest picture'}</p>
             <Slider label="Scale" min={100} max={300} step={25} value={scale} unit="%" onchange={setScale} />
             <button class="auto" disabled={!prefs.scales?.[prefs.res]} onclick={() => setScale(0)}>Auto scale ({automatic}%)</button>
           </section>
@@ -635,4 +651,5 @@
   .hud-conn { position: absolute; top: var(--space-3); left: 50%; translate: -50% 0; z-index: 45; display: flex; align-items: center; gap: var(--space-2); max-width: calc(100% - 32px); padding: var(--space-2) var(--space-3); border-radius: 10px; background: var(--bg-100); box-shadow: inset 0 0 0 1px var(--line-strong); font-size: 12px; flex-wrap: wrap; }
   .hud-conn .u-mono { color: var(--ink-muted); }
   .hud-conn-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
+  .size { margin: 0; color: var(--ink-muted); font-size: var(--text-xs, 12px); font-variant-numeric: tabular-nums; }
 </style>

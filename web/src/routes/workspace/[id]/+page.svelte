@@ -129,7 +129,6 @@
   {#if !isReady}
     <BootOverlay
       workspace={stream.workspace}
-      sseConnected={stream.connected}
       sseError={stream.error}
       deleted={stream.deleted}
       fatalError={stream.fatalError}

@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     Button,
+    RefreshButton,
     ConfirmDialog,
     EmptyState,
     ErrorState,
@@ -228,7 +229,7 @@
     >
       {#snippet actions()}
         {#if canView}
-          <Button icon="refresh" {loading} onclick={loadTemplates}>Refresh</Button>
+          <RefreshButton onrefresh={async () => { await loadTemplates(); return !error; }}>Refresh</RefreshButton>
           {#if canManage}
             <Button icon="code" onclick={openCreateYaml}>New YAML</Button>
             <Button variant="primary" icon="plus" shortcut="c" href="/machines/new">
