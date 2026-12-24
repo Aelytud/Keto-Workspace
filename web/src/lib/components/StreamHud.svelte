@@ -286,6 +286,12 @@
     ].filter(Boolean) as string[]
   );
 
+  const liveFacts = $derived([
+    { label: 'Picture', unit: 'fps', value: typeof stats.fps === 'number' ? String(Math.round(stats.fps)) : '–' },
+    { label: 'Data rate', unit: 'Mbit/s', value: mbps !== null ? mbps.toFixed(1) : '–' },
+    { label: 'Delay', unit: 'ms', value: latency !== null ? String(Math.round(latency)) : '–' }
+  ]);
+
   // Live numbers only while the drawer is open.
   $effect(() => {
     if (!open || !direct) return;
@@ -399,7 +405,6 @@
         <div class="status">
           <span class="dot"></span>
           {viewer ? `Shared · ${workspace.shareRole}` : runningFor ? `Running for ${runningFor}` : 'Running'}
-          {#if direct && typeof stats.fps === 'number'}<span class="fps">{Math.round(stats.fps)} fps</span>{/if}
         </div>
       </div>
       <button bind:this={closeButton} type="button" class="close" aria-label="Close session controls"
@@ -407,8 +412,11 @@
     </header>
 
     <div class="body">
-      {#if direct && (latency !== null || mbps !== null)}
-        <span class="facts u-mono">{connFacts.join(' · ')}</span>
+      {#if direct}
+        <!-- Always there, also before the first numbers: nothing below may move. -->
+        <dl class="facts">
+          {#each liveFacts as f (f.unit)}<div><dt>{f.label}</dt><dd>{f.value}<span>{f.unit}</span></dd></div>{/each}
+        </dl>
       {/if}
       <div class="commands">
         <button aria-keyshortcuts="F" type="button" onclick={() => { open = false; ontogglefullscreen(); }}>
@@ -585,7 +593,10 @@
   }
   .panel .auto { justify-self: end; background: none; border: none; color: var(--ink-muted); font-size: 12px; cursor: pointer; }
   .panel .auto:disabled { cursor: default; }
-  .facts { display: block; margin: 0 var(--space-4) var(--space-3); font-size: 12px; color: var(--ink-muted); }
+  .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); margin: 0 var(--space-4) var(--space-3); }
+  .facts dt { font-size: 12px; line-height: 16px; color: var(--ink-muted); }
+  .facts dd { margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; white-space: nowrap; }
+  .facts dd span { margin-left: var(--space-1); font-size: 12px; font-weight: 400; color: var(--ink-muted); }
   .body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   header, .status, .commands, .commands button, .row, .clip-actions, .idle, .hud-upload {
     display: flex;
@@ -597,7 +608,6 @@
   .title strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; line-height: 22px; }
   .status, .end, .idle, .clip-actions, .hud-upload { color: var(--ink-muted); font-size: 12px; }
   .dot { width: 6px; height: 6px; background: var(--success); border-radius: 50%; flex: none; }
-  .fps { border-left: 1px solid var(--line-strong); padding-left: var(--space-2); line-height: 12px; }
   .close, .end { display: grid; place-items: center; }
   .panel .close { width: 32px; height: 32px; color: var(--ink-muted); border-radius: 6px; }
   .commands { padding: 0 var(--space-4) var(--space-3); gap: var(--space-2); flex-wrap: wrap; }
