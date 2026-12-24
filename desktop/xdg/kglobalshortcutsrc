@@ -1,0 +1,8 @@
+[services][sencium-theme-switcher.desktop]
+_launch=Meta+Shift+T
+
+[services][sencium-wallpaper-switcher.desktop]
+_launch=Meta+Shift+W
+
+[services][sencium-music-settings.desktop]
+_launch=Meta+Shift+L

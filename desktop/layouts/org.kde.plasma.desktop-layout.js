@@ -25,6 +25,12 @@ tasks.writeConfig("launchers", [
 ]);
 
 panel.addWidget("org.kde.plasma.panelspacer");
+
+// One click to the overlays; the shortcuts are Meta+Shift+T and Meta+Shift+W.
+["sencium-theme-switcher", "sencium-wallpaper-switcher"].forEach(function (id) {
+  var button = panel.addWidget("org.kde.plasma.icon");
+  button.writeConfig("url", "file:///usr/share/applications/" + id + ".desktop");
+});
 panel.addWidget("org.kde.plasma.systemtray");
 
 var clock = panel.addWidget("org.kde.plasma.digitalclock");
@@ -37,4 +43,8 @@ desktops().forEach(function (d) {
   d.wallpaperPlugin = "org.kde.image";
   d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
   d.writeConfig("Image", "file:///usr/share/backgrounds/keto/keto-wallpaper.png");
+
+  // The dotted Nothing clock of the dotfiles. On the left, because the screen has its final size
+  // only once a browser is connected.
+  d.addWidget("com.jaxparrow07.nothingkdewidgets.digitalclocklarge", 24, 8, 432, 240);
 });

@@ -1,583 +1,275 @@
 <script lang="ts">
+  /*
+   * Every session in one list: your own, what others share with you, and, with the right to manage
+   * sessions, everybody's. The launcher is for opening things; this page is for looking after them:
+   * what runs where, whose it is, what happened to it, and the files it keeps.
+   */
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import {
+    applyFilters,
     Button,
-    RefreshButton,
     ConfirmDialog,
     EmptyState,
     ErrorState,
-    Input,
+    FilterBar,
     Inspector,
     KeyValue,
-    LoadingBar,
     PageHeader,
     PageLayout,
+    RefreshButton,
     Section,
-    Segmented,
-    SessionCard,
     Skeleton,
     Status,
     Table,
     Timeline,
     errorMessage,
     pushToast,
-    type MetaItem,
-    type RailIconName,
+    type ActiveFilter,
     type TableColumn,
     type TimelineItem,
     type Tone
   } from '@aelytud/kronos-ui';
+  import ShareModal from '$lib/components/ShareModal.svelte';
+  import TemplateLogo from '$lib/components/TemplateLogo.svelte';
   import { ketoApi } from '$lib/api/keto.js';
+  import { canAccessLiveSessions } from '$lib/state/admin.js';
   import { setWorkspaces } from '$lib/state/notifications.svelte.js';
-  import {
-    canLaunchWorkspaces,
-    canReadQuota,
-    canReadWorkspaces,
-    getQuota,
-    refreshQuota,
-    session
-  } from '$lib/state/session.svelte.js';
-  import type { WorkspaceDto, WorkspacePhase } from '$lib/types/keto.js';
-  import { workspaceHref } from '$lib/workspace.js';
+  import { canLaunchWorkspaces, canReadWorkspaces, session } from '$lib/state/session.svelte.js';
+  import type { WorkspaceDto } from '$lib/types/keto.js';
+  import { idleLeft, sessionState, since, workspaceHref } from '$lib/workspace.js';
 
-  const quota = $derived(getQuota());
   const canLaunch = $derived(canLaunchWorkspaces());
+  const manages = $derived(canAccessLiveSessions());
 
-  let workspaces = $state<WorkspaceDto[]>([]);
-  let loading = $state(true);
+  let own = $state<WorkspaceDto[]>([]);
+  let all = $state<WorkspaceDto[]>([]);
+  let loaded = $state(false);
   let error = $state<string | null>(null);
-  let busyId = $state<string | null>(null);
-  let search = $state('');
-  let viewMode = $state<'cards' | 'table'>('cards');
-  let selectedName = $state<string | null>(page.url.searchParams.get('ws'));
-  let resetTargetId = $state<string | null>(null);
-  let deleteTargetId = $state<string | null>(null);
+  let busy = $state<string | null>(null);
+  let now = $state(Date.now());
+  let selected = $state<string | null>(page.url.searchParams.get('ws'));
+  let query = $state('');
+  let filters = $state<ActiveFilter[]>(
+    page.url.searchParams.get('owner') === 'me' ? [{ field: 'whose', op: 'is', value: 'mine' }] : []
+  );
+  let confirm = $state<{ kind: 'stop' | 'reset' | 'delete'; ws: WorkspaceDto } | null>(null);
+  let shareFor = $state<WorkspaceDto | null>(null);
+  let shareOpen = $state(false);
 
-  function canControl(ws: WorkspaceDto): boolean {
-    return !ws.shareRole && canLaunch;
-  }
+  // Own and shared sessions come with their rights; the full list adds everybody else's.
+  const mine = $derived(new Set(own.filter((w) => !w.shareRole).map((w) => w.name)));
+  const sessions = $derived([...own, ...all.filter((w) => !own.some((o) => o.name === w.name))]);
+  const controls = (w: WorkspaceDto) => mine.has(w.name) && canLaunch;
+  const title = (w: WorkspaceDto) => w.template?.displayName || w.spec.templateRef;
 
-  function isStoppedOrFailed(ws: WorkspaceDto): boolean {
-    return (
-      ws.spec.desiredState === 'Stopped' ||
-      ws.status.phase === 'Stopped' ||
-      ws.status.phase === 'Failed'
-    );
-  }
-
-  async function loadWorkspaces(): Promise<void> {
-    if (!canReadWorkspaces()) {
-      workspaces = [];
-      setWorkspaces([]);
-      loading = false;
-      error = null;
-      return;
-    }
-    loading = true;
-    error = null;
+  async function load(): Promise<boolean> {
     try {
-      const [list] = await Promise.all([
-        ketoApi.getWorkspaces(),
-        canReadQuota() ? refreshQuota() : Promise.resolve(null)
+      const [a, b] = await Promise.all([
+        canReadWorkspaces() ? ketoApi.getWorkspaces() : Promise.resolve([]),
+        manages ? ketoApi.adminListWorkspaces() : Promise.resolve([])
       ]);
-      workspaces = list;
-      setWorkspaces(list);
-      if (!selectedName && list[0]) {
-        selectedName = list[0].name;
-      }
+      own = a;
+      all = b;
+      setWorkspaces(a);
+      error = null;
+      return true;
     } catch (err) {
       error = errorMessage(err);
+      return false;
     } finally {
-      loading = false;
+      loaded = true;
+      now = Date.now();
     }
   }
-
   $effect(() => {
     if (!session.user) return;
-    void loadWorkspaces();
+    void load();
+    const t = setInterval(() => {
+      if (!document.hidden && !busy) void load();
+    }, 10_000);
+    return () => clearInterval(t);
   });
 
-  function phaseTone(phase: WorkspacePhase): Tone | undefined {
-    if (phase === 'Ready') return 'success';
-    if (phase === 'Failed') return 'danger';
-    if (phase === 'Stopped' || phase === 'Stopping') return undefined;
-    return 'warning';
+  const WORD = { starting: 'Starting', running: 'Running', stopping: 'Stopping', stopped: 'Stopped', error: 'Failed' } as const;
+  const TONE: Record<keyof typeof WORD, Tone | undefined> = { starting: 'warning', running: 'success', stopping: 'warning', stopped: undefined, error: 'danger' };
+  const stateOf = (w: WorkspaceDto) => sessionState(w.status.phase) as keyof typeof WORD;
+  const whose = (w: WorkspaceDto) => (mine.has(w.name) ? 'mine' : w.shareRole ? 'shared' : 'others');
+  const files = (w: WorkspaceDto) => (w.spec.ephemeral ? 'Thrown away when it stops' : 'Kept');
+  const activity = (w: WorkspaceDto) =>
+    stateOf(w) !== 'running' ? '' : w.status.activeConnections ? 'In use' : (idleLeft(w, now) ?? 'Nobody connected');
+
+  const options = (list: string[]) => [...new Set(list)].filter(Boolean).sort().map((v) => ({ value: v, label: v }));
+  const fields = $derived([
+    { key: 'whose', label: 'Whose', options: [{ value: 'mine', label: 'Mine' }, { value: 'shared', label: 'Shared with me' }, ...(manages ? [{ value: 'others', label: 'Other people' }] : [])] },
+    { key: 'state', label: 'Status', options: Object.entries(WORD).map(([value, label]) => ({ value, label })) },
+    { key: 'app', label: 'App', options: options(sessions.map(title)) },
+    ...(manages
+      ? [
+          { key: 'owner', label: 'Person', options: options(sessions.map((w) => w.spec.owner.username)) },
+          { key: 'node', label: 'Node', options: options(sessions.map((w) => w.status.nodeName ?? '')) }
+        ]
+      : [])
+  ]);
+  function value(w: WorkspaceDto, key: string): unknown {
+    if (key === 'whose') return whose(w);
+    if (key === 'state') return stateOf(w);
+    if (key === 'app') return title(w);
+    if (key === 'owner') return w.spec.owner.username;
+    if (key === 'node') return w.status.nodeName ?? '';
+    return w.name;
   }
+  const rows = $derived(applyFilters(sessions, filters, value, query, ['app', 'owner', 'node', 'name']));
+  const running = $derived(sessions.filter((w) => stateOf(w) === 'running').length);
+  const current = $derived(sessions.find((w) => w.name === selected) ?? null);
 
-  function sessionState(phase: WorkspacePhase): 'starting' | 'running' | 'stopping' | 'stopped' | 'error' {
-    if (phase === 'Ready') return 'running';
-    if (phase === 'Failed') return 'error';
-    if (phase === 'Stopping') return 'stopping';
-    if (phase === 'Stopped') return 'stopped';
-    return 'starting';
-  }
+  const columns = $derived<TableColumn<WorkspaceDto>[]>([
+    { key: 'app', label: 'App', sortable: true, sortValue: title, render: appCell },
+    ...(manages || sessions.some((w) => w.shareRole)
+      ? [{ key: 'owner', label: 'Person', sortable: true, sortValue: (w: WorkspaceDto) => w.spec.owner.username, text: (w: WorkspaceDto) => (mine.has(w.name) ? 'You' : w.spec.owner.username) }]
+      : []),
+    { key: 'state', label: 'Status', sortable: true, sortValue: stateOf, render: stateCell },
+    { key: 'activity', label: 'Activity', text: activity },
+    { key: 'since', label: 'Open for', sortable: true, sortValue: (w) => (w.status.startedAt ? -Date.parse(w.status.startedAt) : 0), text: (w) => (stateOf(w) === 'stopped' ? '' : since(w.status.startedAt, now)) },
+    { key: 'files', label: 'Files', optional: true, text: (w) => (w.spec.ephemeral ? 'Not kept' : 'Kept') },
+    { key: 'node', label: 'Node', optional: true, sortable: true, sortValue: (w) => w.status.nodeName ?? '', text: (w) => w.status.nodeName ?? '' }
+  ]);
 
-  function wsIcon(ws: WorkspaceDto): RailIconName {
-    const raw = (ws.template?.icon ?? '').trim().toLowerCase();
-    const cat = (ws.template?.category ?? ws.spec.templateRef).toLowerCase();
-    if (raw === 'terminal' || raw === 'globe' || raw === 'code' || raw === 'monitor' || raw === 'container' || raw === 'gamepad' || raw === 'box') {
-      return raw;
-    }
-    if (cat.includes('browser') || cat.includes('firefox') || cat.includes('chrome')) return 'globe';
-    if (cat.includes('code') || cat.includes('dev') || cat.includes('ide')) return 'code';
-    if (cat.includes('game')) return 'gamepad';
-    return 'monitor';
-  }
-
-  function wsHue(seed: string): number {
-    return [...seed].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 19);
-  }
-
-  const filtered = $derived.by(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return workspaces;
-    return workspaces.filter(
-      (ws) =>
-        ws.name.toLowerCase().includes(q) ||
-        ws.spec.templateRef.toLowerCase().includes(q) ||
-        (ws.template?.displayName.toLowerCase().includes(q) ?? false) ||
-        (ws.status.nodeName?.toLowerCase().includes(q) ?? false)
-    );
-  });
-
-  const selectedWs = $derived(
-    filtered.find((w) => w.name === selectedName) ?? filtered[0] ?? null
-  );
-
-  const headerMeta = $derived.by<MetaItem[]>(() => {
-    const running = workspaces.filter((w) => w.status.phase === 'Ready').length;
-    const failed = workspaces.filter((w) => w.status.phase === 'Failed').length;
-    const items: MetaItem[] = [
-      { value: workspaces.length, label: 'workspaces' },
-      { value: running, label: 'ready', tone: running > 0 ? 'success' : undefined }
-    ];
-    if (failed > 0) {
-      items.push({ value: failed, label: 'failed', tone: 'danger' });
-    }
-    if (quota?.effective?.limits.maxConcurrentWorkspaces !== undefined) {
-      items.push({
-        value: `${quota.usage.concurrentWorkspaces} / ${quota.effective.limits.maxConcurrentWorkspaces}`,
-        label: 'sessions'
-      });
-    }
-    return items;
-  });
-
-  async function handleResume(ws: WorkspaceDto): Promise<void> {
-    busyId = ws.name;
-    error = null;
+  async function act(ws: WorkspaceDto, run: () => Promise<unknown>, done: string): Promise<void> {
+    busy = ws.name;
     try {
-      const updated = await ketoApi.startWorkspace(ws.name);
-      await goto(workspaceHref(updated));
+      await run();
+      pushToast({ title: done, tone: 'success' });
+      await load();
     } catch (err) {
-      error = errorMessage(err);
+      pushToast({ title: `${title(ws)}: that did not work`, description: errorMessage(err), tone: 'danger' });
     } finally {
-      busyId = null;
+      busy = null;
     }
   }
-
-  async function handleStop(id: string): Promise<void> {
-    busyId = id;
-    error = null;
+  async function start(ws: WorkspaceDto): Promise<void> {
+    busy = ws.name;
     try {
-      await ketoApi.stopWorkspace(id);
-      pushToast({ title: `Stopping ${id}`, tone: 'info' });
-      await loadWorkspaces();
+      await goto(workspaceHref(await ketoApi.startWorkspace(ws.name)));
     } catch (err) {
-      error = errorMessage(err);
+      pushToast({ title: `Could not start ${title(ws)}`, description: errorMessage(err), tone: 'danger' });
     } finally {
-      busyId = null;
+      busy = null;
+    }
+  }
+  function stop(ws: WorkspaceDto): void {
+    // Somebody else's session, or files that are lost: ask first.
+    if (!mine.has(ws.name) || ws.spec.ephemeral) confirm = { kind: 'stop', ws };
+    else void act(ws, () => ketoApi.stopWorkspace(ws.name), `Stopping ${title(ws)}, your files are kept`);
+  }
+  const ASK = {
+    stop: (w: WorkspaceDto) => ({ title: `Stop ${title(w)}?`, text: `${mine.has(w.name) ? 'This' : `The session of ${w.spec.owner.username}`} ends at once.${w.spec.ephemeral ? ' Its files are thrown away.' : ' Saved files are kept, unsaved work is lost.'}`, button: 'Stop' }),
+    reset: (w: WorkspaceDto) => ({ title: `Empty the files of ${title(w)}?`, text: 'Everything saved in it is deleted for good. The next start begins fresh.', button: 'Delete the files' }),
+    delete: (w: WorkspaceDto) => ({ title: `Delete ${title(w)}?`, text: 'The session and everything saved in it are deleted for good.', button: 'Delete' })
+  };
+  const ask = $derived(confirm ? ASK[confirm.kind](confirm.ws) : null);
+  async function confirmed(): Promise<void> {
+    if (!confirm) return;
+    const { kind, ws } = confirm;
+    confirm = null;
+    if (kind === 'stop') await act(ws, () => (mine.has(ws.name) ? ketoApi.stopWorkspace(ws.name) : ketoApi.adminForceStop(ws.name)), `Stopping ${title(ws)}`);
+    else if (kind === 'reset') await act(ws, () => ketoApi.resetWorkspacePvc(ws.name), `The files of ${title(ws)} are deleted`);
+    else {
+      selected = null;
+      await act(ws, () => ketoApi.deleteWorkspace(ws.name), `${title(ws)} is deleted`);
     }
   }
 
-  async function handleExtend(id: string): Promise<void> {
-    busyId = id;
-    error = null;
-    try {
-      await ketoApi.extendWorkspace(id);
-      pushToast({ title: `Extended idle timeout for ${id}`, tone: 'success' });
-      await loadWorkspaces();
-    } catch (err) {
-      error = errorMessage(err);
-    } finally {
-      busyId = null;
-    }
-  }
-
-  async function confirmReset(): Promise<void> {
-    if (!resetTargetId) return;
-    const id = resetTargetId;
-    resetTargetId = null;
-    busyId = id;
-    error = null;
-    try {
-      await ketoApi.resetWorkspacePvc(id);
-      pushToast({ title: `Reset PVC for ${id}`, tone: 'warning' });
-      await loadWorkspaces();
-    } catch (err) {
-      error = errorMessage(err);
-    } finally {
-      busyId = null;
-    }
-  }
-
-  async function confirmDelete(): Promise<void> {
-    if (!deleteTargetId) return;
-    const id = deleteTargetId;
-    deleteTargetId = null;
-    busyId = id;
-    error = null;
-    try {
-      await ketoApi.deleteWorkspace(id);
-      pushToast({ title: `Deleted ${id}`, tone: 'danger' });
-      await loadWorkspaces();
-    } catch (err) {
-      error = errorMessage(err);
-    } finally {
-      busyId = null;
-    }
-  }
-
-  type WsRow = WorkspaceDto & Record<string, unknown>;
-
-  const columns: TableColumn<WsRow>[] = [
-    {
-      key: 'name',
-      label: 'Workspace',
-      sortable: true,
-      sortValue: (r) => r.name,
-      render: nameCell
-    },
-    { key: 'template', label: 'Template', muted: true, text: (r) => r.template?.displayName || r.spec.templateRef },
-    {
-      key: 'storage',
-      label: 'Storage',
-      muted: true,
-      text: (r) =>
-        r.shareRole
-          ? `Shared (${r.shareRole})`
-          : r.spec.ephemeral
-            ? 'Ephemeral'
-            : r.spec.pvcName || 'Persistent'
-    },
-    { key: 'node', label: 'Node', mono: true, muted: true, text: (r) => r.status.nodeName || '' },
-    { key: 'conns', label: 'Conns', num: true, text: (r) => r.status.activeConnections },
-    { key: 'phase', label: 'Phase', render: phaseCell }
-  ];
-
-  const selectedTimeline = $derived<TimelineItem[]>(
-    (selectedWs?.status.recentEvents ?? []).map((ev) => ({
+  const events = $derived<TimelineItem[]>(
+    (current?.status.recentEvents ?? []).map((ev) => ({
       time: ev.timestamp ? new Date(ev.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
       title: ev.reason,
       detail: ev.message,
       tone: ev.eventType === 'Warning' ? 'warning' : 'info'
     }))
   );
+  const open = (w: WorkspaceDto) => (mine.has(w.name) || Boolean(w.shareRole)) && !['stopped', 'error'].includes(stateOf(w));
+  const stoppable = (w: WorkspaceDto) => (controls(w) || (!mine.has(w.name) && manages)) && ['starting', 'running'].includes(stateOf(w));
 </script>
 
-{#snippet nameCell(r: WsRow)}
-  <span class="u-name u-mono">{r.name}</span>
+{#snippet appCell(w: WorkspaceDto)}
+  <button type="button" class="ss-app" onclick={() => (selected = w.name)}>
+    <TemplateLogo template={w.template} size={20} />
+    <span>{title(w)}</span>
+  </button>
+{/snippet}
+{#snippet stateCell(w: WorkspaceDto)}
+  <Status tone={TONE[stateOf(w)]}>{WORD[stateOf(w)]}</Status>
 {/snippet}
 
-{#snippet phaseCell(r: WsRow)}
-  <Status tone={phaseTone(r.status.phase)}>{r.status.phase}</Status>
-{/snippet}
-
-{#snippet wsInspector()}
-  {#if selectedWs}
-    <Inspector
-      title={selectedWs.template?.displayName || selectedWs.spec.templateRef}
-      subtitle="{selectedWs.name} · {selectedWs.status.nodeName || 'unscheduled'}"
-    >
-      {#snippet status()}
-        <Status tone={phaseTone(selectedWs.status.phase)}>{selectedWs.status.phase}</Status>
-      {/snippet}
-
-      {#snippet actions()}
-        {#if !isStoppedOrFailed(selectedWs)}
-          <Button
-            size="sm"
-            variant="secondary"
-            icon="external"
-            href={workspaceHref(selectedWs)}
-          >
-            Connect
-          </Button>
-          {#if selectedWs.status.phase === 'Ready' && canControl(selectedWs)}
-            <Button
-              size="sm"
-              variant="warning"
-              icon="clock"
-              loading={busyId === selectedWs.name}
-              onclick={() => handleExtend(selectedWs.name)}
-            >
-              Extend
-            </Button>
-          {/if}
-          {#if canControl(selectedWs)}
-            <Button
-              size="sm"
-              variant="danger"
-              icon="power"
-              loading={busyId === selectedWs.name}
-              onclick={() => handleStop(selectedWs.name)}
-            >
-              Stop
-            </Button>
-          {/if}
-        {:else}
-          {#if selectedWs.status.phase === 'Failed'}
-            <Button
-              size="sm"
-              variant="ghost"
-              icon="external"
-              href={workspaceHref(selectedWs)}
-            >
-              Events
-            </Button>
-          {/if}
-          {#if canControl(selectedWs)}
-            <Button
-              size="sm"
-              variant="secondary"
-              icon="power"
-              loading={busyId === selectedWs.name}
-              onclick={() => handleResume(selectedWs)}
-            >
-              {selectedWs.status.phase === 'Failed' ? 'Retry' : 'Start'}
-            </Button>
-          {/if}
+{#snippet details()}
+  {#if current}
+    {@const w = current}
+    <Inspector title={title(w)} subtitle={mine.has(w.name) ? 'Your session' : w.shareRole ? `Shared by ${w.spec.owner.username}` : `Session of ${w.spec.owner.username}`} key={w.name} onclose={() => (selected = null)}>
+      {#snippet status()}<Status tone={TONE[stateOf(w)]}>{WORD[stateOf(w)]}</Status>{/snippet}
+      <div class="ss-acts">
+        {#if open(w)}<Button size="sm" variant="primary" href={workspaceHref(w)}>Open</Button>{/if}
+        {#if controls(w) && ['stopped', 'error'].includes(stateOf(w))}<Button size="sm" variant="primary" loading={busy === w.name} onclick={() => void start(w)}>{stateOf(w) === 'error' ? 'Try again' : 'Start'}</Button>{/if}
+        {#if controls(w) && stateOf(w) === 'running'}
+          <Button size="sm" onclick={() => { shareFor = w; shareOpen = true; }}>Share</Button>
+          <Button size="sm" loading={busy === w.name} title="Starts the idle timer again" onclick={() => void act(w, () => ketoApi.extendWorkspace(w.name), 'The idle timer starts again')}>Extend</Button>
         {/if}
-        {#if selectedWs.resetAllowed && canControl(selectedWs)}
-          <Button
-            size="sm"
-            variant="ghost"
-            icon="refresh"
-            label="Reset PVC"
-            loading={busyId === selectedWs.name}
-            onclick={() => (resetTargetId = selectedWs.name)}
-          />
-        {/if}
-        {#if canControl(selectedWs)}
-          <Button
-            size="sm"
-            variant="danger"
-            icon="trash"
-            label="Delete workspace"
-            loading={busyId === selectedWs.name}
-            onclick={() => (deleteTargetId = selectedWs.name)}
-          />
-        {/if}
-      {/snippet}
-
-      <Section title="Details">
-        <KeyValue
-          items={[
-            { label: 'ID', value: selectedWs.name, mono: true, copy: true },
-            { label: 'Template', value: selectedWs.spec.templateRef, mono: true },
-            ...(selectedWs.shareRole
-              ? [
-                  { label: 'Owner', value: selectedWs.spec.owner.username },
-                  { label: 'Access', value: selectedWs.shareRole }
-                ]
-              : []),
-            { label: 'Mode', value: selectedWs.spec.ephemeral ? 'Ephemeral' : 'Persistent' },
-            { label: 'PVC', value: selectedWs.spec.pvcName || 'None', mono: true },
-            { label: 'Node', value: selectedWs.status.nodeName || 'Not placed yet', mono: true },
-            { label: 'Connections', value: selectedWs.status.activeConnections }
-          ]}
-        />
-      </Section>
-
-      {#if selectedTimeline.length > 0}
-        <Section title="Recent events">
-          <Timeline dense items={selectedTimeline} />
-        </Section>
+        {#if stoppable(w)}<Button size="sm" variant="ghost" loading={busy === w.name} onclick={() => stop(w)}>Stop</Button>{/if}
+      </div>
+      {#if stateOf(w) === 'error'}<p class="ss-bad">{w.status.conditions.find((c) => c.status === 'False')?.message ?? 'It did not start.'}</p>{/if}
+      <KeyValue
+        items={[
+          ...(stateOf(w) === 'stopped' ? [] : [{ label: 'Open for', value: since(w.status.startedAt, now) || 'Not started' }]),
+          ...(stateOf(w) === 'running' ? [{ label: 'Activity', value: activity(w) }, { label: 'Viewers', value: w.status.activeConnections }] : []),
+          { label: 'Files', value: files(w) },
+          ...(w.shareRole ? [{ label: 'You may', value: w.shareRole }] : []),
+          { label: 'Node', value: w.status.nodeName || 'None yet' },
+          { label: 'Name', value: w.name, mono: true, copy: true }
+        ]}
+      />
+      {#if events.length}<Section title="What happened"><Timeline dense items={events} /></Section>{/if}
+      {#if controls(w)}
+        <div class="ss-acts ss-end">
+          {#if w.resetAllowed}<Button size="sm" variant="ghost" onclick={() => (confirm = { kind: 'reset', ws: w })}>Empty files</Button>{/if}
+          <Button size="sm" variant="ghost" onclick={() => (confirm = { kind: 'delete', ws: w })}>Delete</Button>
+        </div>
       {/if}
     </Inspector>
   {/if}
 {/snippet}
 
-<PageLayout inspector={selectedWs ? wsInspector : undefined}>
+<PageLayout variant="split" inspector={current ? details : undefined}>
   {#snippet header()}
-    <PageHeader
-      title="My sessions"
-      meta={headerMeta}
-    >
+    <PageHeader title="Sessions" meta={[{ value: running, label: 'running' }]} loading={!loaded}>
       {#snippet actions()}
-        <RefreshButton onrefresh={async () => { await loadWorkspaces(); return !error; }}>Refresh</RefreshButton>
-        <Button href="/" variant="primary" icon="plus" shortcut="c">Launch app</Button>
+        <RefreshButton onrefresh={load}>Refresh</RefreshButton>
+        <Button href="/" variant="primary" icon="plus" shortcut="c">Open something</Button>
       {/snippet}
     </PageHeader>
-
-    {#if loading && workspaces.length > 0}
-      <LoadingBar />
-    {/if}
   {/snippet}
 
-  {#if error}
-    <ErrorState title="Workspace request failed" description={error} onretry={loadWorkspaces} />
-  {/if}
-
-  <div class="u-toolbar">
-    <Input icon="search" placeholder="Filter workspaces" hotkey="/" bind:value={search} />
-    <Segmented
-      items={[
-        { value: 'cards', label: 'Cards' },
-        { value: 'table', label: 'Table' }
-      ]}
-      value={viewMode}
-      onchange={(v) => (viewMode = v === 'table' ? 'table' : 'cards')}
-    />
-    <span class="u-spacer"></span>
-    <span class="u-type-small u-muted">{filtered.length} shown</span>
-  </div>
-
-  {#if loading && workspaces.length === 0}
+  {#if error}<ErrorState title="Could not load the sessions" description={error} onretry={load} />{/if}
+  {#if !loaded}
     <Skeleton lines={5} />
-  {:else if filtered.length === 0}
-    <EmptyState
-      title="No running or saved workspaces yet."
-      description="Launch a desktop or browser environment from the catalog."
-    >
-      {#snippet action()}
-        <Button href="/" variant="primary" size="sm">Browse catalog</Button>
-      {/snippet}
-    </EmptyState>
-  {:else if viewMode === 'cards'}
-    <div class="k-session-grid">
-      {#each filtered as ws (ws.name)}
-        <SessionCard
-          name={ws.name}
-          detail={ws.template?.displayName || ws.spec.templateRef}
-          state={sessionState(ws.status.phase)}
-          icon={wsIcon(ws)}
-          hue={wsHue(ws.template?.displayName || ws.name)}
-          started={ws.status.startedAt ? new Date(ws.status.startedAt).getTime() : undefined}
-          facts={[
-            ...(ws.shareRole ? [`Shared (${ws.shareRole})`] : []),
-            ws.spec.ephemeral ? 'Ephemeral' : 'Persistent',
-            ws.status.nodeName || 'Scheduling',
-            `${ws.status.activeConnections} conn${ws.status.activeConnections === 1 ? '' : 's'}`
-          ]}
-          openLabel={ws.status.phase === 'Ready' ? 'Connect' : 'Open stream'}
-          onopen={() => void goto(workspaceHref(ws))}
-        >
-          {#snippet actions()}
-            {#if !isStoppedOrFailed(ws)}
-              <Button
-                size="sm"
-                variant="secondary"
-                icon="external"
-                href={workspaceHref(ws)}
-              >
-                Connect
-              </Button>
-              {#if ws.status.phase === 'Ready' && canControl(ws)}
-                <Button
-                  size="sm"
-                  variant="warning"
-                  icon="clock"
-                  loading={busyId === ws.name}
-                  onclick={() => handleExtend(ws.name)}
-                >
-                  Extend
-                </Button>
-              {/if}
-              {#if canControl(ws)}
-                <Button
-                  size="sm"
-                  variant="danger"
-                  icon="power"
-                  loading={busyId === ws.name}
-                  onclick={() => handleStop(ws.name)}
-                >
-                  Stop
-                </Button>
-              {/if}
-            {:else}
-              {#if ws.status.phase === 'Failed'}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon="external"
-                  href={workspaceHref(ws)}
-                >
-                  Events
-                </Button>
-              {/if}
-              {#if canControl(ws)}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon="power"
-                  loading={busyId === ws.name}
-                  onclick={() => handleResume(ws)}
-                >
-                  {ws.status.phase === 'Failed' ? 'Retry' : 'Start'}
-                </Button>
-              {/if}
-            {/if}
-            <Button
-              size="sm"
-              variant="ghost"
-              onclick={() => (selectedName = ws.name)}
-            >
-              Inspect
-            </Button>
-          {/snippet}
-        </SessionCard>
-      {/each}
-    </div>
-  {:else}
-    <Table
-      {columns}
-      rows={filtered as WsRow[]}
-      rowKey={(r) => r.name}
-      selected={selectedWs?.name ?? null}
-      onrowclick={(r) => (selectedName = r.name)}
-    >
-      {#snippet rowActions(r)}
-        {#if !isStoppedOrFailed(r)}
-          <Button
-            size="sm"
-            variant="ghost"
-            icon="external"
-            label="Connect"
-            href={workspaceHref(r)}
-          />
-        {:else if canControl(r)}
-          <Button
-            size="sm"
-            variant="ghost"
-            icon="power"
-            label={r.status.phase === 'Failed' ? 'Retry' : 'Start'}
-            loading={busyId === r.name}
-            onclick={() => handleResume(r)}
-          />
-        {/if}
-      {/snippet}
+  {:else if sessions.length}
+    <FilterBar {fields} bind:filters bind:search={query} searchPlaceholder={manages ? 'Search app, person or node' : 'Search'} summary={rows.length === sessions.length ? `${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}` : `${rows.length} of ${sessions.length}`} />
+    <Table {columns} {rows} rowKey={(w) => w.name} selected={selected} onrowclick={(w) => (selected = w.name)}>
+      {#snippet empty()}No session matches these filters.{/snippet}
     </Table>
+  {:else if !error}
+    <EmptyState title="No sessions yet" description="What you open shows up here, with its files and history.">
+      {#snippet action()}<Button href="/" variant="primary" size="sm">Open something</Button>{/snippet}
+    </EmptyState>
   {/if}
 </PageLayout>
 
-<ConfirmDialog
-  open={resetTargetId !== null}
-  title="Reset persistent PVC"
-  description="This permanently deletes and recreates the PVC volume for this workspace."
-  confirmLabel="Reset PVC"
-  tone="danger"
-  onclose={() => (resetTargetId = null)}
-  onconfirm={confirmReset}
-/>
+<ConfirmDialog open={confirm !== null} title={ask?.title ?? ''} description={ask?.text ?? ''} confirmLabel={ask?.button ?? ''} tone="danger" onclose={() => (confirm = null)} onconfirm={confirmed} />
+{#if shareFor}<ShareModal bind:open={shareOpen} workspaceId={shareFor.name} tokenMode={shareFor.template?.tokenMode ?? false} />{/if}
 
-<ConfirmDialog
-  open={deleteTargetId !== null}
-  title="Delete workspace"
-  description="This permanently deletes the workspace and its associated pod."
-  confirmLabel="Delete workspace"
-  tone="danger"
-  onclose={() => (deleteTargetId = null)}
-  onconfirm={confirmDelete}
-/>
+<style>
+  .ss-app { display: inline-flex; align-items: center; gap: var(--space-3); padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 500; cursor: pointer; }
+  .ss-app:hover span { text-decoration: underline; text-underline-offset: 3px; }
+  .ss-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-4); }
+  .ss-end { margin: var(--space-4) 0 0; padding-top: var(--space-4); border-top: 1px solid var(--line); }
+  .ss-bad { margin: 0 0 var(--space-4); font-size: 14px; line-height: 20px; color: var(--danger); }
+</style>

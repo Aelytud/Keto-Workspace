@@ -1,5 +1,12 @@
 [Plugins]
 blurEnabled=false
 
+[Desktops]
+Number=3
+Rows=1
+
+[Effect-overview]
+BorderActivate=9
+
 [org.kde.kdecoration2]
 library=org.kde.breeze

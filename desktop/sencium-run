@@ -1,0 +1,3 @@
+#!/bin/sh
+# The overlays run from the copy in the home folder, where they keep what was chosen.
+exec "$HOME/.local/share/sencium/bin/$(basename "$0")" "$@"

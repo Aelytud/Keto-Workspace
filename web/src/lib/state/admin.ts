@@ -42,7 +42,7 @@ export function canAccessTemplatePolicy(): boolean {
 }
 
 export function defaultAdminHref(): string {
-  if (canAccessLiveSessions()) return '/admin';
+  if (canAccessLiveSessions()) return '/workspaces';
   if (canAccessNodes()) return '/nodes';
   if (canAccessTemplates()) return '/templates';
   if (canAccessTemplatePolicy()) return '/access';
@@ -73,22 +73,14 @@ export function buildNavGroups(currentPath: string): NavGroupDef[] {
   const workspaces: NavGroupDef['items'] = [
     { label: 'Launcher', icon: 'home', href: '/', active: false, shortcut: 'g c' }
   ];
-  if (canReadWorkspaces()) {
+  // One list: own, shared and, with the right to manage them, everybody's sessions.
+  if (canReadWorkspaces() || canAccessLiveSessions()) {
     workspaces.push({
-      label: 'My sessions',
+      label: 'Sessions',
       icon: 'layers',
       href: '/workspaces',
       active: currentPath === '/workspaces',
       shortcut: 'g w'
-    });
-  }
-  if (canAccessLiveSessions()) {
-    workspaces.push({
-      label: 'Live sessions',
-      icon: 'monitor',
-      href: '/admin',
-      active: currentPath === '/admin',
-      shortcut: 'g a'
     });
   }
 

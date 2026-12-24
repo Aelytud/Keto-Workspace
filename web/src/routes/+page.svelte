@@ -588,7 +588,7 @@
 
   .kx-detail { position: sticky; top: 0; align-self: start; display: flex; flex-direction: column; gap: var(--space-3); padding-top: calc(var(--space-12) + var(--space-6)); }
   .kx-detail h2 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
-  .kx-preview-boot { position: relative; isolation: isolate; overflow: hidden; border-radius: 8px; box-shadow: 0 0 0 1px var(--line-strong); }
+  .kx-preview-boot { position: relative; isolation: isolate; overflow: hidden; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line-strong); }
   .kx-preview-bg { position: absolute; inset: 0; z-index: -1; -webkit-mask-image: radial-gradient(ellipse 70% 80% at 50% 50%, transparent 20%, black 90%); mask-image: radial-gradient(ellipse 70% 80% at 50% 50%, transparent 20%, black 90%); }
   .kx-preview-boot[data-state='error'] .kx-preview-bg { --ascii-ink: var(--danger); }
   .kx-preview-boot { display: grid; place-items: center; align-content: center; gap: var(--space-3); width: 340px; height: 191px; background: var(--bg-100); color: var(--ink-muted); font-size: 13px; }
