@@ -141,4 +141,8 @@ pub fn build_rbac_service(store: Arc<dyn RbacStore>, cfg: &Config) -> RbacServic
         DEFAULT_ACCESS_PERMISSIONS.iter().copied(),
         bootstrap_admins,
     )
+    .with_directory(kronos_rbac::Directory::new(
+        &cfg.rbac.directory,
+        &cfg.auth.oidc,
+    ))
 }

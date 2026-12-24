@@ -389,6 +389,7 @@
 {:else}
   <button type="button" class="scrim" aria-label="Close the panel" tabindex="-1"
     onclick={() => togglePanel(false)} transition:fade={{ duration: 100 }}></button>
+  <!-- Lies over the stream, not over the page. kronos-lint-disable-next-line -->
   <div class="panel" role="dialog" aria-modal="true" aria-label="{name} panel" tabindex="-1"
     onkeydown={panelKeys} transition:fly={{ x: -12, duration: 150, easing: cubicOut }}>
     <header>

@@ -124,6 +124,7 @@ pub fn router(state: ServerState) -> Router {
             "/workspaces/{id}/shares",
             get(shares::list_shares).post(shares::create_share),
         )
+        .route("/workspaces/{id}/shares/people", get(shares::list_people))
         .route(
             "/workspaces/{id}/shares/{share_id}",
             delete(shares::revoke_share),

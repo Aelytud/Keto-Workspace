@@ -33,6 +33,9 @@ export const ketoApi = {
     api.delete<void>(`/workspaces/${encodeURIComponent(id)}`),
   listShares: (id: string) =>
     api.get<ShareDto[]>(`/workspaces/${encodeURIComponent(id)}/shares`),
+  /** Everyone a share can be limited to; empty when Keto has no directory. */
+  sharePeople: (id: string) =>
+    api.get<{ username: string; name: string }[]>(`/workspaces/${encodeURIComponent(id)}/shares/people`),
   createShare: (
     id: string,
     payload: { role: ShareRole; expiresInMinutes: number; allowedUsers: string[] }

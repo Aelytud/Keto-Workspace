@@ -6,8 +6,7 @@
     AsciiLayer,
     Button,
     Callout,
-    AccountPanel,
-    Icon,
+    LauncherFrame,
     KeyValue,
     SessionRow,
     errorMessage,
@@ -375,25 +374,14 @@
 
 <svelte:head><title>Keto Workspace</title></svelte:head>
 
-<div class="kx">
-  <div class="kx-sheet">
-    <div class="kx-ground" aria-hidden="true"><AsciiLayer variant="contours" strength={0.26} /></div>
-    <header class="kx-top">
-      <a class="kx-brand" href="/"><img src="/logo.svg" alt="" width="32" height="32" /><span>Keto Workspace</span></a>
-      <div class="kx-top-right">
-        {#if usage.length > 1}<span class="kx-usage" title="Your current usage">{usage.slice(1).join(' · ')}</span>{/if}
-        {#if canCreateMachine}
-          <a class="kx-btn is-solid" href="/machines/new"><Icon name="plus" size={14} />New machine</a>
-        {/if}
-        {#if showAdmin}
-          <a class="kx-btn" href={adminHref}><Icon name="settings" size={14} />Admin</a>
-        {/if}
-        <AccountPanel placement="topbar" name={session.user?.displayName || session.user?.username || 'Signed in'}
-          sub={session.user?.username} email={session.user?.email ?? undefined} items={accountMenu} />
-      </div>
-    </header>
-
-    <main class="kx-main">
+<LauncherFrame name="Keto Workspace" principal={session.user} accountItems={accountMenu} groundHeight="68%">
+  {#snippet ground()}<AsciiLayer variant="contours" strength={0.26} />{/snippet}
+  {#snippet actions()}
+    {#if usage.length > 1}<span class="kx-usage" title="Your current usage">{usage.slice(1).join(' · ')}</span>{/if}
+    {#if canCreateMachine}<Button variant="primary" icon="plus" href="/machines/new">New machine</Button>{/if}
+    {#if showAdmin}<Button variant="ghost" icon="settings" href={adminHref}>Admin</Button>{/if}
+  {/snippet}
+    <div class="kx-main">
       {#if noPermissions}
         <div class="kx-note"><Callout tone="warning" word="No access yet">No apps or desktops are assigned to your account yet. Ask an administrator to grant access.</Callout></div>
       {/if}
@@ -544,7 +532,7 @@
           {:else if current?.kind === 'template'}
             {@const t = current.t}
             {@const saved = kept(t)}
-            <div class="kx-hero"><TemplateLogo template={{ name: t.name, displayName: t.spec.displayName, category: t.spec.category }} size={36} box={64} radius={16} /></div>
+            <div class="kx-hero"><TemplateLogo template={{ name: t.name, displayName: t.spec.displayName, category: t.spec.category, icon: t.spec.icon }} size={36} box={64} radius={16} /></div>
             <h2>{t.spec.displayName}</h2>
             {#if t.spec.description}<p class="kx-desc">{t.spec.description}</p>{/if}
             {#if t.availability.status !== 'Available'}
@@ -571,9 +559,8 @@
           {/if}
         </aside>
       </div>
-    </main>
-  </div>
-</div>
+    </div>
+</LauncherFrame>
 
 {#if shareFor}
   <ShareModal
@@ -584,26 +571,10 @@
 {/if}
 
 <style>
-  .kx { position: fixed; inset: 0; padding: var(--space-2); background: color-mix(in srgb, var(--bg-000) 72%, black); }
-  :global([data-theme='light']) .kx { background: color-mix(in srgb, var(--bg-000) 94%, var(--ink)); }
-  .kx-sheet { position: relative; isolation: isolate; display: flex; flex-direction: column; height: 100%; border-radius: 12px; background: var(--bg-000); box-shadow: 0 0 0 1px var(--line-strong); overflow: hidden; }
-  .kx-top { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; height: 52px; flex: none; padding: 0 var(--space-4) 0 var(--space-5); }
-  .kx-brand { display: inline-flex; align-items: center; gap: var(--space-3); color: var(--ink); font-size: 15px; line-height: 20px; font-weight: 600; text-decoration: none; }
-  .kx-brand img { border-radius: 6px; }
-  .kx-top-right { display: flex; align-items: center; gap: var(--space-2); }
-  .kx-btn { display: inline-flex; align-items: center; gap: var(--space-2); height: var(--control-md); padding: 0 var(--space-3); border: 0; border-radius: var(--radius-md); background: none; color: var(--ink); font: inherit; font-size: 14px; text-decoration: none; cursor: pointer; }
-  .kx-btn.is-solid { background: var(--ink); color: var(--bg-000); }
-  .kx-btn.is-solid:hover { background: color-mix(in srgb, var(--ink) 85%, var(--bg-000)); }
-  .kx-btn:hover { background: var(--bg-100); }
   .kx-links { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
-  .kx-btn:focus-visible, .kx-brand:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
-  @media (max-width: 760px) {
-    .kx-brand span, .kx-usage { display: none; }
-    .kx-btn { padding: 0 var(--space-1); }
-    .kx-btn.is-solid { padding: 0 var(--space-3); }
-  }
-  .kx-main { position: relative; z-index: 1; flex: 1; min-height: 0; overflow: auto; padding: 9vh var(--space-6) var(--space-6); }
+  @media (max-width: 960px) { .kx-usage { display: none; } }
+  .kx-main { padding: 9vh var(--space-6) var(--space-6); }
   .kx-note { max-width: 980px; margin: 0 auto var(--space-6); }
   .kx-box { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--space-12); max-width: 980px; margin: 0 auto; }
 
@@ -620,7 +591,6 @@
   .kx-preview-boot { position: relative; isolation: isolate; overflow: hidden; border-radius: 8px; box-shadow: 0 0 0 1px var(--line-strong); }
   .kx-preview-bg { position: absolute; inset: 0; z-index: -1; -webkit-mask-image: radial-gradient(ellipse 70% 80% at 50% 50%, transparent 20%, black 90%); mask-image: radial-gradient(ellipse 70% 80% at 50% 50%, transparent 20%, black 90%); }
   .kx-preview-boot[data-state='error'] .kx-preview-bg { --ascii-ink: var(--danger); }
-  .kx-ground { position: absolute; inset: auto 0 0; height: 68%; z-index: 0; pointer-events: none; -webkit-mask-image: linear-gradient(to top, black 0%, black 15%, transparent 100%); mask-image: linear-gradient(to top, black 0%, black 15%, transparent 100%); }
   .kx-preview-boot { display: grid; place-items: center; align-content: center; gap: var(--space-3); width: 340px; height: 191px; background: var(--bg-100); color: var(--ink-muted); font-size: 13px; }
   .kx-hero { display: flex; }
   .kx-desc { margin: calc(var(--space-1) * -1) 0 0; color: var(--ink-muted); font-size: 14px; }

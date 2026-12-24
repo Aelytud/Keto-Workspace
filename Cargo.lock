@@ -1928,7 +1928,7 @@ dependencies = [
 
 [[package]]
 name = "keto-cli"
-version = "0.9.7"
+version = "0.9.8"
 dependencies = [
  "anyhow",
  "clap",
@@ -1949,7 +1949,7 @@ dependencies = [
 
 [[package]]
 name = "keto-core"
-version = "0.9.7"
+version = "0.9.8"
 dependencies = [
  "chrono",
  "k8s-openapi",
@@ -1969,7 +1969,7 @@ dependencies = [
 
 [[package]]
 name = "keto-operator"
-version = "0.9.7"
+version = "0.9.8"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1989,7 +1989,7 @@ dependencies = [
 
 [[package]]
 name = "keto-proxy"
-version = "0.9.7"
+version = "0.9.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2016,7 +2016,7 @@ dependencies = [
 
 [[package]]
 name = "keto-server"
-version = "0.9.7"
+version = "0.9.8"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2045,8 +2045,8 @@ dependencies = [
 
 [[package]]
 name = "kronos-auth"
-version = "0.2.2"
-source = "git+https://github.com/Aelytud/KronosUI?tag=v0.2.2#9864158a65d6ceaf0abc2d5869e8eee298b76896"
+version = "0.13.0"
+source = "git+https://github.com/Aelytud/KronosUI?tag=v0.13.0#5149b01443d3e9a151784bd4f514300bd2153567"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -2078,8 +2078,8 @@ dependencies = [
 
 [[package]]
 name = "kronos-config"
-version = "0.2.2"
-source = "git+https://github.com/Aelytud/KronosUI?tag=v0.2.2#9864158a65d6ceaf0abc2d5869e8eee298b76896"
+version = "0.13.0"
+source = "git+https://github.com/Aelytud/KronosUI?tag=v0.13.0#5149b01443d3e9a151784bd4f514300bd2153567"
 dependencies = [
  "figment",
  "schemars 1.2.3",
@@ -2090,8 +2090,8 @@ dependencies = [
 
 [[package]]
 name = "kronos-http"
-version = "0.2.2"
-source = "git+https://github.com/Aelytud/KronosUI?tag=v0.2.2#9864158a65d6ceaf0abc2d5869e8eee298b76896"
+version = "0.13.0"
+source = "git+https://github.com/Aelytud/KronosUI?tag=v0.13.0#5149b01443d3e9a151784bd4f514300bd2153567"
 dependencies = [
  "anyhow",
  "axum",
@@ -2114,8 +2114,8 @@ dependencies = [
 
 [[package]]
 name = "kronos-rbac"
-version = "0.2.2"
-source = "git+https://github.com/Aelytud/KronosUI?tag=v0.2.2#9864158a65d6ceaf0abc2d5869e8eee298b76896"
+version = "0.13.0"
+source = "git+https://github.com/Aelytud/KronosUI?tag=v0.13.0#5149b01443d3e9a151784bd4f514300bd2153567"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2123,6 +2123,7 @@ dependencies = [
  "chrono",
  "kronos-auth",
  "kronos-http",
+ "reqwest",
  "schemars 1.2.3",
  "serde",
  "serde_json",
@@ -2132,8 +2133,8 @@ dependencies = [
 
 [[package]]
 name = "kronos-telemetry"
-version = "0.2.2"
-source = "git+https://github.com/Aelytud/KronosUI?tag=v0.2.2#9864158a65d6ceaf0abc2d5869e8eee298b76896"
+version = "0.13.0"
+source = "git+https://github.com/Aelytud/KronosUI?tag=v0.13.0#5149b01443d3e9a151784bd4f514300bd2153567"
 dependencies = [
  "metrics-exporter-prometheus",
  "schemars 1.2.3",

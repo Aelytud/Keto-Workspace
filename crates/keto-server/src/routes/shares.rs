@@ -42,6 +42,37 @@ fn default_expires_minutes() -> i64 {
     120
 }
 
+#[derive(Serialize)]
+pub struct Person {
+    pub username: String,
+    pub name: String,
+}
+
+/// `GET /api/v1/workspaces/:id/shares/people` – Who a share can be limited to: everyone who may
+/// open Keto. Empty without a directory.
+pub async fn list_people(
+    State(state): State<ServerState>,
+    principal: Principal,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<Person>>, ApiError> {
+    require_share_access(&principal, "workspaces.launch")?;
+    require_owned_workspace(&state, &principal, &id).await?;
+    let directory = match state.rbac.directory() {
+        Some(directory) => directory.get().await,
+        None => None,
+    };
+    Ok(Json(directory.map_or_else(Vec::new, |d| {
+        d.users
+            .iter()
+            .filter(|u| u.access && u.username != principal.username)
+            .map(|u| Person {
+                username: u.username.clone(),
+                name: u.name.clone(),
+            })
+            .collect()
+    })))
+}
+
 /// `GET /api/v1/workspaces/:id/shares` – Lists share grants for an owned workspace.
 pub async fn list_shares(
     State(state): State<ServerState>,

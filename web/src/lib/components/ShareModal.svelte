@@ -5,12 +5,13 @@
     ConfirmDialog,
     CopyValue,
     Dialog,
-    Input,
     NumberInput,
+    PeoplePicker,
     Section,
     Select,
     Status,
-    errorMessage
+    errorMessage,
+    type ComboOption
   } from '@aelytud/kronos-ui';
   import { ketoApi } from '../api/keto.js';
   import type { ShareDto, ShareRole } from '../types/keto.js';
@@ -32,7 +33,8 @@
 
   let role = $state<ShareRole>('Controller');
   let expiresInMinutes = $state(120);
-  let allowedUsersText = $state('');
+  let allowedUsers = $state<string[]>([]);
+  let people = $state<ComboOption[]>([]);
 
   function resolvePortalUrl(url: string): string {
     if (url.startsWith('/') && typeof window !== 'undefined') {
@@ -58,6 +60,10 @@
     if (open) {
       role = tokenMode ? 'Viewer' : 'Controller';
       void loadShares();
+      void ketoApi
+        .sharePeople(workspaceId)
+        .then((list) => (people = list.map((p) => ({ value: p.username, label: p.name || p.username, hint: p.username, person: { kind: 'user' } }))))
+        .catch(() => (people = []));
     }
   });
 
@@ -65,17 +71,13 @@
     creating = true;
     error = null;
     try {
-      const allowedUsers = allowedUsersText
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
       const effectiveRole: ShareRole = !tokenMode && role === 'Viewer' ? 'Controller' : role;
       await ketoApi.createShare(workspaceId, {
         role: effectiveRole,
         expiresInMinutes: Number(expiresInMinutes) || 120,
         allowedUsers
       });
-      allowedUsersText = '';
+      allowedUsers = [];
       await loadShares();
     } catch (err) {
       error = errorMessage(err);
@@ -136,12 +138,12 @@
     />
   </div>
 
-  <Input
-    label="Allowed users"
-    optional
-    bind:value={allowedUsersText}
-    placeholder="alice, bob"
-    hint="Comma-separated usernames; leave blank for any signed-in user with link."
+  <PeoplePicker
+    label="Only for"
+    options={people}
+    bind:value={allowedUsers}
+    allowCustom={people.length === 0}
+    hint="Leave empty for everyone who signs in with the link."
   />
 
   <Button variant="primary" block loading={creating} icon="plus" onclick={handleCreate}>

@@ -9,10 +9,14 @@
     PageHeader,
     PageLayout,
     ResourceAccess,
+    createRbacApi,
     errorMessage,
+    groupOptions,
     pushToast,
+    userOptions,
     type AccessGrantPayload,
     type AccessGrantRow,
+    type AccessPrincipalOption,
     type AccessScopeTarget,
     type TabItem
   } from '@aelytud/kronos-ui';
@@ -55,7 +59,7 @@
 
   let tplPolicy = $state<TemplateAccessPolicy>({ groups: [], users: [] });
   let tplTargets = $state<TemplateAccessTargetDto[]>([]);
-  let tplRbacGroups = $state<string[]>([]);
+  let principals = $state<AccessPrincipalOption[]>([]);
   let tplLoading = $state(false);
   let tplLoaded = $state(false);
   let tplError = $state<string | null>(null);
@@ -68,8 +72,14 @@
       const res = await ketoApi.adminGetTemplateAccess();
       tplPolicy = res.policy;
       tplTargets = res.templates;
-      tplRbacGroups = res.rbacGroups;
       tplLoaded = true;
+      const dir = await createRbacApi(api).directory().catch(() => null);
+      principals = dir?.available
+        ? [
+            ...userOptions(dir.users, 'Keto').map((o) => ({ id: o.value, label: o.label, kind: 'user' as const, hint: o.hint, email: o.person?.email })),
+            ...groupOptions(dir).map((o) => ({ id: o.value, label: o.label, kind: 'group' as const, hint: o.hint }))
+          ]
+        : [];
     } catch (err) {
       tplError = errorMessage(err);
     } finally {
@@ -225,7 +235,8 @@
   {:else}
     <ResourceAccess
       {grants}
-      allowFreePrincipal
+      {principals}
+      allowFreePrincipal={principals.length === 0}
       allowedKinds={['group', 'user']}
       targets={scopeTargets}
       targetsLabel="Allowed apps & desktops"
@@ -234,10 +245,8 @@
       canManage={canManageTemplatePolicy}
       loading={tplLoading && !tplLoaded}
       title="Apps & desktops access"
-      description={tplRbacGroups.length > 0
-        ? `Known Authentik groups: ${tplRbacGroups.join(', ')}`
-        : 'Assign groups or individual users to control which apps and desktops they can launch.'}
-      callout="Users without an explicit group or user assignment see zero apps or desktops. Match Authentik group names (e.g. grp-friends) or list usernames directly inside custom Keto groups."
+      description="Which groups and people may start which apps and desktops."
+      callout="Without a rule a person sees no apps or desktops. Someone in several groups gets everything those groups allow."
       calloutWord="Default deny"
       addLabel="Add access rule"
       drawerTitle="Template access rule"
