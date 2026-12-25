@@ -4,6 +4,8 @@ FROM ghcr.io/linuxserver/baseimage-selkies:arch
 
 # Vulkan of an NVIDIA card comes from the container runtime; lavapipe (vulkan-swrast) renders on the CPU without a GPU
 ENV PIXELFLUX_WAYLAND=true TITLE=BFME SELKIES_WM_DECORATIONS=false NVIDIA_DRIVER_CAPABILITIES=all GAMES_DIR=/games
+# The NVIDIA container runtime puts its GBM backend below /usr/local, Mesa looks only in its own folder
+ENV GBM_BACKENDS_PATH=/usr/lib/gbm:/usr/local/lib/gbm
 
 ARG DXVK_VERSION=3.2.1
 ARG DXVK_SHA256=18798917339c189a6b310f7f72a52fb85bbffc3b2c947b7934b5d271e522405c
