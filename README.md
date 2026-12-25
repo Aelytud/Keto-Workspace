@@ -71,3 +71,7 @@ Helm chart `oci://ghcr.io/aelytud/charts/keto`; images `ghcr.io/aelytud/keto` an
 - [Development](docs/development.md) – local cluster, checks
 - [CRD Reference](docs/crd-reference.md) – `keto.io/v1alpha1`
 - [Design history](docs/design/) – original concept and implementation plan
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE): free to use, not for commercial purposes
