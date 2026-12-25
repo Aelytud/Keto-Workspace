@@ -1111,3 +1111,36 @@ async fn default_deny_template_access_grants_only_assigned_apps_and_desktops() {
     let gina_denied = app.oneshot(gina_launch).await.unwrap();
     assert_eq!(gina_denied.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn launching_again_reuses_a_failed_persistent_workspace() {
+    let (app, store) = setup_app().await;
+    let launch = || {
+        req_as(
+            "alice",
+            "workspace-users",
+            "POST",
+            "/api/v1/workspaces",
+            Some(serde_json::json!({ "templateRef": "debian-desktop" })),
+        )
+    };
+    let first = read_json(app.clone().oneshot(launch()).await.unwrap()).await;
+    let name = first["name"].as_str().unwrap();
+    store
+        .set_workspace_status(
+            name,
+            keto_core::WorkspaceStatus {
+                phase: keto_core::WorkspacePhase::Failed,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let again = app.clone().oneshot(launch()).await.unwrap();
+    assert_eq!(again.status(), StatusCode::OK);
+    let again = read_json(again).await;
+    assert_eq!(again["name"], first["name"]);
+    assert_eq!(again["status"]["phase"], "Pending");
+    assert_eq!(store.list_workspaces().await.unwrap().len(), 1);
+}

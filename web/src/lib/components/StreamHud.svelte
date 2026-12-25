@@ -11,7 +11,7 @@
   import { fly, fade } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import TemplateLogo from './TemplateLogo.svelte';
-  import { since } from '$lib/workspace.js';
+  import { shareText, since } from '$lib/workspace.js';
   import type { WorkspaceDto } from '../types/keto.js';
 
   interface Props {
@@ -348,7 +348,7 @@
   }
 
   function panelKeys(event: KeyboardEvent) {
-    if (confirmResetOpen) return;
+    if (confirmResetOpen || confirmStopOpen) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       void togglePanel(false);
@@ -365,13 +365,19 @@
     }
   }
 
+  let confirmStopOpen = $state(false);
+  /** Stopping an app that keeps nothing loses its files: ask first. */
+  function stop(): void {
+    if (workspace.spec.ephemeral) confirmStopOpen = true;
+    else onstop();
+  }
+
   const fmt = (secs: number) => `${Math.floor(secs / 60)}:${(secs % 60).toString().padStart(2, '0')}`;
 </script>
 
 {#if poor && direct && !showIdleWarning && !open}
   <div class="hud-conn" role="status" transition:fly={{ y: -12, duration: 200 }}>
-    <span class="hud-conn-dot" aria-hidden="true"></span>
-    <span>Weak connection{#if connFacts.length}<span class="u-mono"> · {connFacts.join(' · ')}</span>{/if}</span>
+    <span>Weak connection{#if connFacts.length}<span class="hud-conn-facts"> {connFacts.join(', ')}</span>{/if}</span>
     {#if !viewer && prefs.res !== '1080' && prefs.res !== '720'}
       <button type="button" class="hud-link" onclick={() => setRes('1080')}>Use Full HD</button>
     {/if}
@@ -380,7 +386,7 @@
 
 {#if showIdleWarning && !open && remainingSeconds !== null}
   <div class="hud-warning" role="alert" transition:fly={{ y: -12, duration: 200 }}>
-    <span>Idle shutdown in <span class="u-mono">{fmt(remainingSeconds)}</span></span>
+    <span>Closes when idle in <span class="u-mono">{fmt(remainingSeconds)}</span></span>
     <Button size="sm" variant="primary" aria-keyshortcuts="Y" loading={extending} onclick={onextend}>Keep running</Button>
   </div>
 {/if}
@@ -404,7 +410,7 @@
         <strong>{name}</strong>
         <div class="status">
           <span class="dot"></span>
-          {viewer ? `Shared · ${workspace.shareRole}` : runningFor ? `Running for ${runningFor}` : 'Running'}
+          {viewer ? `Shared by ${workspace.spec.owner.username}, you may ${shareText(workspace.shareRole!).toLowerCase()}` : runningFor ? `Running for ${runningFor}` : 'Running'}
         </div>
       </div>
       <button bind:this={closeButton} type="button" class="close" aria-label="Close session controls"
@@ -438,7 +444,7 @@
               { value: 'fit', label: 'Native' },
               ...Object.entries(RES).map(([value, r]) => ({ value, label: r.label }))
             ]} onchange={setRes} />
-            <p class="size">{streamed ? `${streamed[0]} × ${streamed[1]}` : 'Follows the window, sharpest picture'}</p>
+            <p class="size">{streamed ? `${streamed[0]} × ${streamed[1]}` : 'As large as the window, the sharpest picture'}</p>
             <Slider label="Scale" min={100} max={300} step={25} value={scale} unit="%" onchange={setScale} />
             <button class="auto" disabled={!prefs.scales?.[prefs.res]} onclick={() => setScale(0)}>Auto scale ({automatic}%)</button>
           </section>
@@ -457,13 +463,13 @@
             <span class="end"><Icon name={clipboardOpen ? 'chevron-up' : 'chevron-down'} size={14} /></span>
           </button>
           {#if clipboardOpen}
-            <textarea aria-label="Workspace clipboard" rows="3" readonly={viewer}
-              placeholder={viewer ? 'Workspace clipboard is empty' : 'Paste text to send to the workspace'}
+            <textarea aria-label="Clipboard inside the session" rows="3" readonly={viewer}
+              placeholder={viewer ? 'Nothing copied inside yet' : 'Text to paste inside'}
               bind:value={clip} oninput={() => { clipFromRemote = false; clipSent = false; }}></textarea>
             <div class="clip-actions">
-              <span>{clipFromRemote ? 'From workspace' : ''}</span>
+              <span>{clipFromRemote ? 'Copied inside' : ''}</span>
               {#if !viewer}
-                <Button size="sm" disabled={!clip} onclick={sendClip}>{clipSent ? 'Sent' : 'Send to workspace'}</Button>
+                <Button size="sm" disabled={!clip} onclick={sendClip}>{clipSent ? 'Sent' : 'Send'}</Button>
               {/if}
             </div>
           {/if}
@@ -493,7 +499,7 @@
           </button>
           {#if homeOpen}
             <button type="button" class="row wipe" disabled={resetting} onclick={() => (confirmResetOpen = true)}>
-              <Icon name="trash" size={16} />Wipe home folder…
+              <Icon name="trash" size={16} />Empty home folder
             </button>
           {/if}
         </div>
@@ -505,12 +511,12 @@
         <Button block onclick={ondisconnect} icon="log-out">Leave session</Button>
       {:else}
         <div class="idle">
-          <span>{remainingSeconds === null ? 'Active session' : `Idle shutdown in ${Math.ceil(remainingSeconds / 60)} min`}</span>
+          <span>{remainingSeconds === null ? 'Stays open while you are connected' : `Closes when idle in ${Math.ceil(remainingSeconds / 60)} min`}</span>
           <Button size="sm" variant="ghost" aria-keyshortcuts="Y" loading={extending} onclick={onextend}>Keep running</Button>
         </div>
         <div class="actions">
           <Button icon="log-out" onclick={ondisconnect}>Leave session</Button>
-          <Button icon="power" variant="danger" loading={stopping} onclick={onstop}>Stop</Button>
+          <Button icon="power" variant="danger" loading={stopping} onclick={stop}>Stop</Button>
         </div>
       {/if}
     </footer>
@@ -518,10 +524,19 @@
 {/if}
 
 <ConfirmDialog
+  bind:open={confirmStopOpen}
+  title={`Stop ${name}?`}
+  description="It keeps nothing: everything saved inside is thrown away."
+  confirmLabel="Stop"
+  tone="danger"
+  loading={stopping}
+  onconfirm={onstop}
+/>
+<ConfirmDialog
   bind:open={confirmResetOpen}
-  title="Wipe the home folder"
-  description="Everything in the home folder of this workspace is deleted and it starts fresh. This cannot be undone."
-  confirmLabel="Wipe home folder"
+  title="Empty the home folder?"
+  description="Everything saved in it is deleted for good and the session starts again from the beginning."
+  confirmLabel="Delete the files"
   tone="danger"
   loading={resetting}
   onconfirm={() => {
@@ -660,7 +675,6 @@
   .hud-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
   /* Connection note: one quiet line at the top. */
   .hud-conn { position: absolute; top: var(--space-3); left: 50%; translate: -50% 0; z-index: 45; display: flex; align-items: center; gap: var(--space-2); max-width: calc(100% - 32px); padding: var(--space-2) var(--space-3); border-radius: 10px; background: var(--bg-100); box-shadow: inset 0 0 0 1px var(--line-strong); font-size: 12px; flex-wrap: wrap; }
-  .hud-conn .u-mono { color: var(--ink-muted); }
-  .hud-conn-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
+  .hud-conn-facts { color: var(--ink-muted); }
   .size { margin: 0; color: var(--ink-muted); font-size: var(--text-xs, 12px); font-variant-numeric: tabular-nums; }
 </style>

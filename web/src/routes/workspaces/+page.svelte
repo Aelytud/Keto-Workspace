@@ -9,6 +9,7 @@
   import {
     applyFilters,
     Button,
+    Callout,
     ConfirmDialog,
     EmptyState,
     ErrorState,
@@ -19,7 +20,6 @@
     PageLayout,
     RefreshButton,
     Section,
-    Skeleton,
     Status,
     Table,
     Timeline,
@@ -37,7 +37,7 @@
   import { setWorkspaces } from '$lib/state/notifications.svelte.js';
   import { canLaunchWorkspaces, canReadWorkspaces, session } from '$lib/state/session.svelte.js';
   import type { WorkspaceDto } from '$lib/types/keto.js';
-  import { idleLeft, sessionState, since, workspaceHref } from '$lib/workspace.js';
+  import { failText, idleLeft, sessionState, shareText, since, workspaceHref } from '$lib/workspace.js';
 
   const canLaunch = $derived(canLaunchWorkspaces());
   const manages = $derived(canAccessLiveSessions());
@@ -142,7 +142,7 @@
       pushToast({ title: done, tone: 'success' });
       await load();
     } catch (err) {
-      pushToast({ title: `${title(ws)}: that did not work`, description: errorMessage(err), tone: 'danger' });
+      pushToast({ title: `That did not work for ${title(ws)}`, description: errorMessage(err), tone: 'danger' });
     } finally {
       busy = null;
     }
@@ -182,7 +182,7 @@
 
   const events = $derived<TimelineItem[]>(
     (current?.status.recentEvents ?? []).map((ev) => ({
-      time: ev.timestamp ? new Date(ev.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
+      time: ev.timestamp ? new Date(ev.timestamp).toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hour12: false }) : '',
       title: ev.reason,
       detail: ev.message,
       tone: ev.eventType === 'Warning' ? 'warning' : 'info'
@@ -216,13 +216,13 @@
         {/if}
         {#if stoppable(w)}<Button size="sm" variant="ghost" loading={busy === w.name} onclick={() => stop(w)}>Stop</Button>{/if}
       </div>
-      {#if stateOf(w) === 'error'}<p class="ss-bad">{w.status.conditions.find((c) => c.status === 'False')?.message ?? 'It did not start.'}</p>{/if}
+      {#if stateOf(w) === 'error'}<p class="ss-bad">{failText(w)}</p>{/if}
       <KeyValue
         items={[
           ...(stateOf(w) === 'stopped' ? [] : [{ label: 'Open for', value: since(w.status.startedAt, now) || 'Not started' }]),
           ...(stateOf(w) === 'running' ? [{ label: 'Activity', value: activity(w) }, { label: 'Viewers', value: w.status.activeConnections }] : []),
           { label: 'Files', value: files(w) },
-          ...(w.shareRole ? [{ label: 'You may', value: w.shareRole }] : []),
+          ...(w.shareRole ? [{ label: 'You may', value: shareText(w.shareRole) }] : []),
           { label: 'Node', value: w.status.nodeName || 'None yet' },
           { label: 'Name', value: w.name, mono: true, copy: true }
         ]}
@@ -240,7 +240,7 @@
 
 <PageLayout variant="split" inspector={current ? details : undefined}>
   {#snippet header()}
-    <PageHeader title="Sessions" meta={[{ value: running, label: 'running' }]} loading={!loaded}>
+    <PageHeader title="Sessions" meta={loaded && !error ? [{ value: running, label: 'running' }] : []} loading={!loaded}>
       {#snippet actions()}
         <RefreshButton onrefresh={load}>Refresh</RefreshButton>
         <Button href="/" variant="primary" icon="plus" shortcut="c">Open something</Button>
@@ -248,13 +248,21 @@
     </PageHeader>
   {/snippet}
 
-  {#if error}<ErrorState title="Could not load the sessions" description={error} onretry={load} />{/if}
+  {#if error && sessions.length}
+    <Callout tone="danger" word="No connection">{error} This is the last known state; Keto keeps trying.</Callout>
+  {:else if error}
+    <ErrorState title="The sessions could not be loaded" description={error} onretry={load} />
+  {/if}
   {#if !loaded}
-    <Skeleton lines={5} />
+    <Table {columns} rows={[]} loading skeletonRows={5} />
   {:else if sessions.length}
     <FilterBar {fields} bind:filters bind:search={query} searchPlaceholder={manages ? 'Search app, person or node' : 'Search'} summary={rows.length === sessions.length ? `${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}` : `${rows.length} of ${sessions.length}`} />
     <Table {columns} {rows} rowKey={(w) => w.name} selected={selected} onrowclick={(w) => (selected = w.name)}>
-      {#snippet empty()}No session matches these filters.{/snippet}
+      {#snippet empty()}
+        <EmptyState title="No session matches" description="Change the search or remove a filter.">
+          {#snippet action()}<Button size="sm" onclick={() => ((query = ''), (filters = []))}>Show all sessions</Button>{/snippet}
+        </EmptyState>
+      {/snippet}
     </Table>
   {:else if !error}
     <EmptyState title="No sessions yet" description="What you open shows up here, with its files and history.">
@@ -267,9 +275,10 @@
 {#if shareFor}<ShareModal bind:open={shareOpen} workspaceId={shareFor.name} tokenMode={shareFor.template?.tokenMode ?? false} />{/if}
 
 <style>
+  .ss-app span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 340px; }
   .ss-app { display: inline-flex; align-items: center; gap: var(--space-3); padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 500; cursor: pointer; }
   .ss-app:hover span { text-decoration: underline; text-underline-offset: 3px; }
-  .ss-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-4); }
-  .ss-end { margin: var(--space-4) 0 0; padding-top: var(--space-4); border-top: 1px solid var(--line); }
-  .ss-bad { margin: 0 0 var(--space-4); font-size: 14px; line-height: 20px; color: var(--danger); }
+  .ss-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+  .ss-end { margin: var(--space-4) 0 0; padding-top: var(--space-4); box-shadow: inset 0 1px 0 var(--line); }
+  .ss-bad { margin: 0; font-size: 14px; line-height: 20px; color: var(--danger); }
 </style>

@@ -68,6 +68,16 @@ pub fn derive_phase_and_reason(
                 );
             };
 
+            // The pod of the last run is still shutting down after a quick stop and start, or a retry.
+            // It may still look ready, or carry the failure that was just retried.
+            if pod.metadata.deletion_timestamp.is_some() {
+                return (
+                    WorkspacePhase::Pending,
+                    "PreviousPodStopping".to_string(),
+                    "Waiting for the previous session to shut down".to_string(),
+                );
+            }
+
             let status = pod.status.as_ref();
             let pod_phase = status.and_then(|s| s.phase.as_deref()).unwrap_or("Pending");
 

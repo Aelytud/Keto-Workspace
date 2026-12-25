@@ -6,9 +6,13 @@
     AsciiLayer,
     Button,
     Callout,
+    ConfirmDialog,
+    EmptyState,
+    ErrorState,
     LauncherFrame,
     KeyValue,
     SessionRow,
+    Skeleton,
     errorMessage,
     pushToast,
     registerHotkey,
@@ -29,6 +33,7 @@
   } from '$lib/state/session.svelte.js';
   import type { CatalogTemplateDto, WorkspaceDto } from '$lib/types/keto.js';
   import {
+    failText,
     formatByteSize,
     formatCpuCores,
     formatStorageQuantity,
@@ -40,6 +45,7 @@
     sessionState,
     since,
     templateLogo,
+    shareText,
     workspaceHref
   } from '$lib/workspace.js';
 
@@ -73,6 +79,7 @@
         quota.usage.concurrentWorkspaces >= limits.maxConcurrentWorkspaces
     )
   );
+  const limitText = $derived(`You have ${limits?.maxConcurrentWorkspaces ?? 0} open, the most you may.`);
   const canLaunch = $derived(canLaunchWorkspaces() || templates.length > 0);
   const canOpenAdmin = $derived(canOpenAdminSession());
   let deniedAccess = $state(false);
@@ -98,8 +105,7 @@
     try {
       const [t, w] = await Promise.all([
         ketoApi.getTemplates(),
-        ketoApi.getWorkspaces(),
-        ketoApi.getQuota().then((q) => q.quota).catch(() => null)
+        ketoApi.getWorkspaces()
       ]);
       // A stop or extend action can trigger a newer load during a poll.
       if (id !== loadId) return true;
@@ -216,6 +222,7 @@
 
   // --- Actions ---------------------------------------------------------------------------------
   async function start(t: CatalogTemplateDto): Promise<void> {
+    if (busy) return;
     const running = liveOf(t);
     if (running) return void goto(workspaceHref(running));
     const stopped = kept(t);
@@ -237,6 +244,7 @@
   }
 
   async function retry(ws: WorkspaceDto): Promise<void> {
+    if (busy) return;
     busy = ws.name;
     try {
       const updated = await ketoApi.startWorkspace(ws.name);
@@ -252,7 +260,15 @@
     }
   }
 
+  /** Stopping something that keeps nothing loses its files: ask first. */
+  let stopAsk = $state<WorkspaceDto | null>(null);
+  function askStop(ws: WorkspaceDto): void {
+    if (ws.spec.ephemeral && sessionState(ws.status.phase) !== 'error') stopAsk = ws;
+    else void stop(ws);
+  }
+
   async function stop(ws: WorkspaceDto): Promise<void> {
+    if (busy) return;
     busy = ws.name;
     try {
       await ketoApi.stopWorkspace(ws.name);
@@ -263,27 +279,26 @@
       });
       await load();
     } catch (err) {
-      pushToast({ title: 'Could not stop it', description: errorMessage(err), tone: 'danger' });
+      pushToast({ title: `Could not stop ${ws.template?.displayName ?? ws.name}`, description: errorMessage(err), tone: 'danger' });
     } finally {
       busy = null;
     }
   }
 
   async function extend(ws: WorkspaceDto): Promise<void> {
+    if (busy) return;
     busy = `${ws.name}:extend`;
     try {
       const updated = await ketoApi.extendWorkspace(ws.name);
       const left = idleLeft(updated);
       pushToast({
-        title: 'Idle timer extended',
-        description: left
-          ? `${ws.template?.displayName ?? ws.name} · ${left}`
-          : ws.template?.displayName,
+        title: 'The idle timer starts again',
+        description: left ? `${ws.template?.displayName ?? ws.name}: ${left}` : ws.template?.displayName,
         tone: 'success'
       });
       await load();
     } catch (err) {
-      pushToast({ title: 'Could not extend', description: errorMessage(err), tone: 'danger' });
+      pushToast({ title: `Could not extend ${ws.template?.displayName ?? ws.name}`, description: errorMessage(err), tone: 'danger' });
     } finally {
       busy = null;
     }
@@ -293,12 +308,13 @@
     if (!r) return;
     if (r.kind === 'session') {
       if (alt) {
-        if (!r.ws.shareRole && canLaunch) void stop(r.ws);
+        if (!r.ws.shareRole && canLaunch) askStop(r.ws);
       } else {
         void goto(workspaceHref(r.ws));
       }
     } else if (canLaunch && r.t.availability.status !== 'NodeOffline') {
-      void start(r.t);
+      if (atLimit) pushToast({ title: 'Stop something first', description: limitText, tone: 'warning' });
+      else void start(r.t);
     }
   }
 
@@ -344,12 +360,12 @@
       memLimitBytes !== null ? formatByteSize(memLimitBytes) : limits?.maxTotalMemory;
 
     return [
-      `${quota.usage.concurrentWorkspaces} of ${limits?.maxConcurrentWorkspaces ?? '∞'} open`,
+      `${quota.usage.concurrentWorkspaces} of ${limits?.maxConcurrentWorkspaces ?? 'any number'} open`,
       limits?.maxTotalCpu
-        ? `${formatCpuCores(quota.usage.totalCpuMillicores)} of ${cpuLimitLabel} vCPU`
+        ? `${formatCpuCores(quota.usage.totalCpuMillicores)} of ${cpuLimitLabel} cores`
         : null,
       limits?.maxTotalMemory
-        ? `${formatByteSize(quota.usage.totalMemoryBytes)} of ${memLimitLabel}`
+        ? `${formatByteSize(quota.usage.totalMemoryBytes)} of ${memLimitLabel} memory`
         : null
     ].filter(Boolean);
   });
@@ -368,7 +384,7 @@
         : st === 'error'
           ? 'failed'
           : `${phaseLabel(ws.status.phase)}…`;
-    return ws.shareRole ? `Shared (${ws.shareRole}) · ${statusText}` : statusText;
+    return ws.shareRole ? `shared by ${ws.spec.owner.username}, ${statusText}` : statusText;
   }
 </script>
 
@@ -377,13 +393,13 @@
 <LauncherFrame name="Keto Workspace" principal={session.user} accountItems={accountMenu} groundHeight="68%">
   {#snippet ground()}<AsciiLayer variant="contours" strength={0.26} />{/snippet}
   {#snippet actions()}
-    {#if usage.length > 1}<span class="kx-usage" title="Your current usage">{usage.slice(1).join(' · ')}</span>{/if}
+    {#if usage.length > 1}<span class="kx-usage" title="What your open sessions use">{usage.slice(1).join(', ')}</span>{/if}
     {#if canCreateMachine}<Button variant="primary" icon="plus" href="/machines/new">New machine</Button>{/if}
     {#if showAdmin}<Button variant="ghost" icon="settings" href={adminHref}>Admin</Button>{/if}
   {/snippet}
     <div class="kx-main">
-      {#if noPermissions}
-        <div class="kx-note"><Callout tone="warning" word="No access yet">No apps or desktops are assigned to your account yet. Ask an administrator to grant access.</Callout></div>
+      {#if loadError && (templates.length || workspaces.length)}
+        <div class="kx-note"><Callout tone="danger" word="No connection">{loadError} This is the last known state; Keto keeps trying.</Callout></div>
       {/if}
 
       <div class="kx-box">
@@ -401,11 +417,11 @@
           />
 
           {#if loadError && !templates.length && !workspaces.length}
-            <p class="kx-empty">Could not load workspaces: {loadError} <button type="button" class="u-link-btn" onclick={() => void load()}>Try again</button></p>
+            <ErrorState title="Your apps could not be loaded" description={loadError} onretry={() => void load()} />
           {:else if !loaded}
-            <p class="kx-empty">Loading…</p>
+            <div class="kx-wait" aria-busy="true">{#each Array(6) as _, i (i)}<Skeleton shape="block" height={44} />{/each}</div>
           {:else if noPermissions}
-            <p class="kx-empty">No apps or desktops are assigned to you yet.</p>
+            <EmptyState title="Nothing to open yet" description="Ask an administrator to allow you or your group some apps or desktops." />
           {:else}
             <ul class="kx-list" data-nav-main id="kx-results" aria-label="Results" onfocusin={(event) => {
               const row = (event.target as HTMLElement).closest<HTMLElement>('[data-index]');
@@ -425,7 +441,7 @@
                       meta={sessionRowMeta(r.ws)}
                       busy={st !== 'running' && st !== 'error'}
                       bad={st === 'error'}
-                      action={st === 'error' ? 'Details →' : 'Switch to ↵'}
+                      action={st === 'error' ? 'Details ↵' : st === 'stopping' ? undefined : 'Open ↵'}
                       current={i === cursor}
                       tabindex={i === cursor ? 0 : -1}
                       onpointermove={() => { if (!listEl?.contains(document.activeElement)) cursor = i; }}
@@ -437,7 +453,7 @@
                       title={r.t.spec.displayName}
                       icon={templateLogo({ name: r.t.name, displayName: r.t.spec.displayName, icon: r.t.spec.icon })}
                       fallbackIcon={kindIcon(r.t.spec.category, r.t.name)}
-                      meta={off ? 'unavailable' : kept(r.t) ? 'your files are waiting' : r.t.spec.category}
+                      meta={off ? 'no node for it is on' : r.t.availability.status === 'Busy' ? 'no room right now' : kept(r.t) ? 'your files are waiting' : r.t.spec.category}
                       {off}
                       action={busy === r.t.name ? 'Starting…' : off ? undefined : kept(r.t) ? 'Resume ↵' : 'Start ↵'}
                       current={i === cursor}
@@ -448,13 +464,13 @@
                   {/if}
                 </li>
               {:else}
-                <li class="kx-empty">{q ? `Nothing called “${q}”.` : 'No templates available.'}</li>
+                <li class="kx-empty">{q ? `Nothing found for “${q}”.` : 'There is nothing to start yet.'}</li>
               {/each}
             </ul>
           {/if}
         </div>
 
-        <aside class="kx-detail" aria-live="polite">
+        <aside class="kx-detail">
           {#if current?.kind === 'session'}
             {@const ws = current.ws}
             {@const st = sessionState(ws.status.phase)}
@@ -468,7 +484,7 @@
                 <TemplateLogo template={ws.template} size={28} />
                 <span>
                   {#if st === 'running'}
-                    {ws.shareRole ? `Shared · ${ws.shareRole}` : 'Session ready'}
+                    {ws.shareRole ? `Shared by ${ws.spec.owner.username}` : 'Session ready'}
                   {:else if st === 'error'}
                     Did not start
                   {:else}
@@ -479,55 +495,55 @@
             </div>
             <h2>{ws.template?.displayName ?? ws.name}</h2>
             {#if st === 'error'}
-              <p class="kx-bad">{ws.status.conditions.find((c) => c.status === 'False')?.message ?? 'The session failed. Retry or stop it.'}</p>
+              <p class="kx-bad">{failText(ws)}</p>
             {/if}
             <KeyValue
               items={[
                 ...(ws.shareRole
                   ? [
                       { label: 'Shared by', value: ws.spec.owner.username },
-                      { label: 'Access', value: ws.shareRole }
+                      { label: 'You may', value: shareText(ws.shareRole) }
                     ]
                   : []),
-                { label: 'Open for', value: since(ws.status.startedAt, now) || 'Not started' },
-                {
-                  label: 'Closes when idle',
-                  value: idleLeft(ws, now) ?? (ws.status.activeConnections > 0 ? 'Active' : 'Running')
-                },
+                ...(st === 'running'
+                  ? [
+                      { label: 'Open for', value: since(ws.status.startedAt, now) || 'Just opened' },
+                      { label: 'Closes when idle', value: idleLeft(ws, now) ?? (ws.status.activeConnections > 0 ? 'Not while in use' : 'Not yet') },
+                      { label: 'Connected', value: ws.status.activeConnections === 1 ? '1 person' : `${ws.status.activeConnections} people` }
+                    ]
+                  : []),
                 { label: 'Files', value: ws.spec.ephemeral ? 'Thrown away when it stops' : 'Kept' },
-                { label: 'Watching', value: ws.status.activeConnections === 1 ? '1 viewer' : `${ws.status.activeConnections} viewers` },
-                { label: 'Node', value: ws.status.nodeName ?? 'Not placed yet', mono: true }
+                ...(ws.status.nodeName ? [{ label: 'Node', value: ws.status.nodeName, mono: true }] : [])
               ]}
             />
             <div class="kx-actions">
-              <Button variant="primary" size="sm" href={workspaceHref(ws)} disabled={st !== 'running'}>
-                {ws.shareRole ? 'Open shared' : 'Open'}
-              </Button>
+              {#if st === 'running' || st === 'starting'}
+                <Button variant="primary" size="sm" href={workspaceHref(ws)}>{st === 'starting' ? 'Watch it start' : 'Open'}</Button>
+              {/if}
               {#if !ws.shareRole && canLaunch}
                 {#if st === 'error'}
                   <Button variant="primary" size="sm" loading={busy === ws.name} aria-keyshortcuts="R" onclick={() => void retry(ws)}>
                     Retry
                   </Button>
-                {:else}
+                {:else if st === 'running'}
                   <Button
                     size="sm"
-                    disabled={st !== 'running'}
                     loading={busy === `${ws.name}:extend`}
                     aria-keyshortcuts="Y" title="Extend (Y)" onclick={() => void extend(ws)}
                   >
                     Extend
                   </Button>
                 {/if}
-                <Button size="sm" variant="ghost" loading={busy === ws.name} onclick={() => void stop(ws)}>
-                  Stop
-                </Button>
+                {#if st !== 'stopping'}
+                  <Button size="sm" variant="ghost" loading={busy === ws.name} onclick={() => askStop(ws)}>{st === 'error' ? 'Dismiss' : 'Stop'}</Button>
+                {/if}
               {/if}
             </div>
             <div class="kx-links">
-              {#if !ws.shareRole && canLaunch}
+              {#if !ws.shareRole && canLaunch && st === 'running'}
                 <button type="button" class="kx-more" onclick={() => { shareFor = ws; shareOpen = true; }}>Share…</button>
               {/if}
-              <a class="kx-more" href="/workspaces?ws={encodeURIComponent(ws.name)}">Files and details →</a>
+              <a class="kx-more" href="/workspaces?ws={encodeURIComponent(ws.name)}">Files and details</a>
             </div>
           {:else if current?.kind === 'template'}
             {@const t = current.t}
@@ -536,13 +552,13 @@
             <h2>{t.spec.displayName}</h2>
             {#if t.spec.description}<p class="kx-desc">{t.spec.description}</p>{/if}
             {#if t.availability.status !== 'Available'}
-              <p class="kx-bad">{t.availability.reason ?? t.availability.status}</p>
+              <p class="kx-bad">{t.availability.status === 'NodeOffline' ? 'No node that can run it is on right now.' : 'Every node that can run it is full. It waits until there is room.'}</p>
             {/if}
             <KeyValue
               items={[
                 { label: 'Size', value: resourcesText(t) },
                 { label: 'Files', value: fileText(t) },
-                ...(t.spec.resources.gpu ? [{ label: 'Graphics', value: `${t.spec.resources.gpu.count}× ${t.spec.resources.gpu.resourceName.split('/').pop()}` }] : []),
+                ...(t.spec.resources.gpu ? [{ label: 'Graphics', value: t.spec.resources.gpu.count === 1 ? '1 GPU' : `${t.spec.resources.gpu.count} GPUs` }] : []),
                 { label: 'Kind', value: t.spec.category },
                 { label: 'Image', value: t.spec.container.image.split('/').pop() ?? t.spec.container.image, mono: true }
               ]}
@@ -552,15 +568,25 @@
             </div>
             {#if saved}
               <div class="kx-links">
-                <a class="kx-more" href="/workspaces?ws={encodeURIComponent(saved.name)}">Files and details →</a>
+                <a class="kx-more" href="/workspaces?ws={encodeURIComponent(saved.name)}">Files and details</a>
               </div>
             {/if}
-            {#if atLimit}<p class="kx-hint">You have {limits?.maxConcurrentWorkspaces} open, the most you may. Stop one first.</p>{/if}
+            {#if atLimit}<p class="kx-hint">{limitText} Stop one first.</p>{/if}
           {/if}
         </aside>
       </div>
     </div>
 </LauncherFrame>
+
+<ConfirmDialog
+  open={stopAsk !== null}
+  title={`Stop ${stopAsk?.template?.displayName ?? stopAsk?.name ?? ''}?`}
+  description="It keeps nothing: everything saved inside is thrown away."
+  confirmLabel="Stop"
+  tone="danger"
+  onclose={() => (stopAsk = null)}
+  onconfirm={() => { const ws = stopAsk; stopAsk = null; if (ws) void stop(ws); }}
+/>
 
 {#if shareFor}
   <ShareModal
@@ -581,9 +607,11 @@
   .kx-input { width: 100%; height: 56px; padding: 0 var(--space-2); border: 0; border-bottom: 1px solid var(--line-strong); background: none; color: var(--ink); font: inherit; font-size: 24px; letter-spacing: -0.01em; }
   .kx-input:focus { outline: none; border-bottom-color: var(--ink); }
   .kx-input::placeholder { color: var(--ink-subtle); }
+  /* The drawing on the ground stays off the text. */
+  .kx-list, .kx-detail > :global(:not(.kx-preview):not(.kx-hero)) { background: var(--bg-000); box-shadow: 0 0 0 var(--space-2) var(--bg-000); }
   .kx-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; }
   .kx-sec { padding: var(--space-3) var(--space-2) var(--space-2); font-size: 14px; color: var(--ink-muted); }
-  @keyframes kxspin { to { transform: rotate(360deg); } }
+  .kx-wait { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-6); }
   .kx-empty { padding: var(--space-6) var(--space-2); color: var(--ink-muted); font-size: 14px; }
 
   .kx-detail { position: sticky; top: 0; align-self: start; display: flex; flex-direction: column; gap: var(--space-3); padding-top: calc(var(--space-12) + var(--space-6)); }
@@ -603,7 +631,9 @@
   .kx-usage { margin-right: var(--space-3); font-size: 13px; color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
   @media (max-width: 900px) {
-    .kx-box { grid-template-columns: 1fr; }
+    .kx-box { grid-template-columns: minmax(0, 1fr); }
+    .kx-main { padding-top: var(--space-6); }
     .kx-detail { position: static; padding-top: 0; }
+    .kx-preview-boot { width: 100%; }
   }
 </style>

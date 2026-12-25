@@ -1,6 +1,5 @@
 <script lang="ts">
   import {
-    Callout,
     KronosShell,
     ToastViewport,
     initKronosTheme,
@@ -85,9 +84,9 @@
   $effect(() =>
     keyboardActions([
       ['C', 'Session controls'],
-      ['F', 'Find workspace / fullscreen in session controls'],
-      ['Y', 'Extend session'],
-      ['R', 'Retry failed workspace']
+      ['F', 'Find an app, or fullscreen in a session'],
+      ['Y', 'Keep the session open'],
+      ['R', 'Try a failed session again']
     ])
   );
   $effect(() =>
@@ -133,21 +132,6 @@
     onSignOut={() => void session.logout()}
   >
     {#snippet logo()}<img src="/logo.svg" alt="" width="32" height="32" />{/snippet}
-    {#if session.user && !session.isAdmin && (session.user.permissions?.length ?? 0) === 0}
-      {@const ketoGroups = (session.user?.groups ?? []).filter((g) => g.startsWith('grp-keto-'))}
-      <div class="no-perm-banner">
-        <Callout tone="warning" word="No permissions">
-          Your account currently has no workspace permissions assigned.
-          {#if ketoGroups.length > 0}
-            Your Authentik groups (<span class="u-mono">{ketoGroups.join(', ')}</span>) have been discovered. Ask an administrator in
-            <span class="u-mono">Access &amp; groups</span> to grant permissions.
-          {:else}
-            Ask an administrator to add your user to a <span class="u-mono">grp-keto-*</span> group in Authentik.
-          {/if}
-        </Callout>
-      </div>
-    {/if}
-
     {@render children()}
   </KronosShell>
 {/if}
@@ -160,9 +144,5 @@
     position: relative;
     background: var(--bg-000);
     color: var(--ink);
-  }
-
-  .no-perm-banner {
-    padding: var(--space-3) var(--space-6) 0;
   }
 </style>

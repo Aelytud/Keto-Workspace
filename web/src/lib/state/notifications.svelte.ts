@@ -1,7 +1,7 @@
 import type { NotificationItem } from '@aelytud/kronos-ui';
 import { ketoApi } from '../api/keto.js';
 import type { WorkspaceDto } from '../types/keto.js';
-import { workspaceHref } from '../workspace.js';
+import { failText, workspaceHref } from '../workspace.js';
 import { canReadWorkspaces, getQuota } from './session.svelte.js';
 
 let workspacesState = $state<WorkspaceDto[]>([]);
@@ -56,8 +56,8 @@ const derivedItems = $derived.by<NotificationItem[]>(() => {
       const id = `ws-failed:${ws.name}:${cond?.lastTransitionTime ?? ''}`;
       items.push({
         id,
-        title: `${displayName} failed to start`,
-        detail: cond?.message || 'Check recent Kubernetes events.',
+        title: `${displayName} did not start`,
+        detail: failText(ws),
         time: stableTimestamp(id, cond?.lastTransitionTime),
         tone: 'danger',
         status: 'Failed',
@@ -73,8 +73,8 @@ const derivedItems = $derived.by<NotificationItem[]>(() => {
         const mins = Math.max(1, Math.ceil(remSecs / 60));
         items.push({
           id,
-          title: `${displayName} stops soon`,
-          detail: `Idle shutdown in ${mins} min`,
+          title: `${displayName} closes soon`,
+          detail: `Nobody is connected. It closes in ${mins} min.`,
           time: stableTimestamp(id, ws.status.lastActivityAt),
           tone: 'warning',
           status: 'Idle',
@@ -85,7 +85,7 @@ const derivedItems = $derived.by<NotificationItem[]>(() => {
     }
 
     const warnings = ws.status.recentEvents
-      .filter((ev) => ev.eventType === 'Warning')
+      .filter((ev) => ev.eventType === 'Warning' && ws.status.phase !== 'Failed')
       .slice(-3);
     const seenKeys = new Set<string>();
     for (const ev of warnings) {
@@ -116,11 +116,11 @@ const derivedItems = $derived.by<NotificationItem[]>(() => {
     const id = `quota-concurrent:${quota.usage.concurrentWorkspaces}:${maxConcurrent}`;
     items.push({
       id,
-      title: 'Concurrent workspace limit reached',
-      detail: `${quota.usage.concurrentWorkspaces} of ${maxConcurrent} active workspaces in use.`,
+      title: 'No more sessions at once',
+      detail: `You have ${maxConcurrent} open, the most you may. Stop one to open another.`,
       time: stableTimestamp(id),
       tone: 'warning',
-      status: 'Quota',
+      status: 'Limit',
       href: '/workspaces',
       read: Boolean(readIds[id])
     });

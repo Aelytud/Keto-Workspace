@@ -1,7 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
-  import { Callout, errorMessage } from '@aelytud/kronos-ui';
+  import { errorMessage, pushToast } from '@aelytud/kronos-ui';
   import { createWorkspaceEvents } from '$lib/api/events.svelte.js';
   import { ketoApi } from '$lib/api/keto.js';
   import { canLaunchWorkspaces } from '$lib/state/session.svelte.js';
@@ -26,7 +26,6 @@
   let stopping = $state(false);
   let resetting = $state(false);
   let retrying = $state(false);
-  let actionError = $state<string | null>(null);
   let containerRef = $state<HTMLDivElement | null>(null);
   let frameEl = $state<HTMLIFrameElement | null>(null);
 
@@ -44,13 +43,12 @@
   );
 
   async function handleStartOrRetry(): Promise<void> {
-    if (!stream.workspace) return;
+    if (!stream.workspace || retrying) return;
     retrying = true;
-    actionError = null;
     try {
       stream.setWorkspace(await ketoApi.startWorkspace(stream.workspace.name));
     } catch (err) {
-      actionError = errorMessage(err);
+      pushToast({ title: 'Could not start it', description: errorMessage(err), tone: 'danger' });
     } finally {
       retrying = false;
     }
@@ -59,7 +57,6 @@
   async function handleExtend(): Promise<void> {
     if (!stream.workspace || extending || stopping) return;
     extending = true;
-    actionError = null;
     try {
       const updated = await ketoApi.extendWorkspace(stream.workspace.name);
       // Keep the established stream URL and live phase when an HTTP reply races an SSE update.
@@ -68,21 +65,20 @@
         stream.setWorkspace({ ...live, status: { ...live.status, idleShutdownAt: updated.status.idleShutdownAt } });
       }
     } catch (err) {
-      actionError = errorMessage(err);
+      pushToast({ title: 'Could not extend it', description: errorMessage(err), tone: 'danger' });
     } finally {
       extending = false;
     }
   }
 
   async function handleStop(): Promise<void> {
-    if (!stream.workspace) return;
+    if (!stream.workspace || stopping) return;
     stopping = true;
-    actionError = null;
     try {
       await ketoApi.stopWorkspace(stream.workspace.name);
       await goto('/');
     } catch (err) {
-      actionError = errorMessage(err);
+      pushToast({ title: 'Could not stop it', description: errorMessage(err), tone: 'danger' });
     } finally {
       stopping = false;
     }
@@ -91,21 +87,21 @@
   async function handleResetPvc(): Promise<void> {
     if (!stream.workspace) return;
     resetting = true;
-    actionError = null;
     try {
       stream.setWorkspace(await ketoApi.resetWorkspacePvc(stream.workspace.name));
     } catch (err) {
-      actionError = errorMessage(err);
+      pushToast({ title: 'Could not empty the files', description: errorMessage(err), tone: 'danger' });
     } finally {
       resetting = false;
     }
   }
 
   async function handleToggleFullscreen(): Promise<void> {
-    if (!document.fullscreenElement) {
-      await (containerRef ?? document.documentElement).requestFullscreen();
-    } else {
-      await document.exitFullscreen();
+    try {
+      if (!document.fullscreenElement) await (containerRef ?? document.documentElement).requestFullscreen();
+      else await document.exitFullscreen();
+    } catch {
+      pushToast({ title: 'This browser does not allow fullscreen here', tone: 'warning' });
     }
   }
 
@@ -120,12 +116,6 @@
 </script>
 
 <div bind:this={containerRef} class="stream-container">
-  {#if actionError}
-    <div class="stream-error">
-      <Callout tone="danger" word="Error">{actionError}</Callout>
-    </div>
-  {/if}
-
   {#if !isReady}
     <BootOverlay
       workspace={stream.workspace}
@@ -180,13 +170,5 @@
     width: 100%;
     height: 100%;
     border: 0;
-  }
-
-  .stream-error {
-    position: fixed;
-    right: var(--space-4);
-    bottom: var(--space-4);
-    z-index: 50;
-    max-width: 380px;
   }
 </style>

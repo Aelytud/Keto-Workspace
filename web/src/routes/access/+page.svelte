@@ -37,8 +37,8 @@
 
   const tabItems = $derived.by<TabItem[]>(() => {
     const items: TabItem[] = [];
-    if (canViewGroups) items.push({ value: 'groups', label: 'Access groups' });
-    if (canViewTemplatePolicy) items.push({ value: 'templates', label: 'Template access' });
+    if (canViewGroups) items.push({ value: 'groups', label: 'Groups' });
+    if (canViewTemplatePolicy) items.push({ value: 'templates', label: 'Apps & desktops' });
     return items;
   });
 
@@ -60,19 +60,17 @@
   let tplPolicy = $state<TemplateAccessPolicy>({ groups: [], users: [] });
   let tplTargets = $state<TemplateAccessTargetDto[]>([]);
   let principals = $state<AccessPrincipalOption[]>([]);
-  let tplLoading = $state(false);
   let tplLoaded = $state(false);
   let tplError = $state<string | null>(null);
 
   async function loadTemplateAccess(): Promise<void> {
     if (!canViewTemplatePolicy) return;
-    tplLoading = true;
-    tplError = null;
     try {
       const res = await ketoApi.adminGetTemplateAccess();
       tplPolicy = res.policy;
       tplTargets = res.templates;
       tplLoaded = true;
+      tplError = null;
       const dir = await createRbacApi(api).directory().catch(() => null);
       principals = dir?.available
         ? [
@@ -82,8 +80,6 @@
         : [];
     } catch (err) {
       tplError = errorMessage(err);
-    } finally {
-      tplLoading = false;
     }
   }
 
@@ -99,12 +95,12 @@
     const names = templates.map((t) => targetLabels.get(t) ?? t);
     const tplText =
       names.length === 0
-        ? 'No templates'
+        ? 'Nothing yet'
         : names.length <= 3
           ? names.join(', ')
           : `${names.slice(0, 2).join(', ')} +${names.length - 2} more`;
     return membersCount > 0
-      ? `${tplText} · ${membersCount} extra member${membersCount === 1 ? '' : 's'}`
+      ? `${tplText}, plus ${membersCount} added ${membersCount === 1 ? 'person' : 'people'}`
       : tplText;
   }
 
@@ -144,7 +140,7 @@
       pushToast({ title: toastTitle, tone: 'success' });
     } catch (err) {
       pushToast({
-        title: 'Could not save access policy',
+        title: 'Could not save access',
         description: errorMessage(err),
         tone: 'danger'
       });
@@ -171,7 +167,7 @@
       const nextGroups = existingName
         ? tplPolicy.groups.map((g) => (g.name === existingName ? nextGroup : g))
         : [...tplPolicy.groups, nextGroup];
-      await savePolicy({ ...tplPolicy, groups: nextGroups }, 'App & desktop access saved');
+      await savePolicy({ ...tplPolicy, groups: nextGroups }, 'Access saved');
       return;
     }
 
@@ -184,7 +180,7 @@
     const nextUsers = existingUser
       ? tplPolicy.users.map((u) => (u.username === existingUser ? nextUser : u))
       : [...tplPolicy.users, nextUser];
-    await savePolicy({ ...tplPolicy, users: nextUsers }, 'App & desktop access saved');
+    await savePolicy({ ...tplPolicy, users: nextUsers }, 'Access saved');
   }
 
   async function handleRemoveGrant(grant: AccessGrantRow): Promise<void> {
@@ -206,7 +202,7 @@
   {#snippet header()}
     <PageHeader
       title="Access & groups"
-      description="Manage RBAC permission groups and default-deny app & desktop template access."
+      description={activeTab === 'templates' ? 'Who may start which apps and desktops.' : 'What the members of each group may do in Keto.'}
       tabs={tabItems.length > 0 ? tabItems : undefined}
       {activeTab}
       ontabchange={selectTab}
@@ -221,14 +217,14 @@
 
   {#if tabItems.length === 0}
     <EmptyState
-      title="Access restricted"
-      description="Your account does not hold permissions to view RBAC groups or template access policies."
+      title="Not for you"
+      description="Ask an administrator if you should manage access."
     />
   {:else if activeTab === 'groups'}
     <AccessManager {api} canManage={session.canManageAccess} />
-  {:else if tplError}
+  {:else if tplError && !tplLoaded}
     <ErrorState
-      title="Could not load template access policy"
+      title="The access rules could not be loaded"
       description={tplError}
       onretry={loadTemplateAccess}
     />
@@ -239,21 +235,20 @@
       allowFreePrincipal={principals.length === 0}
       allowedKinds={['group', 'user']}
       targets={scopeTargets}
-      targetsLabel="Allowed apps & desktops"
+      targetsLabel="May start"
       allowMembers
       allowDescription
       canManage={canManageTemplatePolicy}
-      loading={tplLoading && !tplLoaded}
-      title="Apps & desktops access"
-      description="Which groups and people may start which apps and desktops."
+      loading={!tplLoaded}
+      title="Rules"
       callout="Without a rule a person sees no apps or desktops. Someone in several groups gets everything those groups allow."
-      calloutWord="Default deny"
-      addLabel="Add access rule"
-      drawerTitle="Template access rule"
-      drawerDescription="Choose a group or user and select the apps and desktops they may launch."
-      principalPlaceholder="e.g. grp-friends or alice"
-      emptyTitle="No template access rules configured"
-      emptyDescription="Add a group or user override to allow launching workspace templates."
+      calloutWord="How it works"
+      addLabel="Add rule"
+      drawerTitle="Access rule"
+      drawerDescription="Pick a group or person and what they may start."
+      principalPlaceholder="friends"
+      emptyTitle="No rules yet"
+      emptyDescription="Add a group or person to let them start something."
       onsave={handleSaveGrant}
       onremove={handleRemoveGrant}
     />

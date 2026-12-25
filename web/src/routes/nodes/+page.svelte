@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    Callout,
     RefreshButton,
     ClusterNodes,
     EmptyState,
@@ -10,8 +11,7 @@
     type ClusterGpuPool,
     type ClusterNode,
     type ClusterResourceSummary,
-    type KeyValueItem,
-    type MetaItem
+    type KeyValueItem
   } from '@aelytud/kronos-ui';
   import { ketoApi } from '$lib/api/keto.js';
   import { canAccessNodes } from '$lib/state/admin.js';
@@ -25,11 +25,11 @@
   let selectedId = $state<string | null>(null);
 
   function formatGiB(bytes: number): string {
-    return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GiB`;
+    return `${Math.round((bytes / 1024 ** 3) * 10) / 10} GiB`;
   }
 
   function formatCores(milli: number): string {
-    return `${(milli / 1000).toFixed(2)} vCPU`;
+    return `${Math.round(milli / 100) / 10} cores`;
   }
 
   async function loadCapacity(): Promise<void> {
@@ -37,10 +37,9 @@
       loading = false;
       return;
     }
-    loading = true;
-    error = null;
     try {
       capacity = await ketoApi.adminCapacity();
+      error = null;
     } catch (err) {
       error = errorMessage(err);
     } finally {
@@ -49,8 +48,12 @@
   }
 
   $effect(() => {
-    void canView;
+    if (!canView) return;
     void loadCapacity();
+    const timer = setInterval(() => {
+      if (!document.hidden) void loadCapacity();
+    }, 20_000);
+    return () => clearInterval(timer);
   });
 
   const resources = $derived.by<ClusterResourceSummary[]>(() => {
@@ -68,14 +71,14 @@
         label: 'CPU',
         value: cpuUsed,
         total: Math.max(0.1, cpuTotal),
-        caption: `${cpuUsed.toFixed(1)} / ${cpuTotal.toFixed(1)} vCPU`,
-        detail: `${cpuFree.toFixed(1)} vCPU free`
+        caption: `${formatCores(capacity.requestedCpuMillicores)} of ${formatCores(capacity.totalCpuMillicores)} reserved`,
+        detail: `${Math.round(cpuFree * 10) / 10} cores free`
       },
       {
         label: 'Memory',
         value: memUsedGiB,
         total: Math.max(0.1, memTotalGiB),
-        caption: `${formatGiB(capacity.requestedMemoryBytes)} / ${formatGiB(capacity.totalMemoryBytes)}`,
+        caption: `${formatGiB(capacity.requestedMemoryBytes)} of ${formatGiB(capacity.totalMemoryBytes)} reserved`,
         detail: `${formatGiB(memFreeBytes)} free`
       }
     ];
@@ -87,7 +90,7 @@
         label: 'GPUs',
         value: gpuAlloc,
         total: Math.max(1, gpuTotal),
-        caption: `${gpuAlloc} / ${gpuTotal} allocated`,
+        caption: `${gpuAlloc} of ${gpuTotal} in use`,
         detail: `${Math.max(0, gpuTotal - gpuAlloc)} free`
       });
     }
@@ -97,10 +100,10 @@
 
   const gpuPools = $derived.by<ClusterGpuPool[]>(() =>
     (capacity?.gpus ?? []).map((g) => ({
-      label: g.resourceName,
+      label: g.resourceName === 'nvidia.com/gpu' ? 'NVIDIA GPUs' : g.resourceName,
       value: g.allocated,
       max: Math.max(1, g.total),
-      display: `${g.allocated} used · ${g.available} free / ${g.total}`,
+      display: `${g.allocated} of ${g.total} in use`,
       warnAt: 0.8,
       dangerAt: 0.95
     }))
@@ -123,9 +126,8 @@
       const gpuItems: KeyValueItem[] = Object.entries(n.gpuAllocatable).map(([res, total]) => {
         const allocated = n.gpuAllocated[res] ?? 0;
         return {
-          label: res,
-          value: `${allocated} allocated · ${Math.max(0, total - allocated)} free / ${total}`,
-          mono: true
+          label: res === 'nvidia.com/gpu' ? 'NVIDIA GPUs' : res,
+          value: `${allocated} of ${total} in use`
         };
       });
 
@@ -146,7 +148,7 @@
         id: n.name,
         name: n.name,
         ready: n.ready,
-        subtitle: gpuItems.length > 0 ? `${gpuItems.length} GPU pool${gpuItems.length === 1 ? '' : 's'}` : undefined,
+        subtitle: gpuItems.length > 0 ? 'with GPU' : undefined,
         cpu: {
           total: Math.max(1, n.cpuAllocatableMillicores),
           reserved: n.cpuRequestedMillicores,
@@ -165,38 +167,14 @@
         gpuItems,
         health: [
           {
-            label: 'Kubelet ready',
+            label: 'Node',
             ok: n.ready,
-            detail: n.ready ? 'Accepting workloads' : 'Node unreachable'
+            detail: n.ready ? 'Ready' : 'Does not answer, or takes nothing new'
           }
         ],
-        offlineMessage: n.ready ? undefined : 'Node not ready'
+        offlineMessage: n.ready ? undefined : 'Not ready. Nothing can start here.'
       };
     });
-  });
-
-  const headerMeta = $derived.by<MetaItem[]>(() => {
-    if (!capacity) return [];
-    const items: MetaItem[] = [
-      {
-        value: `${capacity.readyNodes} / ${capacity.nodes.length}`,
-        label: 'nodes ready',
-        tone: capacity.readyNodes === capacity.nodes.length ? 'success' : 'warning'
-      },
-      {
-        value: `${(capacity.totalCpuMillicores / 1000).toFixed(1)}`,
-        label: 'vCPU total'
-      },
-      {
-        value: formatGiB(capacity.totalMemoryBytes),
-        label: 'memory'
-      }
-    ];
-    if (capacity.gpus.length > 0) {
-      const totalGpu = capacity.gpus.reduce((sum, g) => sum + g.total, 0);
-      items.push({ value: totalGpu, label: 'GPUs' });
-    }
-    return items;
   });
 </script>
 
@@ -208,8 +186,8 @@
       />
     {/snippet}
     <EmptyState
-      title="Access restricted"
-      description="Your account needs the capacity.read permission to inspect cluster nodes."
+      title="Not for you"
+      description="Ask an administrator if you should see the nodes."
     />
   </PageLayout>
 {:else if error && !capacity}
@@ -219,7 +197,7 @@
         title="Nodes & GPU"
       />
     {/snippet}
-    <ErrorState title="Could not load cluster capacity" description={error} onretry={loadCapacity} />
+    <ErrorState title="The nodes could not be loaded" description={error} onretry={loadCapacity} />
   </PageLayout>
 {:else}
   <ClusterNodes
@@ -229,18 +207,17 @@
     bind:selectedId
     widthKey="keto-cluster-nodes"
     title="Nodes & GPU"
-    description="Cluster compute, memory, and GPU accelerator capacity across Kubernetes nodes."
-    meta={headerMeta}
+    description="How much room there is for more sessions."
     loading={loading && !capacity}
-    emptyTitle="No cluster nodes visible"
-    emptyDescription="Waiting for Kubernetes node capacity metrics."
+    emptyTitle="No nodes to see"
+    emptyDescription="Keto needs permission to list the nodes of the cluster."
   >
     {#snippet actions()}
       <RefreshButton onrefresh={async () => { await loadCapacity(); return !error; }}>Refresh</RefreshButton>
     {/snippet}
     {#snippet before()}
       {#if error}
-        <ErrorState title="Refresh failed" description={error} onretry={loadCapacity} />
+        <Callout tone="danger" word="No connection">{error} The figures are the last known ones.</Callout>
       {/if}
     {/snippet}
   </ClusterNodes>

@@ -1,18 +1,22 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import {
     Button,
     Callout,
     Checkbox,
     CodeEditor,
+    ConfirmDialog,
     Drawer,
     Input,
     NumberInput,
     Segmented,
     Select,
     Textarea,
-    errorMessage
+    errorMessage,
+    pushToast
   } from '@aelytud/kronos-ui';
   import { DESKTOP_IMAGE, desktopContainer, ketoApi } from '../api/keto.js';
+  import { parseBytes, parseCpuMillicores } from '../workspace.js';
   import type { CrdEntryDto, CrdKindParam } from '../types/keto.js';
 
   interface Props {
@@ -21,6 +25,8 @@
     entry: CrdEntryDto | null;
     initialMode?: 'form' | 'yaml';
     onsaved?: () => void;
+    /** May look, not change. */
+    readonly?: boolean;
   }
 
   let {
@@ -28,7 +34,8 @@
     kind,
     entry,
     initialMode = 'form',
-    onsaved
+    onsaved,
+    readonly = false
   }: Props = $props();
 
   let mode = $state<'form' | 'yaml'>('form');
@@ -36,7 +43,9 @@
   let saving = $state(false);
   let error = $state<string | null>(null);
 
-  const isGitOps = $derived(entry?.gitops.managed ?? false);
+  const managed = $derived(entry?.gitops.managed ?? false);
+  /** No field may be changed: it belongs to a Git repository, or the person may only look. */
+  const isGitOps = $derived(managed || readonly);
   const isEditing = $derived(entry !== null);
 
   let tpl = $state({
@@ -44,7 +53,7 @@
     displayName: '',
     category: 'Desktop',
     description: '',
-    icon: 'mdi:desktop-classic',
+    icon: '',
     tagsCsv: '',
     image: DESKTOP_IMAGE,
     shmSize: '2Gi',
@@ -72,11 +81,11 @@
     name: '',
     scopeType: 'Group' as 'Default' | 'Group' | 'User',
     subject: 'workspace-users',
-    maxConcurrentWorkspaces: 3,
-    maxPersistentWorkspaces: 2,
+    maxConcurrentWorkspaces: '3',
+    maxPersistentWorkspaces: '2',
     maxTotalCpu: '8',
     maxTotalMemory: '16Gi',
-    maxTotalGpu: 1,
+    maxTotalGpu: '1',
     maxTotalStorage: '60Gi'
   });
 
@@ -106,6 +115,24 @@
     return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
   }
 
+  /** A limit that is not set stays empty: showing a number would add it on the next save. */
+  function asCount(v: unknown, fresh: string): string {
+    return typeof v === 'number' ? String(v) : entry ? '' : fresh;
+  }
+  const count = (text: string): number | null => (/^\d+$/.test(text.trim()) ? Number(text.trim()) : null);
+  const countProblem = (text: string): string | undefined => (!text.trim() || count(text) !== null ? undefined : 'Enter a whole number, or leave it empty.');
+  const cpuProblem = (text: string): string | undefined => (!text.trim() || parseCpuMillicores(text) !== null ? undefined : 'Like 2, 0.5 or 500m.');
+  const bytesProblem = (text: string): string | undefined => (!text.trim() || parseBytes(text) !== null ? undefined : 'Like 512Mi or 8Gi.');
+  const durationProblem = (text: string): string | undefined => (!text.trim() || /^(\d+(s|m|h|d))+$/.test(text.trim()) ? undefined : 'Like 30m, 12h or 1d.');
+  const nameProblem = (text: string): string | undefined => (/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(text.trim()) ? undefined : 'Lower-case letters, digits and hyphens.');
+
+  const problem = $derived.by(() => {
+    if (mode === 'yaml') return false;
+    if (kind === 'templates') return Boolean(nameProblem(tpl.name) || !tpl.displayName.trim() || !tpl.image.trim() || [tpl.reqCpu, tpl.limCpu].some(cpuProblem) || [tpl.reqMemory, tpl.limMemory, tpl.shmSize, tpl.persistenceSize].some(bytesProblem) || [tpl.idleTimeout, tpl.maxDuration].some(durationProblem));
+    if (kind === 'quotas') return Boolean(nameProblem(quota.name) || (quota.scopeType !== 'Default' && !quota.subject.trim()) || [quota.maxConcurrentWorkspaces, quota.maxPersistentWorkspaces, quota.maxTotalGpu].some(countProblem) || cpuProblem(quota.maxTotalCpu) || [quota.maxTotalMemory, quota.maxTotalStorage].some(bytesProblem));
+    return Boolean(nameProblem(netpol.name));
+  });
+
   function asStringList(v: unknown): string[] {
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
   }
@@ -127,11 +154,11 @@
       const access = asRecord(spec.access);
 
       tpl = {
-        name: asString(meta.name, currentEntry?.name || 'custom-desktop'),
-        displayName: asString(spec.displayName, 'Custom Desktop'),
+        name: asString(meta.name, currentEntry?.name || ''),
+        displayName: asString(spec.displayName, ''),
         category: asString(spec.category, 'Desktop'),
         description: asString(spec.description, ''),
-        icon: currentEntry ? asString(spec.icon, '') : 'mdi:desktop-classic',
+        icon: currentEntry ? asString(spec.icon, '') : '',
         tagsCsv: asStringList(spec.tags).join(', '),
         image: asString(container.image, DESKTOP_IMAGE),
         shmSize: asString(container.shmSize, '2Gi'),
@@ -154,7 +181,7 @@
         maxDuration: asString(lifecycle.maxDuration, '12h'),
         allowedGroupsCsv: currentEntry
           ? asStringList(access.allowedGroups).join(', ')
-          : 'workspace-users, admins',
+          : '',
         networkPolicyRef: currentEntry ? asString(spec.networkPolicyRef, '') : 'internet-only'
       };
     } else if (currentKind === 'quotas') {
@@ -164,14 +191,14 @@
       const scopeType = scopeRaw === 'Default' || scopeRaw === 'User' ? scopeRaw : 'Group';
 
       quota = {
-        name: asString(meta.name, currentEntry?.name || 'custom-quota'),
+        name: asString(meta.name, currentEntry?.name || ''),
         scopeType,
         subject: asString(scope.subject, ''),
-        maxConcurrentWorkspaces: asNum(limits.maxConcurrentWorkspaces, 3),
-        maxPersistentWorkspaces: asNum(limits.maxPersistentWorkspaces, 2),
+        maxConcurrentWorkspaces: asCount(limits.maxConcurrentWorkspaces, '3'),
+        maxPersistentWorkspaces: asCount(limits.maxPersistentWorkspaces, '2'),
         maxTotalCpu: currentEntry ? asString(limits.maxTotalCpu, '') : '8',
         maxTotalMemory: currentEntry ? asString(limits.maxTotalMemory, '') : '16Gi',
-        maxTotalGpu: asNum(limits.maxTotalGpu, 1),
+        maxTotalGpu: asCount(limits.maxTotalGpu, '1'),
         maxTotalStorage: currentEntry ? asString(limits.maxTotalStorage, '') : '60Gi'
       };
     } else {
@@ -181,7 +208,7 @@
       const blocked = asStringList(spec.blockedCidrs);
 
       netpol = {
-        name: asString(meta.name, currentEntry?.name || 'custom-policy'),
+        name: asString(meta.name, currentEntry?.name || ''),
         mode: npMode,
         allowDns: asBool(spec.allowDns, true),
         allowInternetInCustomMode: asBool(spec.allowInternetInCustomMode, true),
@@ -309,11 +336,11 @@
       if (quota.scopeType !== 'Default' && quota.subject.trim()) {
         scope.subject = quota.subject.trim();
       }
-      const limits: Record<string, unknown> = {
-        maxConcurrentWorkspaces: Math.max(1, Math.trunc(Number(quota.maxConcurrentWorkspaces) || 1)),
-        maxPersistentWorkspaces: Math.max(0, Math.trunc(Number(quota.maxPersistentWorkspaces) || 0)),
-        maxTotalGpu: Math.max(0, Math.trunc(Number(quota.maxTotalGpu) || 0))
-      };
+      const limits: Record<string, unknown> = {};
+      for (const key of ['maxConcurrentWorkspaces', 'maxPersistentWorkspaces', 'maxTotalGpu'] as const) {
+        const n = count(quota[key]);
+        if (n !== null) limits[key] = n;
+      }
       if (quota.maxTotalCpu.trim()) limits.maxTotalCpu = quota.maxTotalCpu.trim();
       if (quota.maxTotalMemory.trim()) limits.maxTotalMemory = quota.maxTotalMemory.trim();
       if (quota.maxTotalStorage.trim()) limits.maxTotalStorage = quota.maxTotalStorage.trim();
@@ -394,21 +421,53 @@
     const target = next === 'yaml' ? 'yaml' : 'form';
     if (target === mode) return;
     if (target === 'yaml') {
-      yamlText = `${serializeYamlValue(buildCrdObject())}\n`;
+      // Untouched resources keep their own text, with order and comments.
+      const same = entry && JSON.stringify([tpl, quota, netpol]) === formStart;
+      yamlText = same ? entry!.rawYaml : `${serializeYamlValue(buildCrdObject())}\n`;
+      yamlStart = yamlText;
+    } else if (yamlText !== yamlStart) {
+      // The form cannot read hand-written YAML back.
+      ask = 'form';
+      return;
     }
     mode = target;
   }
 
   $effect(() => {
     if (!open) return;
-    error = null;
-    mode = initialMode;
-    hydrateForms(entry, kind);
-    yamlText = entry ? entry.rawYaml : `${serializeYamlValue(buildCrdObject())}\n`;
+    void entry;
+    void kind;
+    // Only opening fills the form. Tracking the fields here would undo every key press.
+    untrack(() => {
+      error = null;
+      mode = initialMode;
+      hydrateForms(entry, kind);
+      yamlText = entry ? entry.rawYaml : `${serializeYamlValue(buildCrdObject())}\n`;
+      yamlStart = yamlText;
+      formStart = JSON.stringify([tpl, quota, netpol]);
+    });
   });
 
+  let yamlStart = $state('');
+  let formStart = $state('');
+  const dirty = $derived(!isGitOps && (yamlText !== yamlStart || JSON.stringify([tpl, quota, netpol]) !== formStart));
+  let ask = $state<'close' | 'form' | null>(null);
+
+  /** The form steps aside for the question and comes back as it was when the answer is no. */
+  function close(): void {
+    if (dirty) ask = 'close';
+    else open = false;
+  }
+  function discard(): void {
+    if (ask === 'form') {
+      yamlText = yamlStart;
+      mode = 'form';
+    } else open = false;
+    ask = null;
+  }
+
   async function handleSave(): Promise<void> {
-    if (isGitOps || saving) return;
+    if (isGitOps || saving || problem) return;
     saving = true;
     error = null;
     try {
@@ -422,6 +481,7 @@
       } else {
         await ketoApi.adminCreateCrd(kind, payload);
       }
+      pushToast({ title: entry ? `${entry.name} saved` : 'Created', tone: 'success' });
       open = false;
       onsaved?.();
     } catch (err) {
@@ -433,37 +493,27 @@
 </script>
 
 <Drawer
-  bind:open
+  bind:open={() => open && ask !== 'close', (next) => { if (!next) close(); }}
   size="lg"
-  title={entry
-    ? `${isGitOps ? 'View' : 'Edit'} ${entry.kind}: ${entry.name}`
-    : kind === 'templates'
-      ? 'New template'
-      : kind === 'quotas'
-        ? 'New quota'
-        : 'New network policy'}
-  description="Configure the resource visually or switch to raw Kubernetes YAML."
+  title={entry ? entry.name : kind === 'templates' ? 'New template' : kind === 'quotas' ? 'New quota' : 'New network policy'}
+  description={entry ? { templates: 'Template', quotas: 'Quota', 'network-policies': 'Network policy' }[kind] : undefined}
 >
   <div class="crd-drawer-stack">
-    <div class="crd-mode-row">
+    <div>
       <Segmented
         value={mode}
         onchange={switchMode}
         items={[
-          { value: 'form', label: 'Visual form' },
+          { value: 'form', label: 'Form' },
           { value: 'yaml', label: 'YAML' }
         ]}
       />
     </div>
 
-    {#if isGitOps}
-      <Callout tone="warning" word="GitOps">
-        {entry?.gitops.reason || 'Managed by Flux/ArgoCD. Edit via your GitOps repository.'}
+    {#if managed}
+      <Callout tone="info" word="Read only">
+        {entry?.gitops.reason || 'This comes from a Git repository. Change it there.'}
       </Callout>
-    {/if}
-
-    {#if error}
-      <Callout tone="danger" word="Error">{error}</Callout>
     {/if}
 
     {#if mode === 'yaml'}
@@ -476,178 +526,169 @@
         onsave={() => void handleSave()}
       />
     {:else if kind === 'templates'}
-      <div class="space-y-4">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Input label="Metadata name" bind:value={tpl.name} mono disabled={isGitOps || isEditing} />
-          <Input label="Display name" bind:value={tpl.displayName} disabled={isGitOps} />
+      <section class="crd-sec">
+        <div class="crd-2">
+          <Input label="Name" placeholder="Firefox for school" bind:value={tpl.displayName} disabled={isGitOps} />
+          <Input label="ID" placeholder="firefox-school" bind:value={tpl.name} mono disabled={isGitOps || isEditing} error={tpl.name ? nameProblem(tpl.name) : undefined} />
+        </div>
+        <Input label="Description" optional bind:value={tpl.description} disabled={isGitOps} />
+        <div class="crd-3">
           <Input label="Category" bind:value={tpl.category} disabled={isGitOps} />
-          <Input label="Icon" bind:value={tpl.icon} mono disabled={isGitOps} />
+          <Input label="Icon" optional placeholder="simple-icons:firefox" bind:value={tpl.icon} mono disabled={isGitOps} />
+          <Input label="Tags" optional placeholder="web, office" bind:value={tpl.tagsCsv} disabled={isGitOps} />
         </div>
+        <Input label="Allowed groups" bind:value={tpl.allowedGroupsCsv} disabled={isGitOps} hint="Separated by commas. Empty means everyone who may start apps." />
+      </section>
 
-        <Input label="Description" bind:value={tpl.description} disabled={isGitOps} />
+      <section class="crd-sec">
+        <h3>Image</h3>
+        <Input label="Container image" bind:value={tpl.image} mono disabled={isGitOps} />
+        <Checkbox label="Download it to every node in advance" bind:checked={tpl.prepull} disabled={isGitOps} />
+      </section>
 
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div class="sm:col-span-2">
-            <Input label="Container image" bind:value={tpl.image} mono disabled={isGitOps} />
-          </div>
-          <Input label="/dev/shm size" bind:value={tpl.shmSize} mono disabled={isGitOps} />
+      <section class="crd-sec">
+        <h3>Size</h3>
+        <div class="crd-4">
+          <Input label="CPU, at most" bind:value={tpl.limCpu} mono disabled={isGitOps} error={cpuProblem(tpl.limCpu)} />
+          <Input label="Memory, at most" bind:value={tpl.limMemory} mono disabled={isGitOps} error={bytesProblem(tpl.limMemory)} />
+          <Input label="CPU reserved" bind:value={tpl.reqCpu} mono disabled={isGitOps} error={cpuProblem(tpl.reqCpu)} />
+          <Input label="Memory reserved" bind:value={tpl.reqMemory} mono disabled={isGitOps} error={bytesProblem(tpl.reqMemory)} />
         </div>
-
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <Input label="CPU req" bind:value={tpl.reqCpu} mono disabled={isGitOps} />
-          <Input label="RAM req" bind:value={tpl.reqMemory} mono disabled={isGitOps} />
-          <Input label="CPU limit" bind:value={tpl.limCpu} mono disabled={isGitOps} />
-          <Input label="RAM limit" bind:value={tpl.limMemory} mono disabled={isGitOps} />
+        <div class="crd-3">
+          <Input label="Shared memory" bind:value={tpl.shmSize} mono disabled={isGitOps} error={bytesProblem(tpl.shmSize)} />
+          <Input label="GPU resource" optional placeholder="nvidia.com/gpu" bind:value={tpl.gpuResourceName} mono disabled={isGitOps} />
+          <NumberInput label="GPUs" bind:value={tpl.gpuCount} min={1} disabled={isGitOps || !tpl.gpuResourceName.trim()} />
         </div>
+      </section>
 
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <section class="crd-sec">
+        <h3>Files</h3>
+        <div class="crd-3">
           <Select
-            label="Persistence"
+            label="After it stops"
             value={tpl.persistenceMode}
             disabled={isGitOps}
             onchange={(v) => (tpl.persistenceMode = v === 'persistent' ? 'persistent' : 'ephemeral')}
             options={[
-              { value: 'ephemeral', label: 'Ephemeral' },
-              { value: 'persistent', label: 'Persistent' }
+              { value: 'persistent', label: 'Keep the files' },
+              { value: 'ephemeral', label: 'Throw them away' }
             ]}
           />
-          <Input label="PVC size" bind:value={tpl.persistenceSize} mono disabled={isGitOps} />
-          <Input label="Network policy ref" bind:value={tpl.networkPolicyRef} mono disabled={isGitOps} />
+          <Input label="Storage per person" bind:value={tpl.persistenceSize} mono disabled={isGitOps || tpl.persistenceMode === 'ephemeral'} error={bytesProblem(tpl.persistenceSize)} />
+          <Input label="Folder" bind:value={tpl.mountPath} mono disabled={isGitOps || tpl.persistenceMode === 'ephemeral'} />
         </div>
+        <Checkbox label="People may empty their own files" bind:checked={tpl.allowUserReset} disabled={isGitOps || tpl.persistenceMode === 'ephemeral'} />
+      </section>
 
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div class="sm:col-span-2">
-            <Input
-              label="GPU resource"
-              optional
-              placeholder="nvidia.com/gpu"
-              bind:value={tpl.gpuResourceName}
-              mono
-              disabled={isGitOps}
-            />
-          </div>
-          <NumberInput label="GPU count" bind:value={tpl.gpuCount} min={1} disabled={isGitOps} />
+      <section class="crd-sec">
+        <h3>Session</h3>
+        <div class="crd-3">
+          <Input label="Closes when idle for" bind:value={tpl.idleTimeout} mono disabled={isGitOps} error={durationProblem(tpl.idleTimeout)} />
+          <Input label="Longest session" bind:value={tpl.maxDuration} mono disabled={isGitOps} error={durationProblem(tpl.maxDuration)} />
+          <Input label="Network policy" optional bind:value={tpl.networkPolicyRef} mono disabled={isGitOps} />
         </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Input label="Allowed groups" bind:value={tpl.allowedGroupsCsv} disabled={isGitOps} />
-          <Input label="Tags" bind:value={tpl.tagsCsv} disabled={isGitOps} />
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Checkbox label="Prepull image" bind:checked={tpl.prepull} disabled={isGitOps} />
-          <Checkbox label="Allow PVC reset" bind:checked={tpl.allowUserReset} disabled={isGitOps} />
-          <Checkbox label="Selkies token mode" bind:checked={tpl.tokenMode} disabled={isGitOps} />
-          <Checkbox label="WebRTC opt-in" bind:checked={tpl.webrtcEnabled} disabled={isGitOps} />
-        </div>
-      </div>
+        <Checkbox label="Links for watching only" description="Needs an image with Selkies token mode." bind:checked={tpl.tokenMode} disabled={isGitOps} />
+        <Checkbox label="A second display" bind:checked={tpl.multiMonitor} disabled={isGitOps} />
+        <Checkbox label="WebRTC" description="Less delay, needs a TURN server." bind:checked={tpl.webrtcEnabled} disabled={isGitOps} />
+      </section>
     {:else if kind === 'quotas'}
-      <div class="space-y-4">
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <Input label="Metadata name" bind:value={quota.name} mono disabled={isGitOps || isEditing} />
+      <section class="crd-sec">
+        <Input label="Name" placeholder="friends" bind:value={quota.name} mono disabled={isGitOps || isEditing} error={quota.name ? nameProblem(quota.name) : undefined} />
+        <div class="crd-2">
           <Select
-            label="Scope type"
+            label="Applies to"
             value={quota.scopeType}
             disabled={isGitOps}
-            onchange={(v) =>
-              (quota.scopeType = v === 'Default' || v === 'User' ? v : 'Group')}
+            onchange={(v) => (quota.scopeType = v === 'Default' || v === 'User' ? v : 'Group')}
             options={[
-              { value: 'Default', label: 'Default' },
-              { value: 'Group', label: 'Group' },
-              { value: 'User', label: 'User' }
+              { value: 'Default', label: 'Everyone without their own' },
+              { value: 'Group', label: 'A group' },
+              { value: 'User', label: 'A person' }
             ]}
           />
-          <Input
-            label="Subject"
-            bind:value={quota.subject}
-            disabled={isGitOps || quota.scopeType === 'Default'}
-          />
-        </div>
-        <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          <NumberInput
-            label="Max concurrent"
-            bind:value={quota.maxConcurrentWorkspaces}
-            min={1}
-            disabled={isGitOps}
-          />
-          <NumberInput
-            label="Max persistent"
-            bind:value={quota.maxPersistentWorkspaces}
-            min={0}
-            disabled={isGitOps}
-          />
-          <NumberInput label="Max GPUs" bind:value={quota.maxTotalGpu} min={0} disabled={isGitOps} />
-          <Input label="Max CPU" bind:value={quota.maxTotalCpu} mono disabled={isGitOps} />
-          <Input label="Max memory" bind:value={quota.maxTotalMemory} mono disabled={isGitOps} />
-          <Input label="Max storage" bind:value={quota.maxTotalStorage} mono disabled={isGitOps} />
-        </div>
-      </div>
-    {:else}
-      <div class="space-y-4">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Input label="Metadata name" bind:value={netpol.name} mono disabled={isGitOps || isEditing} />
-          <Select
-            label="Isolation mode"
-            value={netpol.mode}
-            disabled={isGitOps}
-            onchange={(v) =>
-              (netpol.mode =
-                v === 'CustomEgress' || v === 'Airgapped' ? v : 'InternetOnly')}
-            options={[
-              { value: 'InternetOnly', label: 'InternetOnly' },
-              { value: 'CustomEgress', label: 'CustomEgress' },
-              { value: 'Airgapped', label: 'Airgapped' }
-            ]}
-          />
-        </div>
-        <div class="flex flex-wrap gap-4">
-          <Checkbox
-            label="Allow cluster DNS (UDP/TCP 53)"
-            bind:checked={netpol.allowDns}
-            disabled={isGitOps}
-          />
-          {#if netpol.mode === 'CustomEgress'}
-            <Checkbox
-              label="Allow internet egress"
-              bind:checked={netpol.allowInternetInCustomMode}
-              disabled={isGitOps}
-            />
+          {#if quota.scopeType !== 'Default'}
+            <Input label={quota.scopeType === 'User' ? 'Username' : 'Group'} bind:value={quota.subject} disabled={isGitOps} />
           {/if}
         </div>
-        {#if netpol.mode !== 'Airgapped'}
-          <Textarea
-            label="Blocked CIDRs (one per line)"
-            bind:value={netpol.blockedCidrsText}
-            rows={5}
-            mono
-            readonly={isGitOps}
-          />
+      </section>
+      <section class="crd-sec">
+        <h3>Limits for each person</h3>
+        <p class="crd-note">An empty field means no limit.</p>
+        <div class="crd-3">
+          <Input label="Open at once" placeholder="No limit" inputmode="numeric" bind:value={quota.maxConcurrentWorkspaces} disabled={isGitOps} error={countProblem(quota.maxConcurrentWorkspaces)} />
+          <Input label="Apps with kept files" placeholder="No limit" inputmode="numeric" bind:value={quota.maxPersistentWorkspaces} disabled={isGitOps} error={countProblem(quota.maxPersistentWorkspaces)} />
+          <Input label="GPUs" placeholder="No limit" inputmode="numeric" bind:value={quota.maxTotalGpu} disabled={isGitOps} error={countProblem(quota.maxTotalGpu)} />
+          <Input label="CPU cores" placeholder="No limit" bind:value={quota.maxTotalCpu} disabled={isGitOps} error={cpuProblem(quota.maxTotalCpu)} />
+          <Input label="Memory" placeholder="No limit" bind:value={quota.maxTotalMemory} disabled={isGitOps} error={bytesProblem(quota.maxTotalMemory)} />
+          <Input label="Storage" placeholder="No limit" bind:value={quota.maxTotalStorage} disabled={isGitOps} error={bytesProblem(quota.maxTotalStorage)} />
+        </div>
+      </section>
+    {:else}
+      <section class="crd-sec">
+        <Input label="Name" placeholder="internet-only" bind:value={netpol.name} mono disabled={isGitOps || isEditing} error={netpol.name ? nameProblem(netpol.name) : undefined} />
+        <Select
+          label="Sessions can reach"
+          value={netpol.mode}
+          disabled={isGitOps}
+          onchange={(v) => (netpol.mode = v === 'CustomEgress' || v === 'Airgapped' ? v : 'InternetOnly')}
+          options={[
+            { value: 'InternetOnly', label: 'The internet, not the home network' },
+            { value: 'CustomEgress', label: 'Only what the rules allow' },
+            { value: 'Airgapped', label: 'Nothing' }
+          ]}
+        />
+        <Checkbox label="Look up names (DNS)" bind:checked={netpol.allowDns} disabled={isGitOps} />
+        {#if netpol.mode === 'CustomEgress'}
+          <Checkbox label="Also the internet" description="The rules themselves are edited as YAML." bind:checked={netpol.allowInternetInCustomMode} disabled={isGitOps} />
         {/if}
-      </div>
+        {#if netpol.mode !== 'Airgapped'}
+          <Textarea label="Blocked networks" hint="One per line, like 192.168.0.0/16." bind:value={netpol.blockedCidrsText} rows={5} mono readonly={isGitOps} />
+        {/if}
+      </section>
+    {/if}
+
+    {#if error}
+      <Callout tone="danger" word="Not saved">{error}</Callout>
     {/if}
   </div>
 
   {#snippet footer()}
-    <Button variant="ghost" onclick={() => (open = false)}>Close</Button>
+    <Button variant="ghost" onclick={close}>{isGitOps ? 'Close' : 'Cancel'}</Button>
     {#if !isGitOps}
-      <Button variant="primary" shortcut="mod+s" loading={saving} onclick={handleSave}>
+      <Button variant="primary" shortcut="mod+s" loading={saving} disabled={problem || (isEditing && !dirty)} onclick={handleSave}>
         {entry ? 'Save' : 'Create'}
       </Button>
     {/if}
   {/snippet}
 </Drawer>
 
+<ConfirmDialog
+  open={ask !== null}
+  title="Discard your changes?"
+  description={ask === 'form' ? 'The form cannot take over what you changed in the YAML. Save it here first, or go on without it.' : 'What you changed is not saved yet.'}
+  confirmLabel="Discard"
+  cancelLabel="Keep editing"
+  tone="danger"
+  onclose={() => (ask = null)}
+  onconfirm={discard}
+/>
+
 <style>
   .crd-drawer-stack {
     display: flex;
     flex-direction: column;
-    gap: var(--space-4);
+    gap: var(--space-5);
   }
 
-  .crd-mode-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
+  .crd-sec { display: flex; flex-direction: column; gap: var(--space-4); }
+  .crd-sec + .crd-sec { padding-top: var(--space-5); box-shadow: inset 0 1px 0 var(--line); }
+  .crd-sec h3 { margin: 0; font-size: 15px; line-height: 20px; font-weight: 600; }
+  .crd-note { margin: calc(-1 * var(--space-3)) 0 0; font-size: 13px; line-height: 18px; color: var(--ink-muted); }
+  .crd-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4) var(--space-3); }
+  .crd-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4) var(--space-3); }
+  .crd-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4) var(--space-3); }
+  @media (max-width: 640px) {
+    .crd-2, .crd-3 { grid-template-columns: minmax(0, 1fr); }
+    .crd-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 </style>

@@ -8,7 +8,7 @@
     type StepItem,
     type TimelineItem
   } from '@aelytud/kronos-ui';
-  import { templateLogo } from '../workspace.js';
+  import { failText, failedStep, templateLogo } from '../workspace.js';
   import type { WorkspaceDto, WorkspacePhase } from '../types/keto.js';
 
   interface Props {
@@ -30,14 +30,15 @@
   }: Props = $props();
 
   const STAGES: Array<{ key: WorkspacePhase; label: string; hint: string }> = [
-    { key: 'Pending', label: 'Finding a place', hint: 'Checking your limits and picking a machine' },
-    { key: 'PullingImage', label: 'Getting the image', hint: 'Downloaded once per machine, quick after that' },
-    { key: 'Starting', label: 'Starting up', hint: 'The workspace boots and its stream comes up' },
+    { key: 'Pending', label: 'Finding a place', hint: 'Picking a node with room' },
+    { key: 'PullingImage', label: 'Getting the image', hint: 'Downloaded once per node, quick after that' },
+    { key: 'Starting', label: 'Starting up', hint: 'The app boots and its picture comes up' },
     { key: 'Ready', label: 'Connecting', hint: 'Opening the encrypted stream to this browser' }
   ];
 
   const currentIndex = $derived.by(() => {
     const phase = workspace?.status.phase ?? 'Pending';
+    if (workspace && phase === 'Failed') return failedStep(workspace);
     const idx = STAGES.findIndex((s) => s.key === phase);
     return idx >= 0 ? idx : 0;
   });
@@ -47,11 +48,7 @@
   const isStopping = $derived(!isTerminal && workspace?.status.phase === 'Stopping');
   const isFailed = $derived(!isTerminal && workspace?.status.phase === 'Failed');
 
-  const failedMessage = $derived(
-    workspace?.status.conditions.find((c) => c.status === 'False')?.message ||
-      workspace?.status.conditions?.[0]?.message ||
-      'Check recent Kubernetes events below.'
-  );
+  const failedMessage = $derived(workspace ? failText(workspace) : '');
 
   /** The app being started gives the window its colour: logo, progress and background. */
   const logo = $derived(
@@ -90,7 +87,8 @@
   const eventItems = $derived<TimelineItem[]>(
     (workspace?.status.recentEvents ?? []).map((ev) => ({
       time: ev.timestamp
-        ? new Date(ev.timestamp).toLocaleTimeString([], {
+        ? new Date(ev.timestamp).toLocaleTimeString('en', {
+            hour12: false,
             hour: '2-digit',
             minute: '2-digit',
             second: '2-digit'
@@ -107,33 +105,33 @@
   <div class="boot-bg" aria-hidden="true"><AsciiLayer variant="hexdump" cell={12} ink={tint} strength={0.32} speed={0.5} /></div>
   <div class="boot-card">
     <StartCard
-      title={workspace?.template?.displayName || workspace?.spec.templateRef || 'Starting workspace'}
-      sub={[workspace?.name ?? 'initializing', workspace?.status.nodeName].filter(Boolean).join(' · ')}
+      title={workspace?.template?.displayName || workspace?.spec.templateRef || (isTerminal ? 'Not available' : 'Opening')}
+      sub={workspace?.status.nodeName ? `on ${workspace.status.nodeName}` : undefined}
       {logo}
       {tint}
       since={opened}
       state={isTerminal || isFailed ? 'failed' : isStopped || isStopping ? 'idle' : 'running'}
       word={isTerminal ? (deleted ? 'Deleted' : 'Unavailable') : isStopped ? 'Stopped' : isStopping ? 'Stopping' : undefined}
-      steps={isTerminal || isStopped ? [] : stepItems}
+      steps={isTerminal || isStopped || isStopping ? [] : stepItems}
       current={currentIndex}
-      problem={isTerminal ? fatalError || 'This workspace is no longer available.' : isFailed ? failedMessage : undefined}
+      problem={isTerminal ? fatalError || 'This session is gone.' : isFailed ? failedMessage : undefined}
       events={eventItems}
       note={isTerminal
-        ? 'Return to the launcher to open another session.'
+        ? deleted ? 'It was deleted. Open something else from the start page.' : 'Open something else from the start page.'
         : sseError
-          ? sseError
+          ? 'No connection to Keto. Trying again.'
           : isStopping
-            ? 'The workspace is stopping.'
+            ? 'It closes by itself, nothing to do.'
             : isStopped
-              ? 'Start it again to reconnect.'
+              ? workspace?.spec.ephemeral ? 'It kept no files. Starting it begins clean.' : 'Your files are kept. Start it to go on.'
               : isFailed
-                ? 'Retry starting or check the events above.'
+                ? 'Try again, or ask an administrator if it keeps failing.'
                 : 'This usually takes under a minute.'}
     >
       {#snippet actions()}
-        <Button href="/" variant="ghost" size="sm">Back to the launcher</Button>
+        <Button href="/" variant="ghost" size="sm">Back to the start page</Button>
         {#if (isStopped || isFailed) && onretry}
-          <Button variant="primary" size="sm" loading={retrying} onclick={onretry}>{isStopped ? 'Start workspace' : 'Retry'}</Button>
+          <Button variant="primary" size="sm" loading={retrying} onclick={onretry}>{isStopped ? 'Start' : 'Try again'}</Button>
         {/if}
       {/snippet}
     </StartCard>

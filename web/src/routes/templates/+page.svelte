@@ -1,16 +1,14 @@
 <script lang="ts">
   import {
     Button,
+    Callout,
     RefreshButton,
     ConfirmDialog,
     EmptyState,
     ErrorState,
     FilterBar,
-    LoadingBar,
     PageHeader,
     PageLayout,
-    Skeleton,
-    Status,
     Table,
     applyFilters,
     errorMessage,
@@ -25,13 +23,15 @@
   import { canAccessTemplates } from '$lib/state/admin.js';
   import { session } from '$lib/state/session.svelte.js';
   import type { CrdEntryDto } from '$lib/types/keto.js';
-  import { gitopsManagerLabel } from '$lib/workspace.js';
+  import TemplateLogo from '$lib/components/TemplateLogo.svelte';
+  import { formatCpuQuantity, formatStorageQuantity, gitopsManagerLabel } from '$lib/workspace.js';
 
   const canView = $derived(canAccessTemplates());
   const canManage = $derived(session.isAdmin || session.can('templates.manage'));
 
   let crds = $state<CrdEntryDto[]>([]);
   let loading = $state(true);
+  let loaded = $state(false);
   let error = $state<string | null>(null);
 
   let search = $state('');
@@ -67,7 +67,7 @@
 
   function tplPersistence(entry: CrdEntryDto): string {
     const p = asRecord(tplSpec(entry).persistence);
-    return asString(p.mode, 'ephemeral') === 'persistent' ? 'Persistent' : 'Ephemeral';
+    return asString(p.mode, 'ephemeral') === 'persistent' ? 'Kept' : 'Not kept';
   }
 
   function tplResourcesSummary(entry: CrdEntryDto): string {
@@ -75,11 +75,11 @@
     const lims = asRecord(res.limits);
     const gpu = asRecord(res.gpu);
     const parts = [
-      asString(lims.cpu) ? `${asString(lims.cpu)} CPU` : null,
-      asString(lims.memory) || null,
+      asString(lims.cpu) ? formatCpuQuantity(asString(lims.cpu)) : null,
+      asString(lims.memory) ? formatStorageQuantity(asString(lims.memory)) : null,
       typeof gpu.count === 'number' && gpu.count > 0 ? `${gpu.count} GPU` : null
     ].filter(Boolean);
-    return parts.join(' · ') || '—';
+    return parts.join(', ');
   }
 
   function tplImage(entry: CrdEntryDto): string {
@@ -92,9 +92,10 @@
       return;
     }
     loading = true;
-    error = null;
     try {
       crds = await ketoApi.adminListCrds('templates');
+      loaded = true;
+      error = null;
     } catch (err) {
       error = errorMessage(err);
     } finally {
@@ -115,7 +116,7 @@
 
   function openEdit(entry: CrdEntryDto): void {
     editorEntry = entry;
-    editorMode = 'form';
+    editorMode = entry.gitops.managed ? 'yaml' : 'form';
     editorOpen = true;
   }
 
@@ -123,14 +124,13 @@
     if (!deleteTarget || deleteTarget.gitops.managed) return;
     const target = deleteTarget;
     deleting = true;
-    error = null;
     try {
       await ketoApi.adminDeleteCrd('templates', target.name);
       deleteTarget = null;
-      pushToast({ title: `Deleted ${target.name}`, tone: 'danger' });
+      pushToast({ title: `${tplDisplayName(target)} deleted`, tone: 'success' });
       await loadTemplates();
     } catch (err) {
-      error = errorMessage(err);
+      pushToast({ title: `Could not delete ${tplDisplayName(target)}`, description: errorMessage(err), tone: 'danger' });
     } finally {
       deleting = false;
     }
@@ -146,18 +146,18 @@
       },
       {
         key: 'persistence',
-        label: 'Storage',
+        label: 'Files',
         options: [
-          { value: 'Ephemeral', label: 'Ephemeral' },
-          { value: 'Persistent', label: 'Persistent' }
+          { value: 'Kept', label: 'Kept' },
+          { value: 'Not kept', label: 'Not kept' }
         ]
       },
       {
         key: 'management',
-        label: 'Management',
+        label: 'Edited in',
         options: [
-          { value: 'gitops', label: 'GitOps' },
-          { value: 'ui', label: 'UI managed' }
+          { value: 'gitops', label: 'Git' },
+          { value: 'ui', label: 'Keto' }
         ]
       }
     ];
@@ -194,44 +194,36 @@
   type TemplateRow = CrdEntryDto & Record<string, unknown>;
 
   const columns: TableColumn<TemplateRow>[] = [
-    { key: 'name', label: 'Name', mono: true, sortable: true },
-    { key: 'displayName', label: 'Display name', text: (r) => tplDisplayName(r) },
-    { key: 'category', label: 'Category', muted: true, text: (r) => tplCategory(r) },
-    { key: 'resources', label: 'Resources', mono: true, muted: true, text: (r) => tplResourcesSummary(r) },
-    { key: 'persistence', label: 'Storage', muted: true, text: (r) => tplPersistence(r) },
-    { key: 'gitops', label: 'Management', render: gitopsCell }
+    { key: 'displayName', label: 'Name', sortable: true, sortValue: tplDisplayName, render: nameCell },
+    { key: 'category', label: 'Category', sortable: true, sortValue: tplCategory, text: (r) => tplCategory(r) },
+    { key: 'resources', label: 'Size', text: (r) => tplResourcesSummary(r) },
+    { key: 'persistence', label: 'Files', text: (r) => tplPersistence(r) },
+    { key: 'gitops', label: 'Edited in', optional: true, text: (r) => (r.gitops.managed ? gitopsManagerLabel(r.gitops.manager) : 'Keto') }
   ];
 
-  const headerMeta = $derived.by<MetaItem[]>(() => {
-    const gitopsCount = crds.filter((c) => c.gitops.managed).length;
-    const items: MetaItem[] = [{ value: crds.length, label: 'templates' }];
-    if (gitopsCount > 0) {
-      items.push({ value: gitopsCount, label: 'GitOps managed' });
-    }
-    return items;
-  });
+  const headerMeta = $derived<MetaItem[]>(loaded ? [{ value: crds.length, label: crds.length === 1 ? 'template' : 'templates' }] : []);
 </script>
 
-{#snippet gitopsCell(entry: TemplateRow)}
-  {#if entry.gitops.managed}
-    <Status quiet>GitOps ({gitopsManagerLabel(entry.gitops.manager)})</Status>
-  {:else}
-    <Status tone="info" quiet>UI managed</Status>
-  {/if}
+{#snippet nameCell(entry: TemplateRow)}
+  <span class="tp-name">
+    <TemplateLogo template={{ name: entry.name, displayName: tplDisplayName(entry), category: tplCategory(entry), icon: asString(tplSpec(entry).icon) || undefined }} size={20} />
+    <span>{tplDisplayName(entry)}</span>
+  </span>
 {/snippet}
 
 <PageLayout>
   {#snippet header()}
     <PageHeader
       title="Templates"
-      description="Manage workspace machine templates, container images, and resource profiles."
+      description="The apps and desktops people can start."
+      loading={canView && !loaded && !error}
       meta={canView ? headerMeta : undefined}
     >
       {#snippet actions()}
         {#if canView}
           <RefreshButton onrefresh={async () => { await loadTemplates(); return !error; }}>Refresh</RefreshButton>
           {#if canManage}
-            <Button icon="code" onclick={openCreateYaml}>New YAML</Button>
+            <Button icon="code" onclick={openCreateYaml}>Add YAML</Button>
             <Button variant="primary" icon="plus" shortcut="c" href="/machines/new">
               New machine
             </Button>
@@ -240,33 +232,31 @@
       {/snippet}
     </PageHeader>
 
-    {#if loading && crds.length > 0}
-      <LoadingBar />
-    {/if}
+    
   {/snippet}
 
   {#if !canView}
     <EmptyState
-      title="Access restricted"
-      description="Your account needs templates.read or templates.manage permission to inspect workspace templates."
+      title="Not for you"
+      description="Ask an administrator if you should manage templates."
     />
-  {:else if error}
-    <ErrorState title="Could not load templates" description={error} onretry={loadTemplates} />
-  {:else if loading && crds.length === 0}
-    <Skeleton lines={5} />
+  {:else if error && !loaded}
+    <ErrorState title="The templates could not be loaded" description={error} onretry={loadTemplates} />
+  {:else if !loaded}
+    <Table {columns} rows={[]} loading skeletonRows={6} />
   {:else if crds.length === 0}
     <EmptyState
-      title="No templates configured."
-      description="Create a machine template with the guided builder or paste Kubernetes YAML."
+      title="No templates yet"
+      description="Add a machine, and people can start it from the start page."
     >
       {#snippet action()}
         {#if canManage}
           <Button size="sm" variant="primary" icon="plus" href="/machines/new">New machine</Button>
-          <Button size="sm" icon="code" onclick={openCreateYaml}>New YAML</Button>
         {/if}
       {/snippet}
     </EmptyState>
   {:else}
+    {#if error}<Callout tone="danger" word="No connection">{error} This is the last known state.</Callout>{/if}
     <FilterBar
       fields={filterFields}
       bind:filters
@@ -277,9 +267,11 @@
 
     {#if filtered.length === 0}
       <EmptyState
-        title="No templates match your filters."
-        description="Clear the search query or active filters to see all templates."
-      />
+        title="No template matches"
+        description="Change the search or remove a filter."
+      >
+        {#snippet action()}<Button size="sm" onclick={() => ((search = ''), (filters = []))}>Show all templates</Button>{/snippet}
+      </EmptyState>
     {:else}
       <Table
         {columns}
@@ -288,20 +280,10 @@
         onrowclick={openEdit}
       >
         {#snippet rowActions(entry)}
-          <div class="flex items-center gap-1">
-            <Button size="sm" variant="ghost" onclick={() => openEdit(entry)}>
-              {entry.gitops.managed || !canManage ? 'View YAML' : 'Edit'}
-            </Button>
-            {#if !entry.gitops.managed && canManage}
-              <Button
-                size="sm"
-                variant="danger"
-                icon="trash"
-                label="Delete"
-                onclick={() => (deleteTarget = entry)}
-              />
-            {/if}
-          </div>
+          <Button size="sm" variant="ghost" onclick={() => openEdit(entry)}>{entry.gitops.managed || !canManage ? 'View' : 'Edit'}</Button>
+          {#if !entry.gitops.managed && canManage}
+            <Button size="sm" variant="ghost" onclick={() => (deleteTarget = entry)}>Delete</Button>
+          {/if}
         {/snippet}
       </Table>
     {/if}
@@ -313,16 +295,22 @@
   kind="templates"
   entry={editorEntry}
   initialMode={editorMode}
+  readonly={!canManage}
   onsaved={loadTemplates}
 />
 
 <ConfirmDialog
   open={deleteTarget !== null}
-  title="Delete {deleteTarget?.kind ?? 'WorkspaceTemplate'}"
-  description="This permanently removes {deleteTarget?.name ?? ''} from the cluster."
+  title={`Delete ${deleteTarget ? tplDisplayName(deleteTarget) : ''}?`}
+  description="Nobody can start it any more. Sessions that are open keep running."
   confirmLabel="Delete template"
   tone="danger"
   loading={deleting}
   onclose={() => (deleteTarget = null)}
   onconfirm={confirmDelete}
 />
+
+<style>
+  .tp-name { display: inline-flex; align-items: center; gap: var(--space-3); min-width: 0; font-weight: 500; }
+  .tp-name > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 360px; }
+</style>

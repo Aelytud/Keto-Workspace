@@ -398,6 +398,17 @@ mod tests {
             WorkspacePhase::Ready
         );
 
+        // The same pod on its way out must not count as this session.
+        let mut leaving_pod = ready_pod.clone();
+        leaving_pod.metadata.deletion_timestamp =
+            Some(k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(
+                k8s_openapi::jiff::Timestamp::UNIX_EPOCH,
+            ));
+        assert_eq!(
+            derive_phase(&ws, Some(&leaving_pod), WorkspacePhase::Pending),
+            WorkspacePhase::Pending
+        );
+
         // Active connections clear idleShutdownAt
         ws.status = Some(WorkspaceStatus {
             phase: WorkspacePhase::Ready,

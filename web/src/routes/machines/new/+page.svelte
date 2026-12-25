@@ -83,7 +83,7 @@
       category: s.category,
       icon: startIcon(s),
       brand: logoOf(s),
-      badge: s.keepFiles ? 'Persistent' : 'Ephemeral'
+      badge: s.keepFiles ? 'Keeps files' : undefined
     }))
   );
 
@@ -95,9 +95,9 @@
   const start = $derived(STARTS.find((s) => s.id === startParam) ?? null);
 
   const SIZES = {
-    light: { label: 'Light · 1 core, 2 GiB', cpu: 1, mem: 2 },
-    standard: { label: 'Standard · 2 cores, 4 GiB', cpu: 2, mem: 4 },
-    heavy: { label: 'Heavy · 4 cores, 8 GiB', cpu: 4, mem: 8 }
+    light: { label: 'Light: 1 core, 2 GiB', cpu: 1, mem: 2 },
+    standard: { label: 'Standard: 2 cores, 4 GiB', cpu: 2, mem: 4 },
+    heavy: { label: 'Heavy: 4 cores, 8 GiB', cpu: 4, mem: 8 }
   } as const;
   type SizeKey = keyof typeof SIZES | 'custom';
 
@@ -149,19 +149,29 @@
   const nameProblem = $derived(!displayName.trim() ? 'Give the machine a name people will recognise.' : !slug ? 'Use at least one letter or digit.' : null);
   const imageProblem = $derived(!image.trim() ? 'Enter the container image to run.' : /\s/.test(image.trim()) ? 'An image reference has no spaces.' : null);
 
-  function num(v: string, fallback: number): number {
-    const n = parseFloat(v.replace(',', '.'));
-    return Number.isFinite(n) && n > 0 ? n : fallback;
-  }
+  const num = (v: unknown): number => Number(String(v ?? '').trim().replace(',', '.'));
+  const cpuProblem = $derived(num(cpu) >= 0.1 ? undefined : 'At least 0.1 cores.');
+  const memoryProblem = $derived(num(memory) >= 0.25 ? undefined : 'At least 0.25 GiB.');
+  const diskProblem = $derived(!keepFiles || num(diskGi) >= 1 ? undefined : 'At least 1 GiB.');
+
+  const IDLE = [['15m', '15 minutes'], ['30m', '30 minutes'], ['1h', '1 hour'], ['4h', '4 hours'], ['12h', '12 hours']];
+  const LONGEST = [['4h', '4 hours'], ['12h', '12 hours'], ['24h', '1 day'], ['168h', '1 week']];
+  const choices = (list: string[][]) => list.map(([value, label]) => ({ value: value!, label: label! }));
+  const wordOf = (list: string[][], v: string) => list.find(([value]) => value === v)?.[1] ?? v;
 
   async function create(ev: Event): Promise<void> {
     ev.preventDefault();
     nameTouched = true;
-    if (nameProblem || imageProblem || !start) return;
+    if (submitting || !start) return;
+    if (nameProblem || imageProblem || cpuProblem || memoryProblem || diskProblem) {
+      submitError = 'Check the marked fields above.';
+      if (imageProblem) advancedOpen = true;
+      return;
+    }
     submitting = true;
     submitError = null;
-    const cores = num(cpu, 2);
-    const gib = num(memory, 4);
+    const cores = num(cpu);
+    const gib = num(memory);
     const limitCpuM = Math.max(1, Math.round(cores * 1000));
     const reqCpuM = Math.min(limitCpuM, 500);
     const limitMemMi = Math.max(1, Math.round(gib * 1024));
@@ -180,7 +190,7 @@
             prepull: false,
             container: image.trim() === DESKTOP_IMAGE ? await desktopContainer() : { image: image.trim(), shmSize: '1Gi' },
             selkies: { port: 3000, tokenMode: false, webrtcEnabled: false, multiMonitor: true },
-            persistence: { mode: keepFiles ? 'persistent' : 'ephemeral', size: `${Math.max(1, Math.round(num(diskGi, 10)))}Gi`, mountPath: '/config', allowUserReset: keepFiles },
+            persistence: { mode: keepFiles ? 'persistent' : 'ephemeral', size: `${Math.max(1, Math.round(num(diskGi) || 10))}Gi`, mountPath: '/config', allowUserReset: keepFiles },
             resources: {
               requests: { cpu: `${reqCpuM}m`, memory: `${reqMemMi}Mi` },
               limits: { cpu: `${limitCpuM}m`, memory: `${limitMemMi}Mi` },
@@ -216,14 +226,14 @@
 
     {#if !canCreate}
       <section class="u-flow-card">
-        <Callout tone="warning" word="No access">Adding machines needs the “templates.manage” permission. Ask an administrator for it.</Callout>
+        <Callout tone="warning" word="No access">Only people who manage templates can add machines. Ask an administrator.</Callout>
         <footer class="u-flow-foot"><a class="u-flow-link" href="/"><Icon name="chevron-left" size={14} />Back to Keto</a></footer>
       </section>
     {:else if phase === 'start'}
       <section class="u-flow-card" aria-labelledby="nm-title">
         <header class="u-flow-head">
           <h1 id="nm-title" class="u-flow-title">Add a machine</h1>
-          <p class="u-flow-lede">A machine is something people can start from Keto and use in their browser. Pick what it runs; you choose name, size and who may use it next.</p>
+          <p class="u-flow-lede">Pick what it runs. Name, size and who may use it come next.</p>
         </header>
         <ChoiceGrid items={startChoices} bind:value={chosen} columns={2} />
         <footer class="u-flow-foot">
@@ -249,7 +259,7 @@
 
           <section class="nm-sec">
             <Input bind:value={displayName} label="Name" placeholder="Firefox for school" oninput={() => (nameTouched = true)} error={(nameTouched && nameProblem) || undefined} />
-            <p class="nm-preview">People find it as <strong>{displayName.trim() || '…'}</strong>; Kubernetes stores it as <strong class="u-mono">{slug || '…'}</strong>.</p>
+            <p class="nm-preview">{#if displayName.trim() && slug}People find it as <strong>{displayName.trim()}</strong>. Its ID is <strong class="u-mono">{slug}</strong>.{:else}People find it under this name.{/if}</p>
             <Textarea bind:value={description} label="What it is for" rows={2} placeholder="One sentence people see before they start it" />
             {#if start.id === 'custom'}
               <Input bind:value={image} label="Container image" mono placeholder={DESKTOP_IMAGE} error={(nameTouched && imageProblem) || undefined} hint="It must serve a Selkies desktop on port 3000, like the linuxserver.io images." />
@@ -260,8 +270,8 @@
             <h2>Size</h2>
             <Select value={size} label="Preset" options={[...Object.entries(SIZES).map(([value, s]) => ({ value, label: s.label })), { value: 'custom', label: 'Custom' }]} onchange={(v) => applySize(v as SizeKey)} />
             <div class="nm-2">
-              <Input bind:value={cpu} label="CPU (cores)" mono inputmode="decimal" oninput={() => (size = 'custom')} />
-              <Input bind:value={memory} label="Memory (GiB)" mono inputmode="decimal" oninput={() => (size = 'custom')} />
+              <Input bind:value={cpu} label="CPU (cores)" mono inputmode="decimal" oninput={() => (size = 'custom')} error={cpuProblem} />
+              <Input bind:value={memory} label="Memory (GiB)" mono inputmode="decimal" oninput={() => (size = 'custom')} error={memoryProblem} />
             </div>
           </section>
 
@@ -269,26 +279,26 @@
             <h2>Files</h2>
             <Checkbox bind:checked={keepFiles} label="Keep files between sessions" />
             <p class="nm-note">{keepFiles ? 'Each person gets their own storage; it survives when the machine stops, and they can reset it.' : 'Every start begins clean. Anything saved inside is gone when the machine stops.'}</p>
-            {#if keepFiles}<div class="nm-2"><Input bind:value={diskGi} label="Storage per person (GiB)" type="number" mono /></div>{/if}
+            {#if keepFiles}<div class="nm-2"><Input bind:value={diskGi} label="Storage per person (GiB)" inputmode="numeric" mono error={diskProblem} /></div>{/if}
           </section>
 
           <section class="nm-sec">
             <h2>Who can start it</h2>
-            <TagInput bind:value={groups} label="Groups" placeholder="Add an Authentik group…" hint={groups.length ? 'Only members of these groups see it.' : 'Leave empty and everyone who may start machines sees it.'} />
+            <TagInput bind:value={groups} label="Groups" placeholder="Add a group" hint={groups.length ? 'Only members of these groups see it.' : 'Leave empty and everyone who may start machines sees it.'} />
           </section>
 
           <SectionDisclosure
             title="Limits and hardware"
-            description="Advanced container image, GPU allocation, and session timeouts."
-            summary={[gpu ? 'GPU' : 'CPU only', `Idle ${idleTimeout}`, `Max ${maxDuration}`]}
+            description="Image, graphics card and when a session ends."
+            summary={[gpu ? 'With GPU' : 'No GPU', `at most ${wordOf(LONGEST, maxDuration)}`]}
             bind:open={advancedOpen}
           >
             <div class="nm-more-body">
               {#if start.id !== 'custom'}<Input bind:value={image} label="Container image" mono error={(nameTouched && imageProblem) || undefined} />{/if}
-              <Checkbox bind:checked={gpu} label="Give it a GPU" description="Needs an NVIDIA node in the cluster." />
+              <Checkbox bind:checked={gpu} label="Give it a GPU" description="Needs a node with an NVIDIA card." />
               <div class="nm-2">
-                <Input bind:value={idleTimeout} label="Stops after idle for" mono hint="e.g. 30m" />
-                <Input bind:value={maxDuration} label="Longest session" mono hint="e.g. 12h" />
+                <Select value={idleTimeout} label="Closes when nobody is connected for" options={choices(IDLE)} onchange={(v) => (idleTimeout = v)} />
+                <Select value={maxDuration} label="Longest session" options={choices(LONGEST)} onchange={(v) => (maxDuration = v)} />
               </div>
             </div>
           </SectionDisclosure>
@@ -306,7 +316,7 @@
       <section class="u-flow-card" aria-live="polite">
         <header class="u-flow-head">
           <h1 class="u-flow-title">{createdLabel} is ready</h1>
-          <p class="u-flow-lede">It shows up on the Keto start page for everyone allowed to use it. The first start can take a minute while the node pulls the image.</p>
+          <p class="u-flow-lede">Everyone allowed to use it finds it on the start page. The first start takes a minute longer, because the image is downloaded.</p>
         </header>
         <footer class="u-flow-foot">
           <a class="u-flow-link" href="/machines/new"><Icon name="plus" size={14} />Add another</a>

@@ -3,19 +3,16 @@
   import { page } from '$app/state';
   import {
     Button,
+    Callout,
     RefreshButton,
     ConfirmDialog,
     EmptyState,
     ErrorState,
-    LoadingBar,
     PageHeader,
     PageLayout,
-    Skeleton,
-    Status,
     Table,
     errorMessage,
     pushToast,
-    type MetaItem,
     type TabItem,
     type TableColumn
   } from '@aelytud/kronos-ui';
@@ -24,7 +21,7 @@
   import { canAccessNetworkPolicies, canAccessQuotas } from '$lib/state/admin.js';
   import { session } from '$lib/state/session.svelte.js';
   import type { CrdEntryDto } from '$lib/types/keto.js';
-  import { gitopsManagerLabel } from '$lib/workspace.js';
+  import { formatCpuQuantity, formatStorageQuantity, gitopsManagerLabel } from '$lib/workspace.js';
 
   type SettingsTab = 'quotas' | 'network-policies';
 
@@ -34,7 +31,7 @@
   const tabItems = $derived.by<TabItem[]>(() => {
     const items: TabItem[] = [];
     if (canQuotas) items.push({ value: 'quotas', label: 'Quotas' });
-    if (canNetpols) items.push({ value: 'network-policies', label: 'Network policies' });
+    if (canNetpols) items.push({ value: 'network-policies', label: 'Network' });
     return items;
   });
 
@@ -63,7 +60,8 @@
   }
 
   let crds = $state<CrdEntryDto[]>([]);
-  let loading = $state(true);
+  let loaded = $state(false);
+  let shownTab: SettingsTab | null = null;
   let error = $state<string | null>(null);
 
   let editorOpen = $state(false);
@@ -73,17 +71,24 @@
 
   async function loadCrds(): Promise<void> {
     if (tabItems.length === 0) {
-      loading = false;
       return;
     }
-    loading = true;
-    error = null;
+    // The answer of the tab that was left must not fill the table of this one.
+    const wanted = activeTab;
+    if (shownTab !== wanted) {
+      crds = [];
+      error = null;
+      shownTab = wanted;
+      loaded = false;
+    }
     try {
-      crds = await ketoApi.adminListCrds(activeTab);
+      const list = await ketoApi.adminListCrds(wanted);
+      if (activeTab !== wanted) return;
+      crds = list;
+      loaded = true;
+      error = null;
     } catch (err) {
-      error = errorMessage(err);
-    } finally {
-      loading = false;
+      if (activeTab === wanted) error = errorMessage(err);
     }
   }
 
@@ -107,14 +112,13 @@
     if (!deleteTarget || deleteTarget.gitops.managed) return;
     const target = deleteTarget;
     deleting = true;
-    error = null;
     try {
       await ketoApi.adminDeleteCrd(activeTab, target.name);
       deleteTarget = null;
-      pushToast({ title: `Deleted ${target.name}`, tone: 'danger' });
+      pushToast({ title: `${target.name} deleted`, tone: 'success' });
       await loadCrds();
     } catch (err) {
-      error = errorMessage(err);
+      pushToast({ title: `Could not delete ${target.name}`, description: errorMessage(err), tone: 'danger' });
     } finally {
       deleting = false;
     }
@@ -135,70 +139,55 @@
     const s = asRecord(scope);
     const t = asString(s.type, 'Default');
     const subj = asString(s.subject);
-    return subj ? `${t}: ${subj}` : t;
+    return t === 'Default' ? 'Everyone without their own' : t === 'User' ? subj : `Group ${subj}`;
   }
 
-  function quotaLimitsText(entry: CrdEntryDto): string {
-    const limits = asRecord(asRecord(asRecord(entry.object).spec).limits);
-    const parts = [
-      limits.maxConcurrentWorkspaces !== undefined ? `${limits.maxConcurrentWorkspaces} conc` : null,
-      asString(limits.maxTotalCpu) ? `${asString(limits.maxTotalCpu)} CPU` : null,
-      asString(limits.maxTotalMemory) || null,
-      typeof limits.maxTotalGpu === 'number' && limits.maxTotalGpu > 0 ? `${limits.maxTotalGpu} GPU` : null
-    ].filter(Boolean);
-    return parts.join(' · ') || '—';
+  /** One limit, or that there is none. */
+  function limitText(entry: CrdEntryDto, key: string, format: (raw: string) => string = (raw) => raw): string {
+    const v = asRecord(asRecord(asRecord(entry.object).spec).limits)[key];
+    return v === undefined || v === null || v === '' ? 'No limit' : format(String(v));
   }
 
+  const MODES: Record<string, string> = {
+    InternetOnly: 'The internet, not the home network',
+    CustomEgress: 'Only what the rules allow',
+    Airgapped: 'Nothing'
+  };
   function netpolModeText(entry: CrdEntryDto): string {
-    return asString(asRecord(asRecord(entry.object).spec).mode, 'InternetOnly');
-  }
-
-  function netpolDnsText(entry: CrdEntryDto): string {
-    const allow = asRecord(asRecord(entry.object).spec).allowDns;
-    return allow === false ? 'DNS blocked' : 'DNS allowed';
+    const mode = asString(asRecord(asRecord(entry.object).spec).mode, 'InternetOnly');
+    return MODES[mode] ?? mode;
   }
 
   type CrdRow = CrdEntryDto & Record<string, unknown>;
 
+  const from = (r: CrdRow) => (r.gitops.managed ? gitopsManagerLabel(r.gitops.manager) : 'Keto');
   const quotaColumns: TableColumn<CrdRow>[] = [
-    { key: 'name', label: 'Name', mono: true, sortable: true },
-    { key: 'scope', label: 'Scope', text: (r) => quotaScopeText(r) },
-    { key: 'limits', label: 'Limits', mono: true, muted: true, text: (r) => quotaLimitsText(r) },
-    { key: 'namespace', label: 'Namespace', mono: true, muted: true },
-    { key: 'gitops', label: 'Management', render: gitopsCell }
+    { key: 'name', label: 'Name', sortable: true },
+    { key: 'scope', label: 'Applies to', text: quotaScopeText },
+    { key: 'open', label: 'Open at once', text: (r) => limitText(r, 'maxConcurrentWorkspaces') },
+    { key: 'cpu', label: 'CPU', text: (r) => limitText(r, 'maxTotalCpu', formatCpuQuantity) },
+    { key: 'memory', label: 'Memory', text: (r) => limitText(r, 'maxTotalMemory', formatStorageQuantity) },
+    { key: 'gpu', label: 'GPUs', text: (r) => limitText(r, 'maxTotalGpu') },
+    { key: 'storage', label: 'Storage', text: (r) => limitText(r, 'maxTotalStorage', formatStorageQuantity) },
+    { key: 'gitops', label: 'Edited in', optional: true, text: from }
   ];
 
   const netpolColumns: TableColumn<CrdRow>[] = [
-    { key: 'name', label: 'Name', mono: true, sortable: true },
-    { key: 'mode', label: 'Isolation mode', text: (r) => netpolModeText(r) },
-    { key: 'dns', label: 'Cluster DNS', muted: true, text: (r) => netpolDnsText(r) },
-    { key: 'namespace', label: 'Namespace', mono: true, muted: true },
-    { key: 'gitops', label: 'Management', render: gitopsCell }
+    { key: 'name', label: 'Name', sortable: true },
+    { key: 'mode', label: 'Sessions can reach', text: netpolModeText },
+    { key: 'dns', label: 'Look up names', text: (r) => (asRecord(asRecord(r.object).spec).allowDns === false ? 'No' : 'Yes') },
+    { key: 'gitops', label: 'Edited in', optional: true, text: from }
   ];
 
   const columns = $derived(activeTab === 'quotas' ? quotaColumns : netpolColumns);
 
-  const headerMeta = $derived.by<MetaItem[]>(() => {
-    if (tabItems.length === 0) return [];
-    const label = activeTab === 'quotas' ? 'quotas' : 'policies';
-    return [{ value: crds.length, label }];
-  });
 </script>
-
-{#snippet gitopsCell(entry: CrdRow)}
-  {#if entry.gitops.managed}
-    <Status quiet>GitOps ({gitopsManagerLabel(entry.gitops.manager)})</Status>
-  {:else}
-    <Status tone="info" quiet>UI managed</Status>
-  {/if}
-{/snippet}
 
 <PageLayout variant="settings">
   {#snippet header()}
     <PageHeader
       title="Settings"
-      description="Configure workspace resource quotas and network egress policies."
-      meta={headerMeta}
+      description={activeTab === 'quotas' ? 'How much each person may use at once.' : 'What sessions can reach from inside.'}
       tabs={tabItems.length > 0 ? tabItems : undefined}
       {activeTab}
       ontabchange={selectTab}
@@ -215,34 +204,32 @@
       {/snippet}
     </PageHeader>
 
-    {#if loading && crds.length > 0}
-      <LoadingBar />
-    {/if}
   {/snippet}
 
   {#if tabItems.length === 0}
     <EmptyState
-      title="Access restricted"
-      description="Your account does not hold permissions to view quotas or network policies."
+      title="Not for you"
+      description="Ask an administrator if you should manage quotas or the network."
     />
-  {:else if error}
-    <ErrorState title="Could not load {activeTab}" description={error} onretry={loadCrds} />
-  {:else if loading && crds.length === 0}
-    <Skeleton lines={5} />
+  {:else if error && !loaded}
+    <ErrorState title={activeTab === 'quotas' ? 'The quotas could not be loaded' : 'The network policies could not be loaded'} description={error} onretry={loadCrds} />
+  {:else if !loaded}
+    <Table {columns} rows={[]} loading skeletonRows={3} />
   {:else if crds.length === 0}
     <EmptyState
-      title="No {activeTab === 'quotas' ? 'quotas' : 'network policies'} configured."
-      description="Create a custom resource or sync one via GitOps."
+      title={activeTab === 'quotas' ? 'No quotas yet' : 'No network policies yet'}
+      description={activeTab === 'quotas' ? 'Everyone may use as much as the cluster has.' : 'A template names the policy its sessions follow.'}
     >
       {#snippet action()}
         {#if canManageCurrent}
           <Button size="sm" variant="primary" icon="plus" onclick={openCreate}>
-            Create {activeTab === 'quotas' ? 'quota' : 'network policy'}
+            New {activeTab === 'quotas' ? 'quota' : 'network policy'}
           </Button>
         {/if}
       {/snippet}
     </EmptyState>
   {:else}
+    {#if error}<Callout tone="danger" word="No connection">{error} This is the last known state.</Callout>{/if}
     <Table
       {columns}
       rows={crds as CrdRow[]}
@@ -250,20 +237,10 @@
       onrowclick={openEdit}
     >
       {#snippet rowActions(entry)}
-        <div class="flex items-center gap-1">
-          <Button size="sm" variant="ghost" onclick={() => openEdit(entry)}>
-            {entry.gitops.managed || !canManageCurrent ? 'View YAML' : 'Edit'}
-          </Button>
-          {#if !entry.gitops.managed && canManageCurrent}
-            <Button
-              size="sm"
-              variant="danger"
-              icon="trash"
-              label="Delete"
-              onclick={() => (deleteTarget = entry)}
-            />
-          {/if}
-        </div>
+        <Button size="sm" variant="ghost" onclick={() => openEdit(entry)}>{entry.gitops.managed || !canManageCurrent ? 'View' : 'Edit'}</Button>
+        {#if !entry.gitops.managed && canManageCurrent}
+          <Button size="sm" variant="ghost" onclick={() => (deleteTarget = entry)}>Delete</Button>
+        {/if}
       {/snippet}
     </Table>
   {/if}
@@ -273,13 +250,14 @@
   bind:open={editorOpen}
   kind={activeTab}
   entry={editorEntry}
+  readonly={!canManageCurrent}
   onsaved={loadCrds}
 />
 
 <ConfirmDialog
   open={deleteTarget !== null}
-  title="Delete {deleteTarget?.kind ?? 'CRD'}"
-  description="This permanently removes {deleteTarget?.name ?? ''} from the cluster."
+  title={`Delete ${deleteTarget?.name ?? ''}?`}
+  description={activeTab === 'quotas' ? 'Whoever it applied to follows the next quota that fits, or none.' : 'Templates that name it lose their network rules.'}
   confirmLabel="Delete"
   tone="danger"
   loading={deleting}

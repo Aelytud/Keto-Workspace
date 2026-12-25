@@ -8,7 +8,7 @@
   {#snippet header()}
     <PageHeader
       title="API tokens"
-      description="Create scoped, expiring Bearer tokens for scripts, automation, and AI integrations."
+      description="Keys for scripts and other programs that use Keto."
     />
   {/snippet}
 

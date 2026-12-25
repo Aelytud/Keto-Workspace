@@ -1,5 +1,5 @@
 import { brandIcon, matchBrandIcon, type BrandIcon } from '@aelytud/kronos-ui';
-import type { CatalogTemplateDto, GitOpsManager, WorkspaceDto, WorkspacePhase } from './types/keto.js';
+import type { CatalogTemplateDto, GitOpsManager, ShareRole, WorkspaceDto, WorkspacePhase } from './types/keto.js';
 
 export type SessionState = 'starting' | 'running' | 'paused' | 'stopping' | 'stopped' | 'error';
 
@@ -42,8 +42,8 @@ export function secondaryDisplayUrl(streamUrl: string): string {
 
 export function gitopsManagerLabel(manager?: GitOpsManager): string {
   if (manager === 'flux') return 'Flux';
-  if (manager === 'argoCd') return 'ArgoCD';
-  return 'managed';
+  if (manager === 'argoCd') return 'Argo CD';
+  return 'Git';
 }
 
 export function parseCpuMillicores(input: string): number | null {
@@ -69,7 +69,7 @@ export function formatCpuCores(millicores: number): string {
 
 export function formatCpuQuantity(raw: string): string {
   const millis = parseCpuMillicores(raw);
-  return millis !== null ? `${formatCpuCores(millis)} vCPU` : `${raw} vCPU`;
+  return millis !== null ? `${formatCpuCores(millis)} cores` : `${raw} cores`;
 }
 
 const BYTE_SUFFIXES: Record<string, number> = {
@@ -134,7 +134,7 @@ export function resourcesText(t: CatalogTemplateDto): string {
     r.gpu ? `${r.gpu.count} GPU` : null
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join(', ');
 }
 
 /** "52 min left" until the idle shutdown, or null. */
@@ -145,8 +145,22 @@ export function idleLeft(ws: WorkspaceDto, now = Date.now()): string | null {
   return mins < 60 ? `${mins} min left` : `${Math.floor(mins / 60)} h ${mins % 60} min left`;
 }
 
+const PHASE: Record<WorkspacePhase, string> = {
+  Pending: 'Finding a place',
+  PullingImage: 'Getting the image',
+  Starting: 'Starting up',
+  Ready: 'Running',
+  Stopping: 'Stopping',
+  Stopped: 'Stopped',
+  Failed: 'Failed'
+};
 export function phaseLabel(phase: WorkspacePhase): string {
-  return phase === 'PullingImage' ? 'Downloading image' : phase === 'Ready' ? 'Running' : phase;
+  return PHASE[phase] ?? phase;
+}
+
+/** What a share allows, in words. */
+export function shareText(role: ShareRole): string {
+  return role === 'Viewer' ? 'Watch' : 'Watch and control';
 }
 
 const logoCache = new Map<string, BrandIcon | null>();
@@ -167,4 +181,25 @@ export function since(iso: string | undefined, now = Date.now()): string {
   const m = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
   if (!Number.isFinite(m)) return '';
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+/** Why a session did not start, in a sentence for people; the cluster's own words when none fits. */
+export function failText(ws: WorkspaceDto): string {
+  const c = ws.status.conditions.find((x) => x.status === 'False');
+  const raw = c?.message ?? '';
+  if (/Insufficient memory/i.test(raw)) return 'No node had enough free memory in time.';
+  if (/Insufficient cpu/i.test(raw)) return 'No node had enough free CPU in time.';
+  if (/Insufficient \S*gpu/i.test(raw)) return 'No graphics card was free in time.';
+  if (/ErrImagePull|ImagePullBackOff|InvalidImageName|pull/i.test(`${c?.reason} ${raw}`)) return 'The image could not be downloaded.';
+  if (/OOMKilled/i.test(`${c?.reason} ${raw}`)) return 'It needed more memory than the template allows.';
+  if (c?.reason === 'StartupTimeout') return 'It took too long to start.';
+  return raw || 'It did not start, and the cluster gave no reason.';
+}
+
+/** The step a failed start got stuck in: 0 finding a node, 1 the image, 2 starting up. */
+export function failedStep(ws: WorkspaceDto): number {
+  const c = ws.status.conditions.find((x) => x.status === 'False');
+  const raw = `${c?.reason} ${c?.message}`;
+  if (/FailedScheduling|Insufficient|Unschedulable/i.test(raw)) return 0;
+  return /ErrImagePull|ImagePullBackOff|InvalidImageName/i.test(raw) ? 1 : 2;
 }

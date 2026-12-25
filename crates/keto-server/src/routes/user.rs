@@ -422,18 +422,16 @@ pub async fn create_workspace(
             ));
         }
 
-        // Resume an existing stopped persistent workspace to preserve its PVC.
+        // Resume a stopped or failed persistent workspace. A second one would share its volume.
         if tpl.spec.persistence.mode == PersistenceMode::Persistent
             && let Some(stopped) = existing_for_tpl
                 .iter()
-                .find(|w| w.spec.desired_state == DesiredState::Stopped)
+                .find(|w| w.metadata.deletion_timestamp.is_none())
         {
             check_launch_quota(&tpl, false, &usage, effective_quota.as_ref())?;
             let ws_name = stopped.metadata.name.as_deref().unwrap_or_default();
-            let updated = state
-                .store
-                .set_desired_state(ws_name, DesiredState::Running, None, None)
-                .await?;
+            let updated = state.store.reset_workspace_for_start(ws_name).await?;
+            state.owner_tokens.remove(ws_name);
             let owner_tok = ensure_owner_selkies_token(&state, &updated, Some(&tpl), false).await;
             return Ok((
                 StatusCode::OK,
@@ -829,6 +827,8 @@ pub async fn workspace_events(
     headers: HeaderMap,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
     require_user_or_grant(&state, &principal, &["workspaces.read"]).await?;
+    // Listen first: a change between reading and listening would never reach the browser.
+    let rx = state.store.subscribe_workspaces();
     let ws = state
         .store
         .get_workspace(&id)
@@ -862,7 +862,6 @@ pub async fn workspace_events(
         .event("workspace")
         .data(initial_json))));
 
-    let rx = state.store.subscribe_workspaces();
     let target_id = id;
     let updates_stream = BroadcastStream::new(rx)
         .filter(move |msg| {
