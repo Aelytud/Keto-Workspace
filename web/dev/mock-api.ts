@@ -39,6 +39,7 @@ const templates = [
   template('firefox', 'Firefox', 'Browser', 'simple-icons:firefox', '2', '3Gi', { description: 'Just the browser.', tags: ['web'] }),
   template('blender', 'Blender', 'Creative', 'simple-icons:blender', '8', '16Gi', { gpu: true, persistent: true, description: '3D modelling and rendering.', tags: ['gpu', '3d'] }),
   template('onlyoffice', 'OnlyOffice', 'Office', 'simple-icons:onlyoffice', '2', '4Gi', { persistent: true, description: 'Documents, spreadsheets and slides.', tags: ['office'] }),
+  template('zed', 'Zed', 'Development', 'simple-icons:zedindustries', '2', '4Gi', { persistent: true, description: 'A fast code editor.', tags: ['code'] }),
   template('long', 'A workstation with a very long name that somebody typed without thinking about lists', 'Desktop', 'monitor', '2', '4Gi', { description: 'To see where long names are cut.', tags: [] })
 ];
 templates[5].availability = { status: 'NodeOffline', reason: 'No matching Ready cluster node available', freeGpus: 0, totalGpus: 0 };

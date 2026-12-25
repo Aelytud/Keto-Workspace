@@ -391,7 +391,7 @@
 <svelte:head><title>Keto Workspace</title></svelte:head>
 
 <LauncherFrame name="Keto Workspace" principal={session.user} accountItems={accountMenu} groundHeight="68%">
-  {#snippet ground()}<AsciiLayer variant="contours" strength={0.26} />{/snippet}
+  {#snippet ground()}<AsciiLayer variant="contours" strength={0.26} drift />{/snippet}
   {#snippet actions()}
     {#if usage.length > 1}<span class="kx-usage" title="What your open sessions use">{usage.slice(1).join(', ')}</span>{/if}
     {#if canCreateMachine}<Button variant="primary" icon="plus" href="/machines/new">New machine</Button>{/if}
