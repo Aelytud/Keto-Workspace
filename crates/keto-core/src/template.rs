@@ -67,6 +67,12 @@ pub struct WorkspaceTemplateSpec {
     pub access: AccessSpec,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network_policy_ref: Option<String>,
+    /// Annotations for the workspace Pod, e.g. an additional network for Multus.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pod_annotations: BTreeMap<String, String>,
+    /// Existing claims mounted next to the home, e.g. shared data.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub volumes: Vec<ExtraVolumeSpec>,
 }
 
 fn default_category() -> String {
@@ -273,6 +279,16 @@ fn default_mount_path() -> String {
     "/config".to_string()
 }
 
+/// Existing `PersistentVolumeClaim` of the workspaces namespace, mounted into every workspace of a template.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtraVolumeSpec {
+    pub claim_name: String,
+    pub mount_path: String,
+    #[serde(default = "default_true")]
+    pub read_only: bool,
+}
+
 /// Storage persistence mode.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -294,6 +310,9 @@ pub struct WorkspaceResourcesSpec {
     pub node_selector: BTreeMap<String, String>,
     #[serde(default)]
     pub tolerations: Vec<TolerationSpec>,
+    /// `RuntimeClass` of the Pod, e.g. `nvidia`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_class_name: Option<String>,
 }
 
 /// CPU and memory resource quantities.

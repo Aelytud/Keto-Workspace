@@ -203,6 +203,11 @@ spec:
                     nullable: true
                     type: string
                 type: object
+              podAnnotations:
+                additionalProperties:
+                  type: string
+                description: Annotations for the workspace Pod, e.g. an additional network for Multus.
+                type: object
               prepull:
                 default: false
                 type: boolean
@@ -250,6 +255,10 @@ spec:
                     - cpu
                     - memory
                     type: object
+                  runtimeClassName:
+                    description: '`RuntimeClass` of the Pod, e.g. `nvidia`.'
+                    nullable: true
+                    type: string
                   tolerations:
                     default: []
                     items:
@@ -324,6 +333,23 @@ spec:
                 default: []
                 items:
                   type: string
+                type: array
+              volumes:
+                description: Existing claims mounted next to the home, e.g. shared data.
+                items:
+                  description: Existing `PersistentVolumeClaim` of the workspaces namespace, mounted into every workspace of a template.
+                  properties:
+                    claimName:
+                      type: string
+                    mountPath:
+                      type: string
+                    readOnly:
+                      default: true
+                      type: boolean
+                  required:
+                  - claimName
+                  - mountPath
+                  type: object
                 type: array
             required:
             - container

@@ -9,6 +9,7 @@ use keto_core::{
     DesiredState, GitOpsInfo, PersistenceMode, WorkspaceNetworkPolicy, WorkspaceNetworkPolicySpec,
     WorkspaceQuota, WorkspaceQuotaSpec, WorkspaceTemplate, WorkspaceTemplateSpec,
     detect_gitops_manager, is_valid_dns_label, parse_bytes, parse_cpu_millicores, parse_duration,
+    sanitize_k8s_name,
 };
 use kronos_auth::Principal;
 use serde::{Deserialize, Serialize};
@@ -485,6 +486,41 @@ fn validate_template_spec(spec: &WorkspaceTemplateSpec) -> Result<(), ApiError> 
         .map_err(|e| ApiError::bad_request(format!("Invalid lifecycle.startupTimeout: {e}")))?;
     parse_duration(&spec.lifecycle.max_duration)
         .map_err(|e| ApiError::bad_request(format!("Invalid lifecycle.maxDuration: {e}")))?;
+    validate_extra_volumes(spec)
+}
+
+fn validate_extra_volumes(spec: &WorkspaceTemplateSpec) -> Result<(), ApiError> {
+    let mut taken = vec![
+        "/dev/shm",
+        spec.persistence.mount_path.trim_end_matches('/'),
+    ];
+    for volume in &spec.volumes {
+        let claim = volume.claim_name.as_str();
+        if claim.is_empty() || sanitize_k8s_name(claim) != claim {
+            return Err(ApiError::bad_request(format!(
+                "Invalid volumes.claimName '{claim}'"
+            )));
+        }
+        // Homes are named pvc-<user>-<template>: one user's files must not appear in everybody's workspace.
+        if claim.starts_with("pvc-") {
+            return Err(ApiError::bad_request(format!(
+                "volumes.claimName '{claim}' is the home of a user"
+            )));
+        }
+        let path = volume.mount_path.trim_end_matches('/');
+        if !path.starts_with('/') || path.split('/').any(|part| part == "..") {
+            return Err(ApiError::bad_request(format!(
+                "volumes.mountPath '{}' must be an absolute path below /",
+                volume.mount_path
+            )));
+        }
+        if taken.contains(&path) {
+            return Err(ApiError::bad_request(format!(
+                "volumes.mountPath '{path}' is already in use"
+            )));
+        }
+        taken.push(path);
+    }
     Ok(())
 }
 
@@ -625,4 +661,41 @@ pub async fn put_template_access(
     require_any_perm(&principal, &["rbac.manage", "templates.manage"])?;
     let saved = state.template_access.save(policy).await?;
     Ok(Json(saved))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extra_volumes_need_a_shared_claim_and_a_free_absolute_path() {
+        let check = |volumes: serde_json::Value| {
+            let spec = serde_json::from_value(serde_json::json!({
+                "displayName": "Test",
+                "container": { "image": "test" },
+                "resources": {
+                    "requests": { "cpu": "1", "memory": "1Gi" },
+                    "limits": { "cpu": "1", "memory": "1Gi" },
+                },
+                "volumes": volumes,
+            }))
+            .unwrap();
+            validate_template_spec(&spec).is_ok()
+        };
+        let one = |claim: &str, path: &str| {
+            check(serde_json::json!([{ "claimName": claim, "mountPath": path }]))
+        };
+        assert!(check(serde_json::json!([])));
+        assert!(one("games", "/games"));
+        assert!(!one("pvc-alice-desktop", "/games"));
+        assert!(!one("", "/games"));
+        assert!(!one("../games", "/games"));
+        for path in ["", "/", "games", "/config/", "/dev/shm", "/games/../etc"] {
+            assert!(!one("games", path), "{path}");
+        }
+        assert!(!check(serde_json::json!([
+            { "claimName": "a", "mountPath": "/games" },
+            { "claimName": "b", "mountPath": "/games/" },
+        ])));
+    }
 }

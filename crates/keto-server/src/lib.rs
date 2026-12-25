@@ -123,11 +123,14 @@ mod tests {
                     }),
                     node_selector: BTreeMap::new(),
                     tolerations: vec![],
+                    runtime_class_name: None,
                 },
                 prepull: false,
                 lifecycle: LifecycleSpec::default(),
                 access: AccessSpec::default(),
                 network_policy_ref: None,
+                pod_annotations: BTreeMap::new(),
+                volumes: vec![],
             },
         }
     }

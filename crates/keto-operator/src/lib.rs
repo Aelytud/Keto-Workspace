@@ -106,11 +106,14 @@ mod tests {
                         "nvidia-gpu".to_string(),
                     )]),
                     tolerations: vec![],
+                    runtime_class_name: None,
                 },
                 prepull: true,
                 lifecycle: LifecycleSpec::default(),
                 access: AccessSpec::default(),
                 network_policy_ref: Some("internet-only".to_string()),
+                pod_annotations: BTreeMap::new(),
+                volumes: vec![],
             },
         }
     }
@@ -241,6 +244,50 @@ mod tests {
         // Service targets port 3000
         let svc = build_service(&ws, &tpl, "keto-system", "keto-workspaces");
         assert_eq!(svc.spec.unwrap().ports.unwrap()[0].port, 3000);
+    }
+
+    #[test]
+    fn runtime_class_annotations_and_extra_volumes_reach_the_pod() {
+        let build = |tpl: &WorkspaceTemplate| {
+            build_pod(
+                &sample_workspace(false),
+                tpl,
+                "s",
+                "keto-system",
+                "keto-workspaces",
+                &WebRtcConfig::default(),
+                StreamRoutingMode::Path,
+            )
+        };
+        let mut tpl = sample_template(true, false);
+        let plain = build(&tpl);
+        assert!(plain.metadata.annotations.is_none());
+        let plain = plain.spec.unwrap();
+        assert!(plain.runtime_class_name.is_none());
+        assert_eq!(plain.volumes.unwrap().len(), 2);
+
+        tpl.spec.resources.runtime_class_name = Some("nvidia".to_string());
+        tpl.spec.pod_annotations = BTreeMap::from([(
+            "k8s.v1.cni.cncf.io/networks".to_string(),
+            "game-lan".to_string(),
+        )]);
+        tpl.spec.volumes =
+            vec![serde_json::from_str(r#"{"claimName": "games", "mountPath": "/games"}"#).unwrap()];
+        let pod = build(&tpl);
+        assert_eq!(
+            pod.metadata.annotations.unwrap()["k8s.v1.cni.cncf.io/networks"],
+            "game-lan"
+        );
+        let spec = pod.spec.unwrap();
+        assert_eq!(spec.runtime_class_name.as_deref(), Some("nvidia"));
+        let volumes = spec.volumes.unwrap();
+        let claim = volumes[2].persistent_volume_claim.as_ref().unwrap();
+        assert_eq!(claim.claim_name, "games");
+        assert_eq!(claim.read_only, Some(true));
+        let mounts = spec.containers[0].volume_mounts.as_ref().unwrap();
+        assert_eq!(mounts[2].name, volumes[2].name);
+        assert_eq!(mounts[2].mount_path, "/games");
+        assert_eq!(mounts[2].read_only, Some(true));
     }
 
     #[test]

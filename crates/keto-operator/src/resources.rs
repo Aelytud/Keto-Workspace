@@ -494,7 +494,7 @@ pub fn build_pod(
         ..Default::default()
     };
 
-    let volume_mounts = vec![
+    let mut volume_mounts = vec![
         VolumeMount {
             name: "dshm".to_string(),
             mount_path: "/dev/shm".to_string(),
@@ -506,6 +506,26 @@ pub fn build_pod(
             ..Default::default()
         },
     ];
+    let mut volumes = vec![shm_volume, data_volume];
+    for (idx, extra) in tpl.spec.volumes.iter().enumerate() {
+        let name = format!("extra-{idx}");
+        volumes.push(Volume {
+            name: name.clone(),
+            persistent_volume_claim: Some(
+                k8s_openapi::api::core::v1::PersistentVolumeClaimVolumeSource {
+                    claim_name: extra.claim_name.clone(),
+                    read_only: Some(extra.read_only),
+                },
+            ),
+            ..Default::default()
+        });
+        volume_mounts.push(VolumeMount {
+            name,
+            mount_path: extra.mount_path.clone(),
+            read_only: Some(extra.read_only),
+            ..Default::default()
+        });
+    }
 
     let selkies_port = i32::from(tpl.spec.selkies.port);
     let readiness_probe = match tpl
@@ -637,6 +657,8 @@ pub fn build_pod(
             name: Some(ws_name),
             namespace: Some(workspaces_namespace.to_string()),
             labels: Some(labels),
+            annotations: (!tpl.spec.pod_annotations.is_empty())
+                .then(|| tpl.spec.pod_annotations.clone()),
             ..Default::default()
         },
         spec: Some(PodSpec {
@@ -653,7 +675,13 @@ pub fn build_pod(
                 ..Default::default()
             }),
             containers: vec![container],
-            volumes: Some(vec![shm_volume, data_volume]),
+            volumes: Some(volumes),
+            runtime_class_name: tpl
+                .spec
+                .resources
+                .runtime_class_name
+                .clone()
+                .filter(|c| !c.is_empty()),
             node_selector,
             tolerations,
             ..Default::default()

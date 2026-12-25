@@ -1,0 +1,24 @@
+# The Battle for Middle-earth games as a Keto workspace: a start menu, Wine and DXVK on linuxserver's Wayland base.
+# Holds no game files and no keys: the games come from a read-only share, the licence from the player's home.
+FROM ghcr.io/linuxserver/baseimage-selkies:arch
+
+# Vulkan of an NVIDIA card comes from the container runtime; lavapipe (vulkan-swrast) renders on the CPU without a GPU
+ENV PIXELFLUX_WAYLAND=true TITLE=BFME SELKIES_WM_DECORATIONS=false NVIDIA_DRIVER_CAPABILITIES=all GAMES_DIR=/games
+
+ARG DXVK_VERSION=3.2.1
+ARG DXVK_SHA256=18798917339c189a6b310f7f72a52fb85bbffc3b2c947b7934b5d271e522405c
+
+# Arch builds Wine as pure WoW64: 32-bit games run without 32-bit libraries or drivers
+RUN pacman -Syu --noconfirm --needed \
+      wine tk vulkan-icd-loader vulkan-swrast vulkan-radeon ttf-liberation \
+ && pacman -Scc --noconfirm \
+ && rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/* \
+ && curl -fsSL -o /tmp/dxvk.tar.gz \
+      "https://github.com/doitsujin/dxvk/releases/download/v${DXVK_VERSION}/dxvk-${DXVK_VERSION}.tar.gz" \
+ && echo "${DXVK_SHA256}  /tmp/dxvk.tar.gz" | sha256sum -c - \
+ && mkdir -p /opt/dxvk \
+ && tar -xzf /tmp/dxvk.tar.gz -C /opt/dxvk --strip-components=1 --no-same-owner \
+ && rm /tmp/dxvk.tar.gz
+
+COPY --chmod=0755 autostart_wayland /defaults/
+COPY --chmod=0644 bfme.py menu.py /opt/keto-bfme/

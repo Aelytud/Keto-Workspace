@@ -39,6 +39,9 @@ Defines a launchable containerized desktop or single application.
 | `spec.resources.requests` / `limits` | `{cpu, memory}` | *required* | Compute requests & limits |
 | `spec.resources.gpu` | `{resourceName, count}` | – | Generic extended resource (`nvidia.com/gpu`, `gpu.intel.com/i915`, `amd.com/gpu`) |
 | `spec.resources.nodeSelector` / `tolerations` | map / list | `{}` / `[]` | Pod scheduling constraints |
+| `spec.resources.runtimeClassName` | `string` | – | `RuntimeClass` of the Pod, e.g. `nvidia` |
+| `spec.volumes` | `[{claimName, mountPath, readOnly}]` | `[]` | Existing PVCs of the workspaces namespace mounted next to the home; `readOnly` defaults to `true` |
+| `spec.podAnnotations` | map | `{}` | Annotations of the workspace Pod, e.g. `k8s.v1.cni.cncf.io/networks` for Multus. `networkPolicyRef` does not cover networks added this way |
 | `spec.prepull` | `bool` | `false` | Adds image to `keto-image-prepuller` DaemonSet |
 | `spec.lifecycle.idleTimeout` | `string` | `"30m"` | Duration with `0` active connections before auto-stop |
 | `spec.lifecycle.idleWarningBefore` | `string` | `"5m"` | Countdown threshold for HUD warning banner |
