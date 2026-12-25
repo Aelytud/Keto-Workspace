@@ -391,7 +391,7 @@
 <svelte:head><title>Keto Workspace</title></svelte:head>
 
 <LauncherFrame name="Keto Workspace" principal={session.user} accountItems={accountMenu} groundHeight="68%">
-  {#snippet ground()}<AsciiLayer variant="contours" strength={0.26} drift />{/snippet}
+  {#snippet ground()}<div class="kx-ground"><AsciiLayer variant="contours" strength={0.26} drift /></div>{/snippet}
   {#snippet actions()}
     {#if usage.length > 1}<span class="kx-usage" title="What your open sessions use">{usage.slice(1).join(', ')}</span>{/if}
     {#if canCreateMachine}<Button variant="primary" icon="plus" href="/machines/new">New machine</Button>{/if}
@@ -607,8 +607,8 @@
   .kx-input { width: 100%; height: 56px; padding: 0 var(--space-2); border: 0; border-bottom: 1px solid var(--line-strong); background: none; color: var(--ink); font: inherit; font-size: 24px; letter-spacing: -0.01em; }
   .kx-input:focus { outline: none; border-bottom-color: var(--ink); }
   .kx-input::placeholder { color: var(--ink-subtle); }
-  /* The drawing on the ground stays off the text. */
-  .kx-list, .kx-detail > :global(:not(.kx-preview):not(.kx-hero)) { background: var(--bg-000); box-shadow: 0 0 0 var(--space-2) var(--bg-000); }
+  /* The drawing grows faint towards the text in the middle, without an edge. */
+  .kx-ground { position: absolute; inset: 0; --kx-calm: linear-gradient(90deg, black, rgb(0 0 0 / 0.22) calc(50% - 440px), rgb(0 0 0 / 0.22) calc(50% + 440px), black); -webkit-mask-image: var(--kx-calm); mask-image: var(--kx-calm); }
   .kx-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; }
   .kx-sec { padding: var(--space-3) var(--space-2) var(--space-2); font-size: 14px; color: var(--ink-muted); }
   .kx-wait { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-6); }
