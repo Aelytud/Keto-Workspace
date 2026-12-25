@@ -12,7 +12,7 @@
     Select,
     errorMessage,
     pushToast,
-    type ComboOption
+    type ComboOption, Reveal
   } from '@aelytud/kronos-ui';
   import { ketoApi } from '../api/keto.js';
   import { shareText } from '../workspace.js';
@@ -149,7 +149,7 @@
       allowCustom={people.length === 0}
       hint="Empty means everyone who has the link and can sign in."
     />
-    {#if error}<Callout tone="danger" word="Did not work">{error}</Callout>{/if}
+    <Reveal when={error}><Callout tone="danger" word="Did not work">{error}</Callout></Reveal>
     <div><Button variant="primary" loading={creating} icon="link" onclick={handleCreate}>Create link</Button></div>
   </div>
 

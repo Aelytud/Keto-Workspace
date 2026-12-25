@@ -26,7 +26,7 @@
     errorMessage,
     matchBrandIcon,
     type ChoiceItem,
-    type RailIconName
+    type RailIconName, Reveal, reveal
   } from '@aelytud/kronos-ui';
   import { DESKTOP_IMAGE, desktopContainer, ketoApi } from '$lib/api/keto.js';
   import { session } from '$lib/state/session.svelte.js';
@@ -279,7 +279,7 @@
             <h2>Files</h2>
             <Checkbox bind:checked={keepFiles} label="Keep files between sessions" />
             <p class="nm-note">{keepFiles ? 'Each person gets their own storage; it survives when the machine stops, and they can reset it.' : 'Every start begins clean. Anything saved inside is gone when the machine stops.'}</p>
-            {#if keepFiles}<div class="nm-2"><Input bind:value={diskGi} label="Storage per person (GiB)" inputmode="numeric" mono error={diskProblem} /></div>{/if}
+            {#if keepFiles}<div class="nm-2" transition:reveal><Input bind:value={diskGi} label="Storage per person (GiB)" inputmode="numeric" mono error={diskProblem} /></div>{/if}
           </section>
 
           <section class="nm-sec">
@@ -303,7 +303,7 @@
             </div>
           </SectionDisclosure>
 
-          {#if submitError}<Callout tone="danger" word="Not added">{submitError}</Callout>{/if}
+          <Reveal when={submitError}><Callout tone="danger" word="Not added">{submitError}</Callout></Reveal>
 
           <footer class="u-flow-foot">
             <a class="u-flow-link" href="/machines/new"><Icon name="chevron-left" size={14} />Choose another start</a>

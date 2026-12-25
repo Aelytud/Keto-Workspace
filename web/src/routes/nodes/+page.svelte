@@ -11,7 +11,7 @@
     type ClusterGpuPool,
     type ClusterNode,
     type ClusterResourceSummary,
-    type KeyValueItem
+    type KeyValueItem, Reveal
   } from '@aelytud/kronos-ui';
   import { ketoApi } from '$lib/api/keto.js';
   import { canAccessNodes } from '$lib/state/admin.js';
@@ -216,9 +216,9 @@
       <RefreshButton onrefresh={async () => { await loadCapacity(); return !error; }}>Refresh</RefreshButton>
     {/snippet}
     {#snippet before()}
-      {#if error}
+      <Reveal when={error}>
         <Callout tone="danger" word="No connection">{error} The figures are the last known ones.</Callout>
-      {/if}
+      </Reveal>
     {/snippet}
   </ClusterNodes>
 {/if}

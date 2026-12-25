@@ -13,7 +13,7 @@
     Select,
     Textarea,
     errorMessage,
-    pushToast
+    pushToast, Reveal, Swap
   } from '@aelytud/kronos-ui';
   import { DESKTOP_IMAGE, desktopContainer, ketoApi } from '../api/keto.js';
   import { parseBytes, parseCpuMillicores } from '../workspace.js';
@@ -510,12 +510,13 @@
       />
     </div>
 
-    {#if managed}
+    <Reveal when={managed}>
       <Callout tone="info" word="Read only">
         {entry?.gitops.reason || 'This comes from a Git repository. Change it there.'}
       </Callout>
-    {/if}
+    </Reveal>
 
+    <Swap key={mode}>
     {#if mode === 'yaml'}
       <CodeEditor
         bind:value={yamlText}
@@ -638,18 +639,19 @@
           ]}
         />
         <Checkbox label="Look up names (DNS)" bind:checked={netpol.allowDns} disabled={isGitOps} />
-        {#if netpol.mode === 'CustomEgress'}
+        <Reveal when={netpol.mode === 'CustomEgress'}>
           <Checkbox label="Also the internet" description="The rules themselves are edited as YAML." bind:checked={netpol.allowInternetInCustomMode} disabled={isGitOps} />
-        {/if}
-        {#if netpol.mode !== 'Airgapped'}
+        </Reveal>
+        <Reveal when={netpol.mode !== 'Airgapped'}>
           <Textarea label="Blocked networks" hint="One per line, like 192.168.0.0/16." bind:value={netpol.blockedCidrsText} rows={5} mono readonly={isGitOps} />
-        {/if}
+        </Reveal>
       </section>
     {/if}
+    </Swap>
 
-    {#if error}
+    <Reveal when={error}>
       <Callout tone="danger" word="Not saved">{error}</Callout>
-    {/if}
+    </Reveal>
   </div>
 
   {#snippet footer()}

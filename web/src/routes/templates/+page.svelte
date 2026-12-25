@@ -16,7 +16,7 @@
     type ActiveFilter,
     type FilterField,
     type MetaItem,
-    type TableColumn
+    type TableColumn, Reveal
   } from '@aelytud/kronos-ui';
   import { ketoApi } from '$lib/api/keto.js';
   import CrdEditorDrawer from '$lib/components/CrdEditorDrawer.svelte';
@@ -256,7 +256,7 @@
       {/snippet}
     </EmptyState>
   {:else}
-    {#if error}<Callout tone="danger" word="No connection">{error} This is the last known state.</Callout>{/if}
+    <Reveal when={error}><Callout tone="danger" word="No connection">{error} This is the last known state.</Callout></Reveal>
     <FilterBar
       fields={filterFields}
       bind:filters
