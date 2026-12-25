@@ -26,7 +26,7 @@
     errorMessage,
     matchBrandIcon,
     type ChoiceItem,
-    type RailIconName, Reveal, reveal
+    type RailIconName, Reveal, reveal, PageGround 
   } from '@aelytud/kronos-ui';
   import { DESKTOP_IMAGE, desktopContainer, ketoApi } from '$lib/api/keto.js';
   import { session } from '$lib/state/session.svelte.js';
@@ -219,6 +219,7 @@
   </span>
 {/snippet}
 
+<PageGround variant="contours" calm>
 <div class="u-main-col">
   <div class="u-flow">
     <a class="u-flow-back" href="/"><Icon name="arrow-left" size={14} /> Keto</a>
@@ -327,6 +328,7 @@
     {/if}
   </div>
 </div>
+</PageGround>
 
 <style>
   .nm-mark { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: 10px; background: var(--bg-100); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink-muted); }
