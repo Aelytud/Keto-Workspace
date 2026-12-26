@@ -1,7 +1,8 @@
 """Prepares and starts one variant of the Battle for Middle-earth games under Wine.
 
-The share ($GAMES_DIR, read-only) holds the game folders and catalog.json, see README.md. Everything that is written
-lies in the home: the Wine prefix with saves and options, the licence and a folder of links per variant.
+The share ($GAMES_DIR, read-only) holds one complete game folder per variant and catalog.json, see README.md. Everything
+that is written lies in the home: the Wine prefix with saves and options, the chosen variant and a folder of links per
+variant. `python3 bfme.py <folder>` checks a share before it is used.
 """
 import array
 import fcntl
@@ -12,15 +13,18 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 HOME = Path(os.environ.get("HOME", "/config"))
-GAMES = Path(os.environ.get("GAMES_DIR", "/games"))
+GAMES = Path(os.environ.get("GAMES_DIR", "/games/bfme"))
 DXVK = Path("/opt/dxvk/x32/d3d9.dll")
 PREFIX = HOME / "wine"
 LICENSES = HOME / "license"
 RUN = HOME / "games"
+ACTIVE = HOME / "active_variant"
+APP_PATHS = r"HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\App Paths"
 EA = r"HKEY_LOCAL_MACHINE\Software\Electronic Arts"
 
 
@@ -57,10 +61,10 @@ class Variant:
     id: str
     name: str
     game: str
-    layers: list             # folders on the share, a later one replaces files of an earlier one
+    source: str              # complete game folder on the share
     exe: str
     args: list = field(default_factory=list)
-    base: list = field(default_factory=list)     # layers of BFME 2 for RotWK
+    base: str = "base-bfme2-1.06"                # folder of the BFME 2 that RotWK loads its files from
     copy: bool = False       # real files instead of links
     description: str = ""
 
@@ -83,8 +87,9 @@ def catalog():
         raise Problem(f"catalog.json cannot be read: {error}") from None
     seen = set()
     for v in variants:
-        if v.game not in GAMES_KNOWN or not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", v.id) or v.id in seen or not v.layers:
+        if v.game not in GAMES_KNOWN or not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", v.id) or v.id in seen or not v.source:
             raise Problem(f"catalog.json: entry {v.id} is not valid")
+        share_path(v.source), share_path(v.base)
         seen.add(v.id)
     return variants
 
@@ -104,40 +109,49 @@ def read_serial(game):
     raise Problem(f"license/{game}/license.reg holds no serial: export the key of the game including ergc.")
 
 
-def license_missing(game):
-    """Files of the licence the player still has to add."""
-    folder = LICENSES / game
-    return [n for n in ("license.reg", GAMES_KNOWN[game].license_file) if not (folder / n).is_file()]
+def has_license(game):
+    """Whether the player added a licence of their own; both files belong together."""
+    return all((LICENSES / game / n).is_file() for n in ("license.reg", GAMES_KNOWN[game].license_file))
 
 
-def merge(target, layers, copy=False):
-    """Folder of links to the files of all layers. Names are compared like on Windows, ignoring case."""
-    files = {}
-    names = {}
-    for layer in layers:
-        root = share_path(layer)
-        if not root.is_dir():
-            raise Problem(f"The folder {layer} is missing on the share.")
-        for folder, _, entries in os.walk(root):
-            for name in entries:
-                source = Path(folder, name)
-                parts = source.relative_to(root).parts
-                spelled = []
-                for i, part in enumerate(parts):
-                    spelled.append(names.setdefault(tuple(p.lower() for p in parts[:i + 1]), part))
-                files["/".join(spelled)] = source
-    state = target / ".layers.json"
+def find(folder, name):
+    """A file of the folder like Windows finds it, ignoring case."""
+    return next((p for p in folder.iterdir() if p.name.lower() == name.lower()), None) if folder.is_dir() else None
+
+
+def unavailable(variant):
+    """Why the variant cannot be played with the files on the share, or an empty text."""
+    if not share_path(variant.source).is_dir():
+        return f"The folder {variant.source} is missing on the share."
+    if not find(share_path(variant.source), variant.exe):
+        return f"{variant.exe} is missing in {variant.source}."
+    if variant.game == "rotwk" and not find(share_path(variant.base), "lotrbfme2.exe"):
+        return f"RotWK needs BFME 2: lotrbfme2.exe is missing in {variant.base}."
+    return ""
+
+
+def active():
+    """Id of the variant played last."""
+    return ACTIVE.read_text(encoding="utf-8").strip() if ACTIVE.is_file() else ""
+
+
+def link(target, source, copy=False):
+    """Folder of links to the files of a game folder: the game can write next to them, the share stays as it is."""
+    root = share_path(source)
+    files = {p.relative_to(root).as_posix(): p for folder, _, names in os.walk(root) for p in
+             (Path(folder, n) for n in names)}
+    state = target / ".source.json"
     wanted = {"copy": copy, "files": {k: [str(v), v.stat().st_size, v.stat().st_mtime_ns] for k, v in files.items()}}
     if state.is_file() and json.loads(state.read_text()) == wanted:
         return
     shutil.rmtree(target, ignore_errors=True)
-    for name, source in files.items():
+    for name, file in files.items():
         path = target / name
         path.parent.mkdir(parents=True, exist_ok=True)
         if copy:
-            shutil.copyfile(source, path)
+            shutil.copyfile(file, path)
         else:
-            path.symlink_to(source)
+            path.symlink_to(file)
     state.write_text(json.dumps(wanted))
 
 
@@ -227,27 +241,26 @@ def registry(variant, folder, base_folder):
         game = GAMES_KNOWN[name]
         entries[game.key] = {"InstallPath": windows_path(path) + "\\", "Language": "english",
                              "UserDataLeafName": game.user_dir, "Version": 0x10000}
-        if name == variant.game or not license_missing(name):
+        if has_license(name):
             entries[game.key + r"\ergc"] = {"": read_serial(name)}
+    if base_folder:         # RotWK looks for BFME 2 here
+        entries[APP_PATHS + r"\lotrbfme2.exe"] = {"": windows_path(base_folder / "lotrbfme2.exe"),
+                                                  "Path": windows_path(base_folder)}
     return registry_text(entries)
 
 
 def prepare(variant):
     """Everything before the start; returns the game folder."""
-    if missing := license_missing(variant.game):
-        raise Problem(f"No licence for {GAMES_KNOWN[variant.game].title} yet. "
-                      f"Missing in license/{variant.game}: {' and '.join(missing)}.")
-    read_serial(variant.game)
-    folder = RUN / variant.id
-    merge(folder, variant.layers, variant.copy)
-    put_license(variant.game, folder)
-    if not (folder / variant.exe).exists():
-        raise Problem(f"{variant.exe} is missing in the files of {variant.name}.")
-    base_folder = None
-    if variant.base:
+    if problem := unavailable(variant):
+        raise Problem(problem)
+    folder, base_folder = RUN / variant.id, None
+    link(folder, variant.source, variant.copy)
+    if has_license(variant.game):
+        put_license(variant.game, folder)
+    if variant.game == "rotwk":
         base_folder = RUN / f"{variant.id}_base"          # ids have no underscore, so no clash with a variant
-        merge(base_folder, variant.base, variant.copy)
-        if not license_missing("bfme2"):
+        link(base_folder, variant.base, variant.copy)
+        if has_license("bfme2"):
             put_license("bfme2", base_folder)
     prepare_prefix()
     file = PREFIX / "drive_c/keto.reg"
@@ -256,6 +269,7 @@ def prepare(variant):
     file.unlink()
     appdata = PREFIX / "drive_c/users" / os.environ.get("USER", "abc") / "AppData/Roaming"
     write_options(appdata / GAMES_KNOWN[variant.game].user_dir / "Options.ini", lan_address())
+    ACTIVE.write_text(variant.id + "\n", encoding="utf-8")
     return folder
 
 
@@ -264,3 +278,20 @@ def launch(variant, folder):
     code = subprocess.run(["wine", variant.exe, *variant.args], cwd=folder, env=wine_env(), check=False).returncode
     subprocess.run(["wineserver", "--wait"], env=wine_env(), check=False)
     return code
+
+
+def check(folder):
+    """Reports for every variant whether its files are complete; returns the exit code."""
+    global GAMES
+    GAMES = Path(folder)
+    try:
+        results = {v.id: unavailable(v) for v in catalog()}
+    except Problem as error:
+        results = {"catalog.json": str(error)}
+    for name, problem in results.items():
+        print(f"{name}: {problem or 'ok'}")
+    return int(any(results.values()))
+
+
+if __name__ == "__main__":
+    sys.exit(check(sys.argv[1] if len(sys.argv) > 1 else GAMES))

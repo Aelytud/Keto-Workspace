@@ -1,9 +1,9 @@
 # The Battle for Middle-earth games as a Keto workspace: a start menu, Wine and DXVK on linuxserver's Wayland base.
-# Holds no game files and no keys: the games come from a read-only share, the licence from the player's home.
+# Holds no game files and no keys: the games come from a read-only share, saves and settings lie in the home.
 FROM ghcr.io/linuxserver/baseimage-selkies:arch
 
 # Vulkan of an NVIDIA card comes from the container runtime; lavapipe (vulkan-swrast) renders on the CPU without a GPU
-ENV PIXELFLUX_WAYLAND=true TITLE=BFME SELKIES_WM_DECORATIONS=false NVIDIA_DRIVER_CAPABILITIES=all GAMES_DIR=/games
+ENV PIXELFLUX_WAYLAND=true TITLE=BFME SELKIES_WM_DECORATIONS=false NVIDIA_DRIVER_CAPABILITIES=all GAMES_DIR=/games/bfme
 # The NVIDIA container runtime puts its GBM backend below /usr/local, Mesa looks only in its own folder
 ENV GBM_BACKENDS_PATH=/usr/lib/gbm:/usr/local/lib/gbm
 

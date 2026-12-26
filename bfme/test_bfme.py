@@ -2,7 +2,9 @@
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 import bfme
 
@@ -13,36 +15,58 @@ class Launcher(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         bfme.GAMES, bfme.LICENSES, bfme.RUN = root / "share", root / "license", root / "run"
-        for name, text in {"base/Game.exe": "old", "base/Data/a.big": "a", "mod/data/A.BIG": "mod",
-                           "mod/data/b.big": "b", "base/GAME2.DAT": "foreign"}.items():
+        bfme.PREFIX, bfme.ACTIVE = root / "wine", root / "active_variant"
+        for name, text in {"base/Game.exe": "old", "base/Data/a.big": "a", "mod/lotrbfme2ep1.exe": "ep1",
+                           "base/GAME2.DAT": "foreign", "base-bfme2-1.06/LotrBfme2.exe": "bfme2"}.items():
             path = bfme.GAMES / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
 
-    def test_layers_replace_files_ignoring_case(self):
+    def test_links_leave_the_share_untouched(self):
         target = bfme.RUN / "x"
         for copy in (False, True):
-            bfme.merge(target, ["base", "mod"], copy)
+            bfme.link(target, "base", copy)
             self.assertEqual({p.relative_to(target).as_posix(): p.read_text() for p in target.rglob("*.*")
-                              if p.is_file() and p.name != ".layers.json"},
-                             {"Game.exe": "old", "Data/a.big": "mod", "Data/b.big": "b", "GAME2.DAT": "foreign"})
+                              if p.is_file() and p.name != ".source.json"},
+                             {"Game.exe": "old", "Data/a.big": "a", "GAME2.DAT": "foreign"})
             self.assertEqual((target / "Game.exe").is_symlink(), not copy)
 
-    def test_merge_keeps_an_unchanged_folder_and_rebuilds_a_changed_one(self):
+    def test_link_keeps_an_unchanged_folder_and_rebuilds_a_changed_one(self):
         target = bfme.RUN / "x"
-        bfme.merge(target, ["base"])
+        bfme.link(target, "base")
         (target / "written.txt").write_text("by the game")
-        bfme.merge(target, ["base"])
+        bfme.link(target, "base")
         self.assertTrue((target / "written.txt").exists())
-        bfme.merge(target, ["mod"])
+        bfme.link(target, "mod")
         self.assertFalse((target / "Game.exe").exists())
+
+    def test_files_that_are_missing_are_named(self):
+        rotwk = bfme.Variant(id="r", name="R", game="rotwk", source="mod", exe="LOTRBFME2EP1.EXE")
+        self.assertEqual(bfme.unavailable(rotwk), "")
+        for change, text in (({"source": "none"}, "none is missing"), ({"exe": "x.exe"}, "x.exe is missing"),
+                             ({"base": "base"}, "needs BFME 2")):
+            self.assertIn(text, bfme.unavailable(replace(rotwk, **change)))
+
+    def test_prepare_without_a_licence_registers_both_games_and_remembers_the_choice(self):
+        written = []
+        rotwk = bfme.Variant(id="r", name="R", game="rotwk", source="mod", exe="lotrbfme2ep1.exe")
+        (bfme.PREFIX / "drive_c").mkdir(parents=True)
+        self.assertEqual(bfme.active(), "")
+        with mock.patch.object(bfme, "prepare_prefix"), mock.patch.object(bfme, "wine", lambda *a: written.append(
+                (bfme.PREFIX / "drive_c/keto.reg").read_text(encoding="utf-16"))):
+            self.assertEqual(bfme.prepare(rotwk), bfme.RUN / "r")
+        self.assertIn("App Paths\\lotrbfme2.exe]", written[0])
+        self.assertIn("Rise of the Witch-king]", written[0])
+        self.assertIn("Battle for Middle-earth II]", written[0])
+        self.assertNotIn("ergc", written[0])
+        self.assertEqual(bfme.active(), "r")
 
     def test_license_is_a_real_file_and_the_share_stays_untouched(self):
         (bfme.LICENSES / "rotwk").mkdir(parents=True)
         (bfme.LICENSES / "rotwk/game2.dat").write_text("own")
-        self.assertEqual(bfme.license_missing("rotwk"), ["license.reg"])
+        self.assertFalse(bfme.has_license("rotwk"))
         target = bfme.RUN / "x"
-        bfme.merge(target, ["base"])
+        bfme.link(target, "base")
         bfme.put_license("rotwk", target)
         self.assertFalse((target / "GAME2.DAT").exists())
         self.assertEqual((target / "game2.dat").read_text(), "own")
@@ -71,10 +95,10 @@ class Launcher(unittest.TestCase):
 
     def test_catalog(self):
         file = bfme.GAMES / "catalog.json"
-        entry = {"id": "rotwk-2.02", "name": "RotWK 2.02", "game": "rotwk", "layers": ["base"], "exe": "Game.exe"}
+        entry = {"id": "rotwk-2.02", "name": "RotWK 2.02", "game": "rotwk", "source": "base", "exe": "Game.exe"}
         file.write_text(json.dumps({"variants": [entry]}))
         self.assertEqual(bfme.catalog()[0].name, "RotWK 2.02")
-        for bad in ({"id": "../x"}, {"game": "other"}, {"unknown": 1}, {"layers": []}):
+        for bad in ({"id": "../x"}, {"game": "other"}, {"unknown": 1}, {"source": ""}, {"source": "../outside"}):
             file.write_text(json.dumps({"variants": [{**entry, **bad}]}))
             with self.assertRaises(bfme.Problem):
                 bfme.catalog()

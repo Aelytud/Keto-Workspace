@@ -1,24 +1,17 @@
 # BFME workspace
 
 Start menu for The Battle for Middle-earth 1, 2 and The Rise of the Witch-king with mods, on Wine and DXVK. The image
-holds no game files and no keys; every player needs a licence of their own for each game.
+holds no game files and no keys.
 
 ## Share
 
-Mounted read-only at `/games` (`GAMES_DIR`): the game folders and `catalog.json`.
+Mounted read-only at `/games/bfme` (`GAMES_DIR`): `catalog.json` and one complete game folder per variant. Mods that
+exclude each other, such as Edain and Age of the Ring, each get a folder of their own.
 
 ```json
 {
   "variants": [
-    {
-      "id": "rotwk-2.02",
-      "name": "RotWK 2.02",
-      "description": "Version 9.8.8",
-      "game": "rotwk",
-      "layers": ["rotwk-2.02-9.8.8"],
-      "base": ["bfme2-1.06"],
-      "exe": "lotrbfme2ep1.exe"
-    }
+    { "id": "rotwk-edain", "name": "RotWK Edain", "game": "rotwk", "source": "mod-edain", "exe": "lotrbfme2ep1.exe" }
   ]
 }
 ```
@@ -26,21 +19,38 @@ Mounted read-only at `/games` (`GAMES_DIR`): the game folders and `catalog.json`
 | Field | Meaning |
 |---|---|
 | `id` | lower case letters, digits, `.` and `-`; also the name of the folder in the home |
-| `game` | `bfme1`, `bfme2` or `rotwk`: licence, registry key and options |
-| `layers` | folders on the share, a later one replaces files of an earlier one, so a mod is a layer on its game |
-| `base` | layers of the BFME 2 that RotWK needs |
-| `exe`, `args` | program in the merged folder and its arguments |
+| `game` | `bfme1`, `bfme2` or `rotwk`: registry key and options |
+| `source` | game folder on the share |
+| `base` | folder of the BFME 2 that RotWK loads its files from; `base-bfme2-1.06` if not given |
+| `exe`, `args` | program in the game folder and its arguments |
+| `description` | optional second line in the menu |
 | `copy` | `true` copies the files into the home instead of linking them |
 
-## Licence
+`python3 bfme.py <folder>` checks the share and names what is missing.
 
-Install each game once with the player's key on Windows, then put two files into `license/<game>/` in the home:
+## Building the folders
+
+Once, on a computer with Wine or Windows, not in a workspace, where the share is read-only:
+
+1. Install the games, for example with the All-in-One Launcher of bfmeladder.com.
+2. Copy the clean BFME 2 1.06 to `base-bfme2-1.06` and the clean RotWK 2.01 to `base-rotwk-2.01`.
+3. Copy the clean folder once per mod or patch (`mod-edain`, `mod-aotr`, `patch-2.02`, `bfme1-2.22`) and install into it.
+4. Write `catalog.json`, run the check and copy everything to the share.
+
+The patch switcher of that launcher is not for playing: a variant is changed by choosing another folder in the menu.
+
+## Start
+
+The menu groups the variants by game and marks the one played last (`active_variant` in the home). Arrow keys choose,
+Enter starts. So Keto needs one template for all versions. The game runs in
+`games/<id>` in the home, a folder of links to the share: a bind mount would need rights the pod does not have. At every
+start the address of `net1`, without it of `eth0`, is written to `Options.ini` for LAN matches.
+
+## Copy protection
+
+The games decrypt `lotrbfme.dat` (BFME 1) or `game2.dat` (BFME 2, RotWK) with the serial in the registry and the volume
+id of the drive. If that fails, every match ends after about three minutes. A copied game folder alone is
+therefore not enough. The menu does not ask for a licence, but uses one from `license/<game>/` in the home:
 
 - `license.reg`: export of the registry key of the game including its subkey `ergc`
-- `lotrbfme.dat` for `bfme1`, `game2.dat` for `bfme2` and `rotwk`
-
-Only the serial is taken from the export. Both files belong together, otherwise a match ends after 3:30 minutes.
-
-## LAN
-
-At every start the address of `net1`, without it of `eth0`, is written to `Options.ini`.
+- the `.dat` file of the same installation
