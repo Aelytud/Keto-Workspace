@@ -23,10 +23,11 @@ RUN pacman -Syu --noconfirm --needed \
  && curl -fsSL -o /tmp/dxvk.tar.gz \
       "https://github.com/doitsujin/dxvk/releases/download/v${DXVK_VERSION}/dxvk-${DXVK_VERSION}.tar.gz" \
  && echo "${DXVK_SHA256}  /tmp/dxvk.tar.gz" | sha256sum -c - \
- && mkdir -p /opt/dxvk \
+ && mkdir -p /opt/dxvk /opt/keto-bfme \
  && tar -xzf /tmp/dxvk.tar.gz -C /opt/dxvk --strip-components=1 --no-same-owner \
  && rm /tmp/dxvk.tar.gz
 
 COPY --chmod=0755 autostart_wayland /defaults/
+# The folder exists already: BuildKit would give it the mode of the files, and nobody but root could open it
 COPY --chmod=0644 bfme.py menu.py /opt/keto-bfme/
 COPY --from=guard --chmod=0644 /d3d9.dll /opt/keto-bfme/
