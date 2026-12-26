@@ -181,12 +181,17 @@ def lan_address():
         return s.getsockname()[0]
 
 
-def write_options(path, address):
-    """Keeps the player's settings; a missing file gets defaults, without it the game does not start."""
+def write_options(path, address, screen=None):
+    """Keeps the player's settings; a missing file gets defaults, without it the game does not start.
+
+    The resolution always follows the screen: with any other one the game does not react to the mouse.
+    """
     options = dict(DEFAULT_OPTIONS)
     if path.is_file():
         lines = path.read_text(encoding="latin-1").splitlines()
         options = dict((p.strip() for p in line.split("=", 1)) for line in lines if "=" in line)
+    if screen:
+        options["Resolution"] = f"{screen[0]} {screen[1]}"
     if address:
         options["IPAddress"] = options["GameSpyIPAddress"] = address
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -249,8 +254,8 @@ def registry(variant, folder, base_folder):
     return registry_text(entries)
 
 
-def prepare(variant):
-    """Everything before the start; returns the game folder."""
+def prepare(variant, screen=None):
+    """Everything before the start, screen is its width and height; returns the game folder."""
     if problem := unavailable(variant):
         raise Problem(problem)
     folder, base_folder = RUN / variant.id, None
@@ -268,7 +273,7 @@ def prepare(variant):
     wine(r"C:\windows\syswow64\regedit.exe", "/S", r"C:\keto.reg")      # the 32-bit view the games read
     file.unlink()
     appdata = PREFIX / "drive_c/users" / os.environ.get("USER", "abc") / "AppData/Roaming"
-    write_options(appdata / GAMES_KNOWN[variant.game].user_dir / "Options.ini", lan_address())
+    write_options(appdata / GAMES_KNOWN[variant.game].user_dir / "Options.ini", lan_address(), screen)
     ACTIVE.write_text(variant.id + "\n", encoding="utf-8")
     return folder
 

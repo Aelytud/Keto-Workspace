@@ -119,12 +119,13 @@ class Menu(tk.Tk):
         self.clear()
         self.label(self.page, variant.name, 24, pady=(0, 12))
         self.label(self.page, "Starting. The first time takes a few minutes.", color=DIM)
-        threading.Thread(target=self.play, args=(variant,), daemon=True).start()
+        screen = self.winfo_width(), self.winfo_height()        # maximised; Tk does not notice a changed screen size
+        threading.Thread(target=self.play, args=(variant, screen), daemon=True).start()
 
-    def play(self, variant):
+    def play(self, variant, screen):
         problem = ""
         try:
-            folder = bfme.prepare(variant)
+            folder = bfme.prepare(variant, screen)
             self.after(0, self.withdraw)
             if code := bfme.launch(variant, folder):
                 problem = f"{variant.name} ended with error {code}."

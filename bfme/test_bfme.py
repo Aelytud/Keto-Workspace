@@ -92,6 +92,8 @@ class Launcher(unittest.TestCase):
         bfme.write_options(path, "10.99.0.6")
         self.assertEqual(path.read_text().split("\n"), ["Resolution = 1280 720", "IPAddress = 10.99.0.6",
                                                         "GameSpyIPAddress = 10.99.0.6", ""])
+        bfme.write_options(path, None, (1700, 850))
+        self.assertIn("Resolution = 1700 850", path.read_text())
 
     def test_catalog(self):
         file = bfme.GAMES / "catalog.json"
