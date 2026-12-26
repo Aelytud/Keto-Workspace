@@ -63,13 +63,18 @@ class Variant:
     id: str
     name: str
     game: str
-    source: str              # complete game folder on the share
+    source: str | list       # game folder on the share, or several: files of the first ones win
     exe: str
     args: list = field(default_factory=list)
-    base: str = "base-bfme2-1.06"                # folder of the BFME 2 that RotWK loads its files from
+    base: str | list = "base-bfme2-1.06"         # the same for the BFME 2 that RotWK loads its files from
+    mod: str = ""            # folder of a mod that stays outside the game and is started with -mod
     copy: bool = False       # real files instead of links
     description: str = ""
     image: str = ""          # picture for the menu, a file on the share; without it the splash screen of the game
+
+
+def layers(source):
+    return [source] if isinstance(source, str) else list(source)
 
 
 def share_path(relative):
@@ -92,7 +97,8 @@ def catalog():
     for v in variants:
         if v.game not in GAMES_KNOWN or not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", v.id) or v.id in seen or not v.source:
             raise Problem(f"catalog.json: entry {v.id} is not valid")
-        share_path(v.source), share_path(v.base)
+        for folder in [*layers(v.source), *layers(v.base), v.mod]:
+            share_path(folder)
         seen.add(v.id)
     return variants
 
@@ -122,13 +128,18 @@ def find(folder, name):
     return next((p for p in folder.iterdir() if p.name.lower() == name.lower()), None) if folder.is_dir() else None
 
 
+def find_layered(source, name):
+    return next((p for folder in layers(source) if (p := find(share_path(folder), name))), None)
+
+
 def unavailable(variant):
     """Why the variant cannot be played with the files on the share, or an empty text."""
-    if not share_path(variant.source).is_dir():
-        return f"The folder {variant.source} is missing on the share."
-    if not find(share_path(variant.source), variant.exe):
+    for folder in [*layers(variant.source), *([variant.mod] if variant.mod else [])]:
+        if not share_path(folder).is_dir():
+            return f"The folder {folder} is missing on the share."
+    if not find_layered(variant.source, variant.exe):
         return f"{variant.exe} is missing in {variant.source}."
-    if variant.game == "rotwk" and not find(share_path(variant.base), "lotrbfme2.exe"):
+    if variant.game == "rotwk" and not find_layered(variant.base, "lotrbfme2.exe"):
         return f"RotWK needs BFME 2: lotrbfme2.exe is missing in {variant.base}."
     return ""
 
@@ -143,14 +154,19 @@ def picture(variant):
     if variant.image:
         path = share_path(variant.image)
         return path if path.is_file() else None
-    return find(share_path(variant.source), "englishsplash.jpg")
+    return find_layered(variant.source, "englishsplash.jpg")
 
 
 def link(target, source, copy=False):
     """Folder of links to the files of a game folder: the game can write next to them, the share stays as it is."""
-    root = share_path(source)
-    files = {p.relative_to(root).as_posix(): p for folder, _, names in os.walk(root) for p in
-             (Path(folder, n) for n in names)}
+    files, seen = {}, set()
+    for root in map(share_path, layers(source)):
+        found = {p.relative_to(root).as_posix(): p for folder, _, names in os.walk(root) for p in
+                 (Path(folder, n) for n in names)}
+        files |= {name: p for name, p in found.items() if name.lower() not in seen}
+        seen |= {name.lower() for name in found}
+    # some patches bring their own DXVK next to the game, which would be loaded instead of the one with the guard
+    files = {name: DLLS.get(name.lower(), p) for name, p in files.items()}
     state = target / ".source.json"
     wanted = {"copy": copy, "files": {k: [str(v), v.stat().st_size, v.stat().st_mtime_ns] for k, v in files.items()}}
     if state.is_file() and json.loads(state.read_text()) == wanted:
@@ -273,9 +289,9 @@ def registry(variant, folder, base_folder):
                              "UserDataLeafName": game.user_dir, "Version": 0x10000}
         if has_license(name):
             entries[game.key + r"\ergc"] = {"": read_serial(name)}
-    if base_folder:         # RotWK looks for BFME 2 here
-        entries[APP_PATHS + r"\lotrbfme2.exe"] = {"": windows_path(base_folder / "lotrbfme2.exe"),
-                                                  "Path": windows_path(base_folder)}
+    if bfme2 := folders.get("bfme2"):         # RotWK looks for BFME 2 here, and so do BFME 2 patches with its engine
+        entries[APP_PATHS + r"\lotrbfme2.exe"] = {"": windows_path(bfme2 / "lotrbfme2.exe"),
+                                                  "Path": windows_path(bfme2)}
     return registry_text(entries)
 
 
@@ -292,6 +308,8 @@ def prepare(variant, screen=None):
         link(base_folder, variant.base, variant.copy)
         if has_license("bfme2"):
             put_license("bfme2", base_folder)
+    if variant.mod:
+        link(RUN / f"{variant.id}_mod", variant.mod, variant.copy)
     prepare_prefix()
     file = PREFIX / "drive_c/keto.reg"
     file.write_text(registry(variant, folder, base_folder), encoding="utf-16")
@@ -313,7 +331,8 @@ def launch(variant, folder):
     """
     for old in folder.glob("DUMP*.dmp"):
         old.unlink()
-    game = subprocess.Popen(["wine", variant.exe, *variant.args], cwd=folder, env=wine_env())
+    mod = ["-mod", windows_path(RUN / f"{variant.id}_mod")] if variant.mod else []
+    game = subprocess.Popen(["wine", variant.exe, *mod, *variant.args], cwd=folder, env=wine_env())
     rest = None
     while True:
         if any(folder.glob("DUMP*.dmp")):

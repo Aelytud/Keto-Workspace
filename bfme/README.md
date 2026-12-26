@@ -5,13 +5,15 @@ holds no game files and no keys.
 
 ## Share
 
-Mounted read-only at `/games/bfme` (`GAMES_DIR`): `catalog.json` and one complete game folder per variant. Mods that
-exclude each other, such as Edain and Age of the Ring, each get a folder of their own.
+Mounted read-only at `/games/bfme` (`GAMES_DIR`): `catalog.json`, one folder per clean game and one per patch or mod
+with only its own files. The launcher lays them over each other, so nothing is stored twice. A complete game folder as
+the only `source` works too. A `d3d9.dll` next to a game is replaced by the one of this image, see `d3d9.c`.
 
 ```json
 {
   "variants": [
-    { "id": "rotwk-edain", "name": "RotWK Edain", "game": "rotwk", "source": "mod-edain", "exe": "lotrbfme2ep1.exe" }
+    { "id": "rotwk-edain", "name": "RotWK Edain", "game": "rotwk", "exe": "lotrbfme2ep1.exe",
+      "source": ["mods/rotwk-edain", "base-rotwk-2.01"], "base": ["mods/bfme2-edain-assets", "base-bfme2-1.06"] }
   ]
 }
 ```
@@ -20,8 +22,9 @@ exclude each other, such as Edain and Age of the Ring, each get a folder of thei
 |---|---|
 | `id` | lower case letters, digits, `.` and `-`; also the name of the folder in the home |
 | `game` | `bfme1`, `bfme2` or `rotwk`: registry key and options |
-| `source` | game folder on the share |
-| `base` | folder of the BFME 2 that RotWK loads its files from; `base-bfme2-1.06` if not given |
+| `source` | game folder on the share, or a list of folders whose files lie over each other: the first one wins |
+| `mod` | folder of a mod that is started with `-mod` instead of lying in the game folder |
+| `base` | folder, or list of folders, of the BFME 2 that RotWK loads its files from; `base-bfme2-1.06` if not given |
 | `exe`, `args` | program in the game folder and its arguments |
 | `description` | optional second line in the menu |
 | `image` | optional picture for the menu, a file on the share; without it `englishsplash.jpg` of the game |
@@ -34,8 +37,8 @@ exclude each other, such as Edain and Age of the Ring, each get a folder of thei
 Once, on a computer with Wine or Windows, not in a workspace, where the share is read-only:
 
 1. Install the games, for example with the All-in-One Launcher of bfmeladder.com.
-2. Copy the clean BFME 2 1.06 to `base-bfme2-1.06` and the clean RotWK 2.01 to `base-rotwk-2.01`.
-3. Copy the clean folder once per mod or patch (`mod-edain`, `mod-aotr`, `patch-2.02`, `bfme1-2.22`) and install into it.
+2. Copy the clean games to `base-bfme1-1.03`, `base-bfme2-1.06` and `base-rotwk-2.01`.
+3. Put the files of each patch or mod into a folder of its own below `mods`, with the same paths as in the game folder.
 4. Write `catalog.json`, run the check and copy everything to the share.
 
 The patch switcher of that launcher is not for playing: a variant is changed by choosing another folder in the menu.

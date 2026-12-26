@@ -40,6 +40,18 @@ class Launcher(unittest.TestCase):
         bfme.link(target, "mod")
         self.assertFalse((target / "Game.exe").exists())
 
+    def test_layers_the_first_one_wins(self):
+        target = bfme.RUN / "x"
+        (bfme.GAMES / "patch").mkdir()
+        (bfme.GAMES / "patch/game.EXE").write_text("new")
+        bfme.link(target, ["patch", "base"])
+        self.assertEqual({p.name: p.read_text() for p in target.iterdir() if p.is_symlink()},
+                         {"game.EXE": "new", "GAME2.DAT": "foreign"})
+        self.assertEqual((target / "Data/a.big").read_text(), "a")
+        layered = bfme.Variant(id="r", name="R", game="bfme1", source=["patch", "base"], exe="game.exe", mod="none")
+        self.assertIn("none is missing", bfme.unavailable(layered))
+        self.assertEqual(bfme.unavailable(replace(layered, mod="mod")), "")
+
     def test_files_that_are_missing_are_named(self):
         rotwk = bfme.Variant(id="r", name="R", game="rotwk", source="mod", exe="LOTRBFME2EP1.EXE")
         self.assertEqual(bfme.unavailable(rotwk), "")
@@ -60,6 +72,23 @@ class Launcher(unittest.TestCase):
         self.assertIn("Battle for Middle-earth II]", written[0])
         self.assertNotIn("ergc", written[0])
         self.assertEqual(bfme.active(), "r")
+
+    def test_bfme2_patches_with_the_engine_of_rotwk_find_bfme2(self):
+        patch = bfme.Variant(id="p", name="P", game="bfme2", source="base", exe="lotrbfme2.exe")
+        text = bfme.registry(patch, bfme.RUN / "p", None)
+        self.assertIn("App Paths\\lotrbfme2.exe]", text)
+        self.assertNotIn("Witch-king", text)
+        bfme1 = replace(patch, game="bfme1")
+        self.assertNotIn("App Paths", bfme.registry(bfme1, bfme.RUN / "p", None))
+
+    def test_own_dxvk_of_a_patch_is_replaced(self):
+        (bfme.GAMES / "patch").mkdir()
+        (bfme.GAMES / "patch/D3D9.dll").write_text("theirs")
+        guard = bfme.GAMES / "guard"
+        guard.write_text("ours")
+        with mock.patch.dict(bfme.DLLS, {"d3d9.dll": guard}):
+            bfme.link(bfme.RUN / "x", ["patch", "base"])
+        self.assertEqual((bfme.RUN / "x/D3D9.dll").read_text(), "ours")
 
     def test_license_is_a_real_file_and_the_share_stays_untouched(self):
         (bfme.LICENSES / "rotwk").mkdir(parents=True)
