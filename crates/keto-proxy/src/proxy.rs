@@ -52,8 +52,7 @@ const HOP_BY_HOP_HEADERS: &[&str] = &[
 /// once the stream is up and draws its sidebar until then, so it would flash and hide late. This
 /// rule goes into the page itself and keeps the chrome (`#dashboard-root`, Selkies 2.3) hidden from
 /// the first paint; notices and file dialogs live outside it and stay.
-const STREAM_PAGE_STYLE: &str =
-    "<style id=\"keto-stream-chrome\">#dashboard-root{display:none!important}</style>";
+const STREAM_PAGE_STYLE: &str = "<style id=\"keto-stream-chrome\">#dashboard-root,#status-display{display:none!important}</style>";
 
 /// Largest HTML page the proxy buffers to add [`STREAM_PAGE_STYLE`]; bigger ones pass unchanged.
 const MAX_INJECT_HTML_BYTES: usize = 2 * 1024 * 1024;

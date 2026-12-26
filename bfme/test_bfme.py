@@ -95,6 +95,13 @@ class Launcher(unittest.TestCase):
         bfme.write_options(path, None, (1700, 850))
         self.assertIn("Resolution = 1700 850", path.read_text())
 
+    def test_nickname_is_set_once(self):
+        path = bfme.RUN / "Network.ini"
+        bfme.write_nickname(path, "Jo-é")
+        self.assertEqual(path.read_text(), "UserName = J_00o_00_2D_00_E9_00\n")
+        bfme.write_nickname(path, "other")
+        self.assertIn("J_00", path.read_text())
+
     def test_catalog(self):
         file = bfme.GAMES / "catalog.json"
         entry = {"id": "rotwk-2.02", "name": "RotWK 2.02", "game": "rotwk", "source": "base", "exe": "Game.exe"}

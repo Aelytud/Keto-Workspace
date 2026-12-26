@@ -198,11 +198,22 @@ def write_options(path, address, screen=None):
     path.write_text("".join(f"{k} = {v}\r\n" for k, v in options.items()), encoding="latin-1", newline="")
 
 
+def write_nickname(path, name):
+    """Name in the LAN lobby, only until the player has one; without it the game shows the name of the container."""
+    if not name or path.exists():
+        return
+    # UTF-16 as the game writes it: letters and digits as they are, any other byte as _XX
+    coded = "".join(chr(b) if chr(b).isalnum() and b < 128 else f"_{b:02X}" for b in name[:12].encode("utf-16-le"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"UserName = {coded}\r\n", encoding="ascii", newline="")
+
+
 def wine_env():
+    # hnetcfg off: Wine reports a firewall that blocks the game, which then refuses to open the multiplayer menu
     # Without DISPLAY Wine draws on Wayland directly: the X server of the session has no DRI3, DXVK cannot show there
     env = {k: v for k, v in os.environ.items() if k != "DISPLAY"}
     return {**env, "WINEPREFIX": str(PREFIX), "WINEDEBUG": env.get("WINEDEBUG", "-all"),
-            "WINEDLLOVERRIDES": "mscoree,mshtml=;winemenubuilder.exe=;d3d9=n,b"}
+            "WINEDLLOVERRIDES": "hnetcfg,mscoree,mshtml=;winemenubuilder.exe=;d3d9=n,b"}
 
 
 def wine(*args, **kwargs):
@@ -273,7 +284,9 @@ def prepare(variant, screen=None):
     wine(r"C:\windows\syswow64\regedit.exe", "/S", r"C:\keto.reg")      # the 32-bit view the games read
     file.unlink()
     appdata = PREFIX / "drive_c/users" / os.environ.get("USER", "abc") / "AppData/Roaming"
-    write_options(appdata / GAMES_KNOWN[variant.game].user_dir / "Options.ini", lan_address(), screen)
+    user_dir = appdata / GAMES_KNOWN[variant.game].user_dir
+    write_options(user_dir / "Options.ini", lan_address(), screen)
+    write_nickname(user_dir / "Network.ini", os.environ.get("KETO_USER"))
     ACTIVE.write_text(variant.id + "\n", encoding="utf-8")
     return folder
 

@@ -46,14 +46,15 @@ Enter starts. So Keto needs one template for all versions. The game runs in
 `games/<id>` in the home, a folder of links to the share: a bind mount would need rights the pod does not have. At every
 start the address of `net1`, without it of `eth0`, is written to `Options.ini` for LAN matches,
 and the size of the browser window as the resolution: with any other one the game does not react to the mouse. After
-resizing the window, start the game again.
+resizing the window, start the game again. The name in the LAN lobby is the Keto user (`KETO_USER`)
+until the player changes it in the game.
 
 ## Copy protection
 
 The games from the discs decrypt `lotrbfme.dat` (BFME 1) or `game2.dat` (BFME 2, RotWK) with the serial in the registry
 and the volume id of the drive; if that fails, every match ends after about three minutes. BFME 1 2.22 as the
 All-in-One Launcher installs it has no such file and ran a match of six minutes without a serial (2026-12-26). BFME 2,
-RotWK and LAN matches are not tested. The menu does not ask for a licence, but uses one from `license/<game>/` in the
+RotWK are not tested; a LAN match of two ran for five minutes. The menu does not ask for a licence, but uses one from `license/<game>/` in the
 home:
 
 - `license.reg`: export of the registry key of the game including its subkey `ergc`

@@ -316,6 +316,15 @@ pub fn build_pod(
         );
     }
 
+    // Apps with a name of their own for the person, such as games in a LAN, can take it from here.
+    upsert_env(
+        &mut env,
+        EnvVar {
+            name: "KETO_USER".to_string(),
+            value: Some(ws.spec.owner.username.clone()),
+            value_from: None,
+        },
+    );
     upsert_env(
         &mut env,
         EnvVar {

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
+  import { fade } from 'svelte/transition';
   import { errorMessage, pushToast } from '@aelytud/kronos-ui';
   import { createWorkspaceEvents } from '$lib/api/events.svelte.js';
   import { ketoApi } from '$lib/api/keto.js';
@@ -9,6 +10,8 @@
   import BootOverlay from '$lib/components/BootOverlay.svelte';
   import ShareModal from '$lib/components/ShareModal.svelte';
   import StreamHud from '$lib/components/StreamHud.svelte';
+  import StreamLost from '$lib/components/StreamLost.svelte';
+  import { createStreamLink } from '$lib/state/stream-link.svelte.js';
 
   const workspaceId = $derived(page.params.id ?? '');
   const shareToken = $derived.by(() => {
@@ -32,6 +35,25 @@
   const isReady = $derived(
     !stream.deleted && !stream.fatalError && stream.workspace?.spec.desiredState === 'Running' && stream.workspace.status.phase === 'Ready'
   );
+
+  const direct = $derived.by(() => {
+    try {
+      return new URL(stream.workspace?.streamUrl ?? '', window.location.href).origin === window.location.origin;
+    } catch {
+      return false;
+    }
+  });
+  const connection = createStreamLink(() => frameEl, () => direct);
+  const opening = $derived(isReady && connection.link === 'opening');
+  const slow = $derived(opening && connection.waited >= 15);
+
+  /** Loads the stream again without leaving the page. */
+  let attempt = $state(0);
+
+  // The keyboard belongs to the app as soon as its picture is there.
+  $effect(() => {
+    if (connection.link === 'live' && !document.querySelector('[role="dialog"]')) frameEl?.focus();
+  });
 
   const canRetryInOverlay = $derived(
     Boolean(
@@ -116,16 +138,22 @@
 </script>
 
 <div bind:this={containerRef} class="stream-container">
-  {#if !isReady}
+  {#if !isReady || opening}
+    <div class="stream-cover" out:fade={{ duration: 250 }}>
     <BootOverlay
       workspace={stream.workspace}
       sseError={stream.error}
       deleted={stream.deleted}
       fatalError={stream.fatalError}
       {retrying}
+      {slow}
+      onreload={() => attempt++}
       onretry={canRetryInOverlay ? handleStartOrRetry : undefined}
     />
-  {:else if stream.workspace}
+    </div>
+  {/if}
+  {#if isReady && stream.workspace}
+    {#key attempt}
     <iframe
       title={stream.workspace.template?.displayName || stream.workspace.name}
       src={stream.workspace.streamUrl}
@@ -133,6 +161,11 @@
       bind:this={frameEl}
       allow="clipboard-read; clipboard-write; microphone; fullscreen; autoplay"
     ></iframe>
+    {/key}
+
+    {#if connection.link === 'lost'}
+      <StreamLost waited={connection.waited} onreload={() => attempt++} onleave={() => void goto('/')} />
+    {/if}
 
     <StreamHud
       workspace={stream.workspace}
@@ -163,6 +196,12 @@
     width: 100%;
     position: relative;
     background: var(--bg-000);
+  }
+
+  .stream-cover {
+    position: absolute;
+    inset: 0;
+    z-index: 45;
   }
 
   .stream-frame {

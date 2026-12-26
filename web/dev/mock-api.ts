@@ -129,7 +129,9 @@ const denied = (modes: Set<string>) => {
 };
 r.get('/api/v1/templates', ({ modes }) => (denied(modes), modes.has('empty') ? [] : templates));
 r.get('/api/v1/workspaces', ({ modes }) => (denied(modes), modes.has('empty') ? [] : workspaces.filter(mineOnly).map(dto)));
-r.get('/api/mock-stream/:id', () => new MockHtml(`<!doctype html><html><head></head><body style="margin:0;height:100vh;background:linear-gradient(#2b4a6b,#142434);color:#dfe8f2;font:14px sans-serif"><p style="padding:24px 64px">Pretend desktop</p><script>
+r.get('/api/mock-stream/:id', () => new MockHtml(`<!doctype html><html><head></head><body style="margin:0;height:100vh;background:linear-gradient(#2b4a6b,#142434);color:#dfe8f2;font:14px sans-serif"><p style="padding:24px 64px">Pretend desktop</p><div id="status-display"></div><script>
+// __link(false) breaks the pretended connection, __link(true) brings it back
+window.__link=up=>{document.getElementById('status-display').className=up?'hidden':'';if(up)window.videoChunksReceived=1};setTimeout(__link,location.search.includes('stuck')?1e9:1200,true);
 window.fps=60;window.stream_client={connection:location.search.includes('poor')?'poor':'good'};window.stream_stats={latest:{mbps:18.4,latency_ms:23}};
 addEventListener('message',e=>{if(e.data&&e.data.type==='getStats')parent.postMessage({type:'stats',data:{clientFps:60,isAudioPipelineActive:true,isMicrophoneActive:false}},location.origin)});
 </script></body></html>`));

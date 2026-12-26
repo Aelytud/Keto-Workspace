@@ -168,7 +168,7 @@
     const factor = r && px ? px / r[0] : 0;
     const exact = factor >= 2 && Math.abs(factor - Math.round(factor)) < 0.01;
     // Keto draws its own connection note; Selkies' would sit on top of the picture.
-    el.textContent = `#dashboard-root,.connection-indicator{display:none!important}canvas{image-rendering:${exact ? 'pixelated' : 'auto'}}`;
+    el.textContent = `#dashboard-root,.connection-indicator,#status-display{display:none!important}canvas{image-rendering:${exact ? 'pixelated' : 'auto'}}`;
   }
   function setScale(pct: number): void {
     const scales = { ...prefs.scales };
