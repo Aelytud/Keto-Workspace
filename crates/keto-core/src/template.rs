@@ -73,6 +73,23 @@ pub struct WorkspaceTemplateSpec {
     /// Existing claims mounted next to the home, e.g. shared data.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub volumes: Vec<ExtraVolumeSpec>,
+    /// What people pick from before the start, e.g. the version of a game; the app reads it from `KETO_CHOICE`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<ChoiceSpec>,
+}
+
+/// One entry of the choice before the start.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChoiceSpec {
+    /// Handed to the app as `KETO_CHOICE`.
+    pub id: String,
+    pub name: String,
+    /// Entries with the same group stand together below its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 fn default_category() -> String {
@@ -80,6 +97,12 @@ fn default_category() -> String {
 }
 
 impl WorkspaceTemplateSpec {
+    /// Whether `id` is one of the template's choices.
+    #[must_use]
+    pub fn offers(&self, id: &str) -> bool {
+        self.choices.iter().any(|c| c.id == id)
+    }
+
     /// Checks whether a principal is allowed to see and launch this template.
     /// Principals with `templates.manage` or `workspaces.manage` bypass `allowedGroups`.
     #[must_use]

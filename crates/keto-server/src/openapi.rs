@@ -69,7 +69,8 @@ fn components_doc() -> Value {
                 "type": "object",
                 "required": ["templateRef"],
                 "properties": {
-                    "templateRef": { "type": "string" }
+                    "templateRef": { "type": "string" },
+                    "choice": { "type": "string", "description": "One of the template's choices" }
                 }
             },
             "CreateShareRequest": {
@@ -193,7 +194,7 @@ fn user_workspace_paths() -> Value {
             }
         },
         "/api/v1/workspaces/{id}/start": {
-            "post": { "tags": ["Workspaces"], "operationId": "startWorkspace", "summary": "Start a stopped workspace", "x-required-permissions": ["workspaces.launch"], "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "Started" } } }
+            "post": { "tags": ["Workspaces"], "operationId": "startWorkspace", "summary": "Start a stopped workspace", "x-required-permissions": ["workspaces.launch"], "requestBody": { "required": false, "content": { "application/json": { "schema": { "type": "object", "properties": { "choice": { "type": "string" } } } } } }, "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "Started" } } }
         },
         "/api/v1/workspaces/{id}/stop": {
             "post": { "tags": ["Workspaces"], "operationId": "stopWorkspace", "summary": "Stop a running workspace", "x-required-permissions": ["workspaces.launch"], "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "Stopped" } } }

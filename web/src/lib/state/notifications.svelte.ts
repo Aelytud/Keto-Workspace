@@ -2,7 +2,7 @@ import type { NotificationItem } from '@aelytud/kronos-ui';
 import { ketoApi } from '../api/keto.js';
 import type { WorkspaceDto } from '../types/keto.js';
 import { failText, workspaceHref } from '../workspace.js';
-import { canReadWorkspaces, getQuota } from './session.svelte.js';
+import { canReadWorkspaces, getQuota, session } from './session.svelte.js';
 
 let workspacesState = $state<WorkspaceDto[]>([]);
 let readIds = $state<Record<string, true>>({});
@@ -84,7 +84,9 @@ const derivedItems = $derived.by<NotificationItem[]>(() => {
       }
     }
 
-    const warnings = ws.status.recentEvents
+    // Reports of the system mean something only to people who manage it.
+    const manages = session.isAdmin || session.can('workspaces.manage');
+    const warnings = (manages ? ws.status.recentEvents : [])
       .filter((ev) => ev.eventType === 'Warning' && ws.status.phase !== 'Failed')
       .slice(-3);
     const seenKeys = new Set<string>();

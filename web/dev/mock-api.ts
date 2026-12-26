@@ -42,13 +42,19 @@ const templates = [
   template('zed', 'Zed', 'Development', 'simple-icons:zedindustries', '2', '4Gi', { persistent: true, description: 'A fast code editor.', tags: ['code'] }),
   template('long', 'A workstation with a very long name that somebody typed without thinking about lists', 'Desktop', 'monitor', '2', '4Gi', { description: 'To see where long names are cut.', tags: [] })
 ];
+(templates[1].spec as { choices?: unknown }).choices = [
+  { id: 'bfme1-2.22', name: 'BFME 1 Patch 2.22', group: 'The Battle for Middle-earth', description: 'Version 7.0.27' },
+  { id: 'bfme2-1.09', name: 'BFME 2 Patch 1.09', group: 'The Battle for Middle-earth II' },
+  { id: 'rotwk-edain', name: 'Edain', group: 'The Rise of the Witch-king', description: 'The large mod with new factions' },
+  { id: 'rotwk-2.02', name: 'RotWK Patch 2.02', group: 'The Rise of the Witch-king', description: 'Balanced for matches' }
+];
 templates[5].availability = { status: 'NodeOffline', reason: 'No matching Ready cluster node available', freeGpus: 0, totalGpus: 0 };
 templates[2].availability = { status: 'Busy', reason: 'Not enough free memory on any node right now' };
 templates[6].gitops = { managed: false };
 templates[7].gitops = { managed: false };
 
 type Phase = 'Pending' | 'PullingImage' | 'Starting' | 'Ready' | 'Stopping' | 'Stopped' | 'Failed';
-interface Ws { name: string; templateRef: string; desired: 'Running' | 'Stopped'; phase: Phase; startedAt?: string; owner?: string; shareRole?: 'Viewer' | 'Controller'; idle?: number; message?: string; nonce?: number }
+interface Ws { name: string; templateRef: string; desired: 'Running' | 'Stopped'; phase: Phase; startedAt?: string; owner?: string; shareRole?: 'Viewer' | 'Controller'; idle?: number; message?: string; nonce?: number; choice?: string }
 const workspaces: Ws[] = [
   { name: 'alex-keto-desktop', templateRef: 'keto-desktop', desired: 'Running', phase: 'Ready', startedAt: iso(42 * MIN) },
   { name: 'alex-steam', templateRef: 'steam', desired: 'Stopped', phase: 'Stopped' },
@@ -70,7 +76,7 @@ function dto(w: Ws) {
   return {
     name: w.name,
     namespace: 'keto-system',
-    spec: { templateRef: w.templateRef, owner: { uid: `dev-${owner}`, username: owner }, desiredState: w.desired, ephemeral: t?.spec.persistence.mode === 'ephemeral', pvcName: `${w.name}-home`, shares: [] },
+    spec: { templateRef: w.templateRef, owner: { uid: `dev-${owner}`, username: owner }, desiredState: w.desired, ephemeral: t?.spec.persistence.mode === 'ephemeral', pvcName: `${w.name}-home`, shares: [], choice: w.choice },
     status: {
       phase: w.phase,
       podName: running ? `${w.name}-0` : undefined,
@@ -153,13 +159,14 @@ r.get('/api/v1/workspaces/:id/events', ({ params }) => {
 r.get('/api/v1/workspaces/:id', ({ params }) => dto(find(params.id!)));
 r.post('/api/v1/workspaces', ({ body }) => {
   const ref = String(body?.templateRef ?? 'browser');
-  const w: Ws = { name: `alex-${ref}-${Math.random().toString(36).slice(2, 6)}`, templateRef: ref, desired: 'Running', phase: 'Pending' };
+  const w: Ws = { name: `alex-${ref}-${Math.random().toString(36).slice(2, 6)}`, templateRef: ref, desired: 'Running', phase: 'Pending', choice: body?.choice as string | undefined };
   workspaces.push(w);
   move(w, ['PullingImage', 'Starting', 'Ready']);
   return dto(w);
 });
-r.post('/api/v1/workspaces/:id/start', ({ params }) => {
+r.post('/api/v1/workspaces/:id/start', ({ params, body }) => {
   const w = find(params.id!);
+  w.choice = (body?.choice as string | undefined) ?? w.choice;
   w.desired = 'Running';
   w.phase = 'Pending';
   move(w, ['Starting', 'Ready']);

@@ -9,6 +9,7 @@
     type TimelineItem
   } from '@aelytud/kronos-ui';
   import { untrack } from 'svelte';
+  import { session } from '../state/session.svelte.js';
   import { failText, failedStep, templateLogo } from '../workspace.js';
   import type { WorkspaceDto, WorkspacePhase } from '../types/keto.js';
 
@@ -35,17 +36,17 @@
     onreload
   }: Props = $props();
 
-  const STAGES: Array<{ key: WorkspacePhase; label: string; hint: string }> = [
-    { key: 'Pending', label: 'Finding a place', hint: 'Picking a node with room' },
-    { key: 'PullingImage', label: 'Getting the image', hint: 'Downloaded once per node, quick after that' },
-    { key: 'Starting', label: 'Starting up', hint: 'The app boots and its picture comes up' },
-    { key: 'Ready', label: 'Connecting', hint: 'Opening the encrypted stream to this browser' }
+  // For the person who waits: what happens for them, not how the system does it.
+  const STAGES: Array<{ phases: WorkspacePhase[]; label: string; hint: string }> = [
+    { phases: ['Pending', 'PullingImage'], label: 'Getting ready', hint: 'The very first time takes a little longer' },
+    { phases: ['Starting'], label: 'Starting up', hint: 'Almost there' },
+    { phases: ['Ready'], label: 'Connecting', hint: 'The picture appears in a moment' }
   ];
 
   const currentIndex = $derived.by(() => {
     const phase = workspace?.status.phase ?? 'Pending';
     if (workspace && phase === 'Failed') return failedStep(workspace);
-    const idx = STAGES.findIndex((s) => s.key === phase);
+    const idx = STAGES.findIndex((s) => s.phases.includes(phase));
     return idx >= 0 ? idx : 0;
   });
 
@@ -67,33 +68,12 @@
   const opened = Date.now();
   /** Opening a session that already runs takes a moment only: the card comes when it takes longer. */
   const running = untrack(() => workspace?.status.phase === 'Ready');
-  /** The newest event, in plain words, under the step it belongs to. */
-  const latestEvent = $derived.by(() => {
-    const evs = workspace?.status.recentEvents ?? [];
-    const ev = evs[evs.length - 1];
-    if (!ev) return '';
-    const m = /^Pulling image "([^"]+)"/.exec(ev.message);
-    if (m?.[1]) return `Downloading ${m[1].split('/').pop()}`;
-    if (/^Successfully pulled image/.test(ev.message)) {
-      const took = /in ([\d.]+m?s)/.exec(ev.message)?.[1];
-      return took ? `Image ready after ${took}` : 'Image ready';
-    }
-    return ev.message.length > 90 ? `${ev.message.slice(0, 88)}…` : ev.message;
-  });
+  const stepItems: StepItem[] = STAGES.map(({ label, hint }) => ({ label, hint }));
 
-  const stepItems = $derived<StepItem[]>(
-    STAGES.map((stage, idx) => ({
-      label: stage.label,
-      hint: stage.hint,
-      detail:
-        idx === currentIndex && stage.key !== 'Ready' && !isFailed && !isStopped && !isTerminal
-          ? latestEvent || undefined
-          : undefined
-    }))
-  );
-
+  /** Only for people who can do something about it, and only when it failed. */
+  const showEvents = $derived(isFailed && (session.isAdmin || session.can('workspaces.manage')));
   const eventItems = $derived<TimelineItem[]>(
-    (workspace?.status.recentEvents ?? []).map((ev) => ({
+    (showEvents ? (workspace?.status.recentEvents ?? []) : []).map((ev) => ({
       time: ev.timestamp
         ? new Date(ev.timestamp).toLocaleTimeString('en', {
             hour12: false,
@@ -114,7 +94,6 @@
   <div class="boot-card" class:running>
     <StartCard
       title={workspace?.template?.displayName || workspace?.spec.templateRef || (isTerminal ? 'Not available' : 'Opening')}
-      sub={workspace?.status.nodeName ? `on ${workspace.status.nodeName}` : undefined}
       {logo}
       {tint}
       since={opened}
@@ -133,9 +112,9 @@
             : isStopped
               ? workspace?.spec.ephemeral ? 'It kept no files. Starting it begins clean.' : 'Your files are kept. Start it to go on.'
               : isFailed
-                ? 'Try again, or ask an administrator if it keeps failing.'
+                ? 'Try again, or tell whoever runs this server.'
                 : slow
-                  ? 'It runs, but its picture does not reach this browser. Mostly the network is the reason: try another one, or switch off a VPN.'
+                  ? 'The picture does not arrive. Check your internet connection, or switch off a VPN if you use one.'
                   : 'This usually takes under a minute.'}
     >
       {#snippet actions()}

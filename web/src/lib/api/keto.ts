@@ -19,10 +19,10 @@ export const ketoApi = {
   getWorkspaces: () => api.get<WorkspaceDto[]>(`/workspaces`),
   getWorkspace: (id: string, share?: string) =>
     api.get<WorkspaceDto>(`/workspaces/${encodeURIComponent(id)}`, { query: { share } }),
-  launchWorkspace: (templateRef: string) =>
-    api.post<WorkspaceDto>(`/workspaces`, { templateRef }),
-  startWorkspace: (id: string) =>
-    api.post<WorkspaceDto>(`/workspaces/${encodeURIComponent(id)}/start`),
+  launchWorkspace: (templateRef: string, choice?: string) =>
+    api.post<WorkspaceDto>(`/workspaces`, { templateRef, choice }),
+  startWorkspace: (id: string, choice?: string) =>
+    api.post<WorkspaceDto>(`/workspaces/${encodeURIComponent(id)}/start`, { choice }),
   stopWorkspace: (id: string) =>
     api.post<WorkspaceDto>(`/workspaces/${encodeURIComponent(id)}/stop`),
   extendWorkspace: (id: string) =>

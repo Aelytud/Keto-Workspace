@@ -131,6 +131,7 @@ mod tests {
                 network_policy_ref: None,
                 pod_annotations: BTreeMap::new(),
                 volumes: vec![],
+                choices: vec![],
             },
         }
     }
@@ -209,6 +210,7 @@ mod tests {
                 pvc_name: Some("pvc-1".to_string()),
                 shares: vec![],
                 extend_nonce: None,
+                choice: None,
             },
             status: Some(WorkspaceStatus {
                 phase: WorkspacePhase::Ready,

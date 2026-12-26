@@ -37,7 +37,7 @@
   import { setWorkspaces } from '$lib/state/notifications.svelte.js';
   import { canLaunchWorkspaces, canReadWorkspaces, session } from '$lib/state/session.svelte.js';
   import type { WorkspaceDto } from '$lib/types/keto.js';
-  import { failText, idleLeft, sessionState, shareText, since, workspaceHref } from '$lib/workspace.js';
+  import { failDetail, failText, idleLeft, sessionState, shareText, since, workspaceHref } from '$lib/workspace.js';
 
   const canLaunch = $derived(canLaunchWorkspaces());
   const manages = $derived(canAccessLiveSessions());
@@ -132,7 +132,7 @@
     { key: 'activity', label: 'Activity', text: activity },
     { key: 'since', label: 'Open for', sortable: true, sortValue: (w) => (w.status.startedAt ? -Date.parse(w.status.startedAt) : 0), text: (w) => (stateOf(w) === 'stopped' ? '' : since(w.status.startedAt, now)) },
     { key: 'files', label: 'Files', optional: true, text: (w) => (w.spec.ephemeral ? 'Not kept' : 'Kept') },
-    { key: 'node', label: 'Node', optional: true, sortable: true, sortValue: (w) => w.status.nodeName ?? '', text: (w) => w.status.nodeName ?? '' }
+    ...(manages ? [{ key: 'node', label: 'Node', optional: true, sortable: true, sortValue: (w: WorkspaceDto) => w.status.nodeName ?? '', text: (w: WorkspaceDto) => w.status.nodeName ?? '' }] : [])
   ]);
 
   async function act(ws: WorkspaceDto, run: () => Promise<unknown>, done: string): Promise<void> {
@@ -216,18 +216,17 @@
         {/if}
         {#if stoppable(w)}<Button size="sm" variant="ghost" loading={busy === w.name} onclick={() => stop(w)}>Stop</Button>{/if}
       </div>
-      {#if stateOf(w) === 'error'}<p class="ss-bad">{failText(w)}</p>{/if}
+      {#if stateOf(w) === 'error'}<p class="ss-bad">{failText(w)}</p>{#if manages && failDetail(w)}<p class="ss-raw">{failDetail(w)}</p>{/if}{/if}
       <KeyValue
         items={[
           ...(stateOf(w) === 'stopped' ? [] : [{ label: 'Open for', value: since(w.status.startedAt, now) || 'Not started' }]),
           ...(stateOf(w) === 'running' ? [{ label: 'Activity', value: activity(w) }, { label: 'Viewers', value: w.status.activeConnections }] : []),
           { label: 'Files', value: files(w) },
           ...(w.shareRole ? [{ label: 'You may', value: shareText(w.shareRole) }] : []),
-          { label: 'Node', value: w.status.nodeName || 'None yet' },
-          { label: 'Name', value: w.name, mono: true, copy: true }
+          ...(manages ? [{ label: 'Node', value: w.status.nodeName || 'None yet' }, { label: 'Name', value: w.name, mono: true, copy: true }] : [])
         ]}
       />
-      {#if events.length}<Section title="What happened"><Timeline dense items={events} /></Section>{/if}
+      {#if manages && events.length}<Section title="What happened"><Timeline dense items={events} /></Section>{/if}
       {#if controls(w)}
         <div class="ss-acts ss-end">
           {#if w.resetAllowed}<Button size="sm" variant="ghost" onclick={() => (confirm = { kind: 'reset', ws: w })}>Empty files</Button>{/if}
@@ -280,5 +279,6 @@
   .ss-app:hover span { text-decoration: underline; text-underline-offset: 3px; }
   .ss-acts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .ss-end { margin: var(--space-4) 0 0; padding-top: var(--space-4); box-shadow: inset 0 1px 0 var(--line); }
+  .ss-raw { margin: 0; font-size: 13px; line-height: 18px; color: var(--ink-muted); overflow-wrap: anywhere; }
   .ss-bad { margin: 0; font-size: 14px; line-height: 20px; color: var(--danger); }
 </style>

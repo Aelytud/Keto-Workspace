@@ -24,6 +24,7 @@ exclude each other, such as Edain and Age of the Ring, each get a folder of thei
 | `base` | folder of the BFME 2 that RotWK loads its files from; `base-bfme2-1.06` if not given |
 | `exe`, `args` | program in the game folder and its arguments |
 | `description` | optional second line in the menu |
+| `image` | optional picture for the menu, a file on the share; without it `englishsplash.jpg` of the game |
 | `copy` | `true` copies the files into the home instead of linking them |
 
 `python3 bfme.py <folder>` checks the share and names what is missing.
@@ -41,6 +42,9 @@ The patch switcher of that launcher is not for playing: a variant is changed by 
 
 ## Start
 
+The version is picked on Keto's start page: list the variants in `spec.choices` of the template with the same `id`s,
+the pick arrives as `KETO_CHOICE` and the game starts at once. After the game, or without a pick, the menu shows.
+
 The menu groups the variants by game and marks the one played last (`active_variant` in the home). Arrow keys choose,
 Enter starts. So Keto needs one template for all versions. The game runs in
 `games/<id>` in the home, a folder of links to the share: a bind mount would need rights the pod does not have. At every
@@ -48,6 +52,11 @@ start the address of `net1`, without it of `eth0`, is written to `Options.ini` f
 and the size of the browser window as the resolution: with any other one the game does not react to the mouse. After
 resizing the window, start the game again. The name in the LAN lobby is the Keto user (`KETO_USER`)
 until the player changes it in the game.
+
+## Crashes
+
+A crashed game leaves `DUMP-*.dmp` in its folder in the home. The launcher then closes the game and its error window
+and goes back to the menu with a friendly line. `d3d9.c` prevents one known crash of the games, see its comment.
 
 ## Copy protection
 

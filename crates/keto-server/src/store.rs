@@ -71,7 +71,12 @@ pub trait ControlPlaneStore: Send + Sync {
         idle_shutdown_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<Workspace, StoreError>;
     async fn request_pvc_reset(&self, name: &str) -> Result<Workspace, StoreError>;
-    async fn reset_workspace_for_start(&self, name: &str) -> Result<Workspace, StoreError>;
+    /// Lets a stopped workspace start again, with another `choice` when one is given.
+    async fn reset_workspace_for_start(
+        &self,
+        name: &str,
+        choice: Option<&str>,
+    ) -> Result<Workspace, StoreError>;
     async fn restart_workspace_pod(&self, name: &str) -> Result<(), StoreError>;
     async fn get_pod_logs(&self, pod_name: &str, tail_lines: i64) -> Result<String, StoreError>;
     async fn delete_workspace(&self, name: &str) -> Result<(), StoreError>;
@@ -312,10 +317,17 @@ impl ControlPlaneStore for KubeControlPlaneStore {
             .await?)
     }
 
-    async fn reset_workspace_for_start(&self, name: &str) -> Result<Workspace, StoreError> {
-        let spec_patch = serde_json::json!({
+    async fn reset_workspace_for_start(
+        &self,
+        name: &str,
+        choice: Option<&str>,
+    ) -> Result<Workspace, StoreError> {
+        let mut spec_patch = serde_json::json!({
             "spec": { "desiredState": "Running" }
         });
+        if let Some(choice) = choice {
+            spec_patch["spec"]["choice"] = choice.into();
+        }
         self.workspaces()
             .patch(name, &PatchParams::default(), &Patch::Merge(&spec_patch))
             .await?;
@@ -742,13 +754,20 @@ impl ControlPlaneStore for InMemoryControlPlaneStore {
         Ok(cloned)
     }
 
-    async fn reset_workspace_for_start(&self, name: &str) -> Result<Workspace, StoreError> {
+    async fn reset_workspace_for_start(
+        &self,
+        name: &str,
+        choice: Option<&str>,
+    ) -> Result<Workspace, StoreError> {
         let mut g = self.inner.write().await;
         let ws = g
             .workspaces
             .get_mut(name)
             .ok_or_else(|| StoreError::NotFound(name.into()))?;
         ws.spec.desired_state = DesiredState::Running;
+        if let Some(choice) = choice {
+            ws.spec.choice = Some(choice.to_string());
+        }
         let status = ws.status.get_or_insert_with(Default::default);
         status.phase = WorkspacePhase::Pending;
         status.started_at = None;

@@ -146,8 +146,8 @@ export function idleLeft(ws: WorkspaceDto, now = Date.now()): string | null {
 }
 
 const PHASE: Record<WorkspacePhase, string> = {
-  Pending: 'Finding a place',
-  PullingImage: 'Getting the image',
+  Pending: 'Getting ready',
+  PullingImage: 'Getting ready',
   Starting: 'Starting up',
   Ready: 'Running',
   Stopping: 'Stopping',
@@ -183,23 +183,29 @@ export function since(iso: string | undefined, now = Date.now()): string {
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
-/** Why a session did not start, in a sentence for people; the cluster's own words when none fits. */
+/**
+ * Why a session did not start, for the person who wants to use it: what they can do, nothing about the
+ * machinery. Whoever runs the server finds the raw reason in `failDetail`.
+ */
 export function failText(ws: WorkspaceDto): string {
-  const c = ws.status.conditions.find((x) => x.status === 'False');
-  const raw = c?.message ?? '';
-  if (/Insufficient memory/i.test(raw)) return 'No node had enough free memory in time.';
-  if (/Insufficient cpu/i.test(raw)) return 'No node had enough free CPU in time.';
-  if (/Insufficient \S*gpu/i.test(raw)) return 'No graphics card was free in time.';
-  if (/ErrImagePull|ImagePullBackOff|InvalidImageName|pull/i.test(`${c?.reason} ${raw}`)) return 'The image could not be downloaded.';
-  if (/OOMKilled/i.test(`${c?.reason} ${raw}`)) return 'It needed more memory than the template allows.';
-  if (c?.reason === 'StartupTimeout') return 'It took too long to start.';
-  return raw || 'It did not start, and the cluster gave no reason.';
+  const c = failure(ws);
+  const raw = `${c?.reason} ${c?.message}`;
+  if (/Insufficient|FailedScheduling|Unschedulable/i.test(raw)) return 'There was no room for it. Try again in a few minutes, or close something you no longer need.';
+  if (c?.reason === 'StartupTimeout') return 'It took too long to start. Try again.';
+  return 'It could not start. Try again, or tell whoever runs this server.';
 }
 
-/** The step a failed start got stuck in: 0 finding a node, 1 the image, 2 starting up. */
+/** The reason in the words of the system, for people who manage sessions. */
+export function failDetail(ws: WorkspaceDto): string {
+  return failure(ws)?.message ?? '';
+}
+
+function failure(ws: WorkspaceDto) {
+  return ws.status.conditions.find((x) => x.status === 'False');
+}
+
+/** The step a failed start got stuck in: 0 getting ready, 1 starting up. */
 export function failedStep(ws: WorkspaceDto): number {
-  const c = ws.status.conditions.find((x) => x.status === 'False');
-  const raw = `${c?.reason} ${c?.message}`;
-  if (/FailedScheduling|Insufficient|Unschedulable/i.test(raw)) return 0;
-  return /ErrImagePull|ImagePullBackOff|InvalidImageName/i.test(raw) ? 1 : 2;
+  const c = failure(ws);
+  return /FailedScheduling|Insufficient|Unschedulable|ErrImagePull|ImagePullBackOff|InvalidImageName/i.test(`${c?.reason} ${c?.message}`) ? 0 : 1;
 }

@@ -65,6 +65,7 @@ mod tests {
                 pvc_name: None,
                 shares: vec![],
                 extend_nonce: None,
+                choice: None,
             },
             status: Some(WorkspaceStatus {
                 phase: WorkspacePhase::Ready,

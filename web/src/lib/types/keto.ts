@@ -39,6 +39,13 @@ export interface GpuSpec {
   count: number;
 }
 
+export interface TemplateChoice {
+  id: string;
+  name: string;
+  group?: string;
+  description?: string;
+}
+
 export interface WorkspaceTemplateSpec {
   displayName: string;
   description?: string;
@@ -72,6 +79,8 @@ export interface WorkspaceTemplateSpec {
     gpu?: GpuSpec;
   };
   prepull: boolean;
+  /** Picked from before the start, e.g. the version of a game. */
+  choices?: TemplateChoice[];
   lifecycle: {
     idleTimeout: string;
     idleWarningBefore: string;
@@ -153,6 +162,8 @@ export interface WorkspaceDto {
     ephemeral: boolean;
     pvcName?: string;
     shares: ShareGrant[];
+    /** What was picked from the template's choices for this start. */
+    choice?: string;
   };
   status: {
     phase: WorkspacePhase;

@@ -197,6 +197,7 @@ fn sample_tpl(name: &str, persistent: bool, allow_reset: bool) -> WorkspaceTempl
             network_policy_ref: None,
             pod_annotations: BTreeMap::new(),
             volumes: vec![],
+            choices: vec![],
         },
     }
 }
@@ -643,6 +644,58 @@ async fn stop_extend_start_and_viewer_token_mode_guards() {
     assert_eq!(resp_start.status(), StatusCode::OK);
     let started_ws = read_json(resp_start).await;
     assert_eq!(started_ws["spec"]["desiredState"].as_str(), Some("Running"));
+}
+
+#[tokio::test]
+async fn choice_is_kept_and_checked() {
+    let (app, store) = setup_app().await;
+    let mut tpl = store
+        .get_template("firefox-ephemeral")
+        .await
+        .unwrap()
+        .unwrap();
+    tpl.spec.choices = serde_json::from_value(serde_json::json!([
+        { "id": "one", "name": "One" }, { "id": "two", "name": "Two" }
+    ]))
+    .unwrap();
+    store.upsert_template(tpl).await.unwrap();
+    let post = |path: String, body: serde_json::Value| {
+        app.clone().oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "POST",
+            &path,
+            Some(body),
+        ))
+    };
+
+    let launch = |choice: &str| {
+        post(
+            "/api/v1/workspaces".into(),
+            serde_json::json!({ "templateRef": "firefox-ephemeral", "choice": choice }),
+        )
+    };
+    assert_eq!(
+        launch("three").await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    let ws = read_json(launch("one").await.unwrap()).await;
+    assert_eq!(ws["spec"]["choice"], "one");
+
+    let name = ws["name"].as_str().unwrap().to_string();
+    post(
+        format!("/api/v1/workspaces/{name}/stop"),
+        serde_json::json!({}),
+    )
+    .await
+    .unwrap();
+    let start = |body| post(format!("/api/v1/workspaces/{name}/start"), body);
+    let bad = start(serde_json::json!({ "choice": "three" }))
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+    let again = read_json(start(serde_json::json!({ "choice": "two" })).await.unwrap()).await;
+    assert_eq!(again["spec"]["choice"], "two");
 }
 
 #[tokio::test]

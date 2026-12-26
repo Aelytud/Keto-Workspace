@@ -41,6 +41,7 @@ Defines a launchable containerized desktop or single application.
 | `spec.resources.nodeSelector` / `tolerations` | map / list | `{}` / `[]` | Pod scheduling constraints |
 | `spec.resources.runtimeClassName` | `string` | – | `RuntimeClass` of the Pod, e.g. `nvidia` |
 | `spec.volumes` | `[{claimName, mountPath, readOnly}]` | `[]` | Existing PVCs of the workspaces namespace mounted next to the home; `readOnly` defaults to `true` |
+| `spec.choices` | `[{id, name, group, description}]` | `[]` | What people pick from on the start page before the start, e.g. the version of a game. The app gets the `id` in `KETO_CHOICE`; the last pick is kept in `spec.choice` of the workspace |
 | `spec.podAnnotations` | map | `{}` | Annotations of the workspace Pod, e.g. `k8s.v1.cni.cncf.io/networks` for Multus. `networkPolicyRef` does not cover networks added this way |
 | `spec.prepull` | `bool` | `false` | Adds image to `keto-image-prepuller` DaemonSet |
 | `spec.lifecycle.idleTimeout` | `string` | `"30m"` | Duration with `0` active connections before auto-stop |

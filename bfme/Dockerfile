@@ -1,5 +1,10 @@
 # The Battle for Middle-earth games as a Keto workspace: a start menu, Wine and DXVK on linuxserver's Wayland base.
 # Holds no game files and no keys: the games come from a read-only share, saves and settings lie in the home.
+FROM docker.io/library/archlinux:latest AS guard
+RUN pacman -Sy --noconfirm mingw-w64-gcc
+COPY d3d9.c d3d9.def /src/
+RUN i686-w64-mingw32-gcc -O2 -Wall -Wextra -Werror -shared -static -s -Wl,--kill-at -o /d3d9.dll /src/d3d9.c /src/d3d9.def
+
 FROM ghcr.io/linuxserver/baseimage-selkies:arch
 
 # Vulkan of an NVIDIA card comes from the container runtime; lavapipe (vulkan-swrast) renders on the CPU without a GPU
@@ -12,7 +17,7 @@ ARG DXVK_SHA256=18798917339c189a6b310f7f72a52fb85bbffc3b2c947b7934b5d271e522405c
 
 # Arch builds Wine as pure WoW64: 32-bit games run without 32-bit libraries or drivers
 RUN pacman -Syu --noconfirm --needed \
-      wine tk vulkan-icd-loader vulkan-swrast vulkan-radeon ttf-liberation \
+      wine gtk3 python-gobject python-cairo ttf-ibm-plex vulkan-icd-loader vulkan-swrast vulkan-radeon ttf-liberation \
  && pacman -Scc --noconfirm \
  && rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/* \
  && curl -fsSL -o /tmp/dxvk.tar.gz \
@@ -24,3 +29,4 @@ RUN pacman -Syu --noconfirm --needed \
 
 COPY --chmod=0755 autostart_wayland /defaults/
 COPY --chmod=0644 bfme.py menu.py /opt/keto-bfme/
+COPY --from=guard --chmod=0644 /d3d9.dll /opt/keto-bfme/

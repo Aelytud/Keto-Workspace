@@ -81,6 +81,25 @@ pub struct WorkspaceDto {
 #[serde(rename_all = "camelCase")]
 pub struct CreateWorkspaceRequest {
     pub template_ref: String,
+    #[serde(default)]
+    pub choice: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct StartWorkspaceRequest {
+    /// Another one of the template's choices; without it the last one stays.
+    #[serde(default)]
+    pub choice: Option<String>,
+}
+
+fn check_choice(tpl: &WorkspaceTemplate, choice: Option<&str>) -> Result<(), ApiError> {
+    match choice {
+        Some(id) if !tpl.spec.offers(id) => Err(ApiError::bad_request(
+            "This version is no longer offered. Load the page again and pick another one.",
+        )),
+        _ => Ok(()),
+    }
 }
 
 #[derive(Deserialize)]
@@ -368,6 +387,7 @@ pub async fn create_workspace(
             req.template_ref
         )));
     }
+    check_choice(&tpl, req.choice.as_deref())?;
 
     if state.user_launch_locks.len() > 4096 {
         state
@@ -430,7 +450,10 @@ pub async fn create_workspace(
         {
             check_launch_quota(&tpl, false, &usage, effective_quota.as_ref())?;
             let ws_name = stopped.metadata.name.as_deref().unwrap_or_default();
-            let updated = state.store.reset_workspace_for_start(ws_name).await?;
+            let updated = state
+                .store
+                .reset_workspace_for_start(ws_name, req.choice.as_deref())
+                .await?;
             state.owner_tokens.remove(ws_name);
             let owner_tok = ensure_owner_selkies_token(&state, &updated, Some(&tpl), false).await;
             return Ok((
@@ -490,6 +513,7 @@ pub async fn create_workspace(
             pvc_name,
             shares: Vec::new(),
             extend_nonce: None,
+            choice: req.choice,
         },
         status: Some(WorkspaceStatus {
             phase: WorkspacePhase::Pending,
@@ -557,8 +581,10 @@ pub async fn start_workspace(
     State(state): State<ServerState>,
     principal: Principal,
     Path(id): Path<String>,
+    req: Option<Json<StartWorkspaceRequest>>,
 ) -> Result<Json<WorkspaceDto>, ApiError> {
     require_user_or_grant(&state, &principal, &["workspaces.launch"]).await?;
+    let Json(req) = req.unwrap_or_default();
     let user_lock = state
         .user_launch_locks
         .entry(principal.subject.clone())
@@ -581,6 +607,7 @@ pub async fn start_workspace(
         .ok_or_else(|| {
             ApiError::not_found(format!("Template '{}' not found", ws.spec.template_ref))
         })?;
+    check_choice(&tpl, req.choice.as_deref())?;
 
     if ws.spec.desired_state == DesiredState::Stopped
         || matches!(
@@ -601,7 +628,10 @@ pub async fn start_workspace(
         let usage = evaluate_quota_usage(&principal, &all_workspaces, &all_templates);
         check_launch_quota(&tpl, ws.spec.ephemeral, &usage, effective_quota.as_ref())?;
 
-        let updated = state.store.reset_workspace_for_start(&id).await?;
+        let updated = state
+            .store
+            .reset_workspace_for_start(&id, req.choice.as_deref())
+            .await?;
         state.owner_tokens.remove(&id);
         let owner_tok = ensure_owner_selkies_token(&state, &updated, Some(&tpl), false).await;
         return Ok(Json(compute_workspace_dto(

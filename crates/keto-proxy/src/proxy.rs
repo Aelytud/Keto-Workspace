@@ -355,7 +355,7 @@ fn upstream_unreachable(wants_html: bool) -> Response {
     if !wants_html {
         return (StatusCode::BAD_GATEWAY, "Workspace upstream unreachable").into_response();
     }
-    let page = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="3"><meta name="viewport" content="width=device-width"><title>Connecting</title><style>html{color-scheme:dark light;background:#0f1012;color:#c9cbd1;font:15px/1.5 system-ui,sans-serif}body{display:grid;place-items:center;min-height:100vh;margin:0}p{margin:0}p+p{color:#7d818a;font-size:13px}</style></head><body><div><p>Connecting to your desktop</p><p>This page tries again every few seconds.</p></div></body></html>"#;
+    let page = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="3"><meta name="viewport" content="width=device-width"><title>Connecting</title><style>html{color-scheme:dark light;background:#0f1012;color:#c9cbd1;font:15px/1.5 system-ui,sans-serif}body{display:grid;place-items:center;min-height:100vh;margin:0}p{margin:0}p+p{color:#7d818a;font-size:13px}</style></head><body><div><p>Almost there</p><p>This page goes on by itself.</p></div></body></html>"#;
     let mut resp = (StatusCode::BAD_GATEWAY, page).into_response();
     resp.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -810,11 +810,8 @@ fn authz_error_response(err: &AuthzError, headers: &HeaderMap) -> Response {
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.contains("text/html"));
 
-    if wants_html && let AuthzError::WorkspaceNotReady(ws, phase) = err {
-        let escaped_ws = escape_html(ws);
-        let html = format!(
-            "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"3\"><title>Starting {escaped_ws}</title></head><body style=\"font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;display:grid;place-items:center;min-height:100vh;margin:0\"><div style=\"text-align:center;max-width:440px;padding:2rem\"><h1>Workspace is starting</h1><p><code>{escaped_ws}</code> is currently <strong>{phase:?}</strong>. This page refreshes automatically.</p></div></body></html>"
-        );
+    if wants_html && let AuthzError::WorkspaceNotReady(..) = err {
+        let html = "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"3\"><title>Starting</title></head><body style=\"font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;display:grid;place-items:center;min-height:100vh;margin:0\"><div style=\"text-align:center;max-width:440px;padding:2rem\"><h1>Almost there</h1><p>It is starting. This page goes on by itself.</p></div></body></html>";
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
@@ -832,21 +829,6 @@ fn authz_error_response(err: &AuthzError, headers: &HeaderMap) -> Response {
         }
     };
     api.detail(err.to_string()).into_response()
-}
-
-fn escape_html(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#x27;"),
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 #[cfg(test)]

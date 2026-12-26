@@ -325,6 +325,17 @@ pub fn build_pod(
             value_from: None,
         },
     );
+    // Only what the template still offers: a removed choice must not reach the app.
+    if let Some(choice) = ws.spec.choice.as_ref().filter(|c| tpl.spec.offers(c)) {
+        upsert_env(
+            &mut env,
+            EnvVar {
+                name: "KETO_CHOICE".to_string(),
+                value: Some(choice.clone()),
+                value_from: None,
+            },
+        );
+    }
     upsert_env(
         &mut env,
         EnvVar {

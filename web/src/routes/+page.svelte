@@ -18,6 +18,7 @@
     registerHotkey,
     type MenuItem
   } from '@aelytud/kronos-ui';
+  import ChoiceList from '$lib/components/ChoiceList.svelte';
   import ShareModal from '$lib/components/ShareModal.svelte';
   import TemplateLogo, { kindIcon } from '$lib/components/TemplateLogo.svelte';
   import { ketoApi } from '$lib/api/keto.js';
@@ -36,12 +37,10 @@
     failText,
     formatByteSize,
     formatCpuCores,
-    formatStorageQuantity,
     idleLeft,
     parseBytes,
     parseCpuMillicores,
     phaseLabel,
-    resourcesText,
     sessionState,
     since,
     templateLogo,
@@ -220,6 +219,15 @@
     listEl?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
   });
 
+  /** What was picked before the start. Without a pick: what ran last, or the first one. */
+  let picked = $state<Record<string, string>>({});
+  function choiceOf(t: CatalogTemplateDto): string | undefined {
+    const ids = (t.spec.choices ?? []).map((c) => c.id);
+    return [picked[t.name], kept(t)?.spec.choice].find((id) => id && ids.includes(id)) ?? ids[0];
+  }
+  const choiceName = (ws: WorkspaceDto): string =>
+    templates.find((t) => t.name === ws.spec.templateRef)?.spec.choices?.find((c) => c.id === ws.spec.choice)?.name ?? '';
+
   // --- Actions ---------------------------------------------------------------------------------
   async function start(t: CatalogTemplateDto): Promise<void> {
     if (busy) return;
@@ -229,8 +237,8 @@
     busy = t.name;
     try {
       const ws = stopped
-        ? await ketoApi.startWorkspace(stopped.name)
-        : await ketoApi.launchWorkspace(t.name);
+        ? await ketoApi.startWorkspace(stopped.name, choiceOf(t))
+        : await ketoApi.launchWorkspace(t.name, choiceOf(t));
       await goto(workspaceHref(ws));
     } catch (err) {
       pushToast({
@@ -372,7 +380,7 @@
 
   function fileText(t: CatalogTemplateDto): string {
     return t.spec.persistence.mode === 'persistent'
-      ? `Kept between sessions, ${formatStorageQuantity(t.spec.persistence.size)}`
+      ? 'Kept for next time'
       : 'Thrown away when it stops';
   }
 
@@ -393,7 +401,7 @@
 <LauncherFrame name="Keto Workspace" principal={session.user} accountItems={accountMenu} groundHeight="68%">
   {#snippet ground()}<div class="kx-ground"><AsciiLayer variant="contours" strength={0.26} drift /></div>{/snippet}
   {#snippet actions()}
-    {#if usage.length > 1}<span class="kx-usage" title="What your open sessions use">{usage.slice(1).join(', ')}</span>{/if}
+    {#if showAdmin && usage.length > 1}<span class="kx-usage" title="What your open sessions use">{usage.slice(1).join(', ')}</span>{/if}
     {#if canCreateMachine}<Button variant="primary" icon="plus" href="/machines/new">New machine</Button>{/if}
     {#if showAdmin}<Button variant="ghost" icon="settings" href={adminHref}>Admin</Button>{/if}
   {/snippet}
@@ -453,9 +461,9 @@
                       title={r.t.spec.displayName}
                       icon={templateLogo({ name: r.t.name, displayName: r.t.spec.displayName, icon: r.t.spec.icon })}
                       fallbackIcon={kindIcon(r.t.spec.category, r.t.name)}
-                      meta={off ? 'no node for it is on' : r.t.availability.status === 'Busy' ? 'no room right now' : kept(r.t) ? 'your files are waiting' : r.t.spec.category}
+                      meta={off ? 'not available right now' : r.t.availability.status === 'Busy' ? 'no room right now' : kept(r.t) ? 'your files are waiting' : r.t.spec.category}
                       {off}
-                      action={busy === r.t.name ? 'Starting…' : off ? undefined : kept(r.t) ? 'Resume ↵' : 'Start ↵'}
+                      action={busy === r.t.name ? 'Starting…' : off ? undefined : kept(r.t) && !r.t.spec.choices?.length ? 'Resume ↵' : 'Start ↵'}
                       current={i === cursor}
                       tabindex={i === cursor ? 0 : -1}
                       onpointermove={() => { if (!listEl?.contains(document.activeElement)) cursor = i; }}
@@ -505,6 +513,7 @@
                       { label: 'You may', value: shareText(ws.shareRole) }
                     ]
                   : []),
+                ...(choiceName(ws) ? [{ label: 'Version', value: choiceName(ws) }] : []),
                 ...(st === 'running'
                   ? [
                       { label: 'Open for', value: since(ws.status.startedAt, now) || 'Just opened' },
@@ -512,8 +521,7 @@
                       { label: 'Connected', value: ws.status.activeConnections === 1 ? '1 person' : `${ws.status.activeConnections} people` }
                     ]
                   : []),
-                { label: 'Files', value: ws.spec.ephemeral ? 'Thrown away when it stops' : 'Kept' },
-                ...(ws.status.nodeName ? [{ label: 'Node', value: ws.status.nodeName, mono: true }] : [])
+                { label: 'Files', value: ws.spec.ephemeral ? 'Thrown away when it stops' : 'Kept' }
               ]}
             />
             <div class="kx-actions">
@@ -552,19 +560,20 @@
             <h2>{t.spec.displayName}</h2>
             {#if t.spec.description}<p class="kx-desc">{t.spec.description}</p>{/if}
             {#if t.availability.status !== 'Available'}
-              <p class="kx-bad">{t.availability.status === 'NodeOffline' ? 'No node that can run it is on right now.' : 'Every node that can run it is full. It waits until there is room.'}</p>
+              <p class="kx-bad">{t.availability.status === 'NodeOffline' ? 'It cannot be started right now. Try again later.' : 'Everything is in use right now. It starts as soon as there is room.'}</p>
             {/if}
-            <KeyValue
-              items={[
-                { label: 'Size', value: resourcesText(t) },
-                { label: 'Files', value: fileText(t) },
-                ...(t.spec.resources.gpu ? [{ label: 'Graphics', value: t.spec.resources.gpu.count === 1 ? '1 GPU' : `${t.spec.resources.gpu.count} GPUs` }] : []),
-                { label: 'Kind', value: t.spec.category },
-                { label: 'Image', value: t.spec.container.image.split('/').pop() ?? t.spec.container.image, mono: true }
-              ]}
-            />
+            {#if t.spec.choices?.length}
+              <ChoiceList choices={t.spec.choices} value={choiceOf(t) ?? ''} onpick={(id) => (picked[t.name] = id)} />
+            {:else}
+              <KeyValue
+                items={[
+                  { label: 'Files', value: fileText(t) },
+                  { label: 'Kind', value: t.spec.category }
+                ]}
+              />
+            {/if}
             <div class="kx-actions">
-              <Button variant="primary" size="sm" loading={busy === t.name} disabled={!canLaunch || atLimit || t.availability.status === 'NodeOffline'} onclick={() => void start(t)}>{saved ? 'Resume' : 'Start'}</Button>
+              <Button variant="primary" size="sm" loading={busy === t.name} disabled={!canLaunch || atLimit || t.availability.status === 'NodeOffline'} onclick={() => void start(t)}>{saved && !t.spec.choices?.length ? 'Resume' : 'Start'}</Button>
             </div>
             {#if saved}
               <div class="kx-links">

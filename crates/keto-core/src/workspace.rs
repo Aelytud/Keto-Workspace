@@ -69,6 +69,9 @@ pub struct WorkspaceSpec {
     /// Monotonic token updated when a user extends an expiring session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extend_nonce: Option<String>,
+    /// What the person picked from the template's `choices` for this start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<String>,
 }
 
 /// Owner identity for a workspace instance.

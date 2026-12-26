@@ -120,6 +120,7 @@ async fn spawn_proxy(
                 allowed_users: vec!["bob".to_string()],
             }],
             extend_nonce: None,
+            choice: None,
         },
         status: Some(WorkspaceStatus {
             phase: WorkspacePhase::Ready,

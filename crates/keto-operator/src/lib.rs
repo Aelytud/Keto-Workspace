@@ -114,6 +114,7 @@ mod tests {
                 network_policy_ref: Some("internet-only".to_string()),
                 pod_annotations: BTreeMap::new(),
                 volumes: vec![],
+                choices: vec![],
             },
         }
     }
@@ -140,6 +141,7 @@ mod tests {
                 },
                 shares: vec![],
                 extend_nonce: None,
+                choice: None,
             },
             status: None,
         }
@@ -288,6 +290,37 @@ mod tests {
         assert_eq!(mounts[2].name, volumes[2].name);
         assert_eq!(mounts[2].mount_path, "/games");
         assert_eq!(mounts[2].read_only, Some(true));
+    }
+
+    #[test]
+    fn only_an_offered_choice_reaches_the_app() {
+        let mut tpl = sample_template(true, false);
+        let mut ws = sample_workspace(false);
+        ws.spec.choice = Some("edain".to_string());
+        let choice = |ws: &Workspace, tpl: &WorkspaceTemplate| {
+            build_pod(
+                ws,
+                tpl,
+                "s",
+                "keto-system",
+                "keto-workspaces",
+                &WebRtcConfig::default(),
+                StreamRoutingMode::Path,
+            )
+            .spec
+            .unwrap()
+            .containers[0]
+                .env
+                .as_ref()
+                .unwrap()
+                .iter()
+                .find(|e| e.name == "KETO_CHOICE")
+                .and_then(|e| e.value.clone())
+        };
+        assert_eq!(choice(&ws, &tpl), None);
+        tpl.spec.choices =
+            vec![serde_json::from_str(r#"{"id": "edain", "name": "Edain"}"#).unwrap()];
+        assert_eq!(choice(&ws, &tpl).as_deref(), Some("edain"));
     }
 
     #[test]

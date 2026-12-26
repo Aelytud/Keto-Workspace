@@ -17,7 +17,7 @@
   <div class="card">
     <strong>Connecting again{#if long}<span class="u-mono waited">{waited} s</span>{/if}</strong>
     <div class="bar" aria-hidden="true"></div>
-    <p>{long ? 'Your session still runs, only the way to it is broken. Mostly the network is the reason.' : 'Your session still runs, nothing is lost.'}</p>
+    <p>{long ? 'Everything in it is still there. Check your internet connection.' : 'Everything in it is still there.'}</p>
     {#if long}
       <div class="actions">
         <Button size="sm" variant="ghost" onclick={onleave}>Back to the start page</Button>

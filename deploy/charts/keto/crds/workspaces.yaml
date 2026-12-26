@@ -46,6 +46,10 @@ spec:
           spec:
             description: Concrete workspace instance owned by a user (`Workspace` CRD).
             properties:
+              choice:
+                description: What the person picked from the template's `choices` for this start.
+                nullable: true
+                type: string
               desiredState:
                 default: Running
                 description: Desired execution state of a workspace.

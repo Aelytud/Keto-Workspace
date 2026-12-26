@@ -58,6 +58,28 @@ spec:
               category:
                 default: General
                 type: string
+              choices:
+                description: What people pick from before the start, e.g. the version of a game; the app reads it from `KETO_CHOICE`.
+                items:
+                  description: One entry of the choice before the start.
+                  properties:
+                    description:
+                      nullable: true
+                      type: string
+                    group:
+                      description: Entries with the same group stand together below its name.
+                      nullable: true
+                      type: string
+                    id:
+                      description: Handed to the app as `KETO_CHOICE`.
+                      type: string
+                    name:
+                      type: string
+                  required:
+                  - id
+                  - name
+                  type: object
+                type: array
               container:
                 description: Container configuration for a workspace Pod.
                 properties:

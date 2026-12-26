@@ -14,12 +14,14 @@ import socket
 import struct
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 HOME = Path(os.environ.get("HOME", "/config"))
 GAMES = Path(os.environ.get("GAMES_DIR", "/games/bfme"))
-DXVK = Path("/opt/dxvk/x32/d3d9.dll")
+# DXVK, and in front of it the guard of d3d9.c against a crash of the games
+DLLS = {"dxvk_d3d9.dll": Path("/opt/dxvk/x32/d3d9.dll"), "d3d9.dll": Path("/opt/keto-bfme/d3d9.dll")}
 PREFIX = HOME / "wine"
 LICENSES = HOME / "license"
 RUN = HOME / "games"
@@ -67,6 +69,7 @@ class Variant:
     base: str = "base-bfme2-1.06"                # folder of the BFME 2 that RotWK loads its files from
     copy: bool = False       # real files instead of links
     description: str = ""
+    image: str = ""          # picture for the menu, a file on the share; without it the splash screen of the game
 
 
 def share_path(relative):
@@ -133,6 +136,14 @@ def unavailable(variant):
 def active():
     """Id of the variant played last."""
     return ACTIVE.read_text(encoding="utf-8").strip() if ACTIVE.is_file() else ""
+
+
+def picture(variant):
+    """Picture of the variant for the menu, or None."""
+    if variant.image:
+        path = share_path(variant.image)
+        return path if path.is_file() else None
+    return find(share_path(variant.source), "englishsplash.jpg")
 
 
 def link(target, source, copy=False):
@@ -213,11 +224,13 @@ def wine_env():
     # Without DISPLAY Wine draws on Wayland directly: the X server of the session has no DRI3, DXVK cannot show there
     env = {k: v for k, v in os.environ.items() if k != "DISPLAY"}
     return {**env, "WINEPREFIX": str(PREFIX), "WINEDEBUG": env.get("WINEDEBUG", "-all"),
-            "WINEDLLOVERRIDES": "hnetcfg,mscoree,mshtml=;winemenubuilder.exe=;d3d9=n,b"}
+            "WINEDLLOVERRIDES": "hnetcfg,mscoree,mshtml=;winemenubuilder.exe=;d3d9,dxvk_d3d9=n,b"}
 
 
 def wine(*args, **kwargs):
-    return subprocess.run(["wine", *args], env=wine_env(), check=True, **kwargs)
+    """Runs a tool of Wine without a screen: its windows ("configuration is being updated") are not for players."""
+    env = {k: v for k, v in wine_env().items() if k not in ("WAYLAND_DISPLAY", "XDG_RUNTIME_DIR")}
+    return subprocess.run(["wine", *args], env=env, check=True, **kwargs)
 
 
 def prepare_prefix():
@@ -225,7 +238,8 @@ def prepare_prefix():
         PREFIX.mkdir(parents=True, exist_ok=True)
         wine("wineboot", "--init")
         subprocess.run(["wineserver", "--wait"], env=wine_env(), check=True)
-    shutil.copyfile(DXVK, PREFIX / "drive_c/windows/syswow64/d3d9.dll")
+    for name, file in DLLS.items():
+        shutil.copyfile(file, PREFIX / "drive_c/windows/syswow64" / name)
 
 
 def windows_path(path):
@@ -292,10 +306,26 @@ def prepare(variant, screen=None):
 
 
 def launch(variant, folder):
-    """Runs the game until the last of its processes ends: the launcher hands over to a second one."""
-    code = subprocess.run(["wine", variant.exe, *variant.args], cwd=folder, env=wine_env(), check=False).returncode
-    subprocess.run(["wineserver", "--wait"], env=wine_env(), check=False)
-    return code
+    """Runs the game until the last of its processes ends: the launcher hands over to a second one.
+
+    Returns whether it ended by itself. A crashed game writes DUMP-*.dmp and then waits in a window full of
+    registers for a click; nobody needs to see that, so it is closed here.
+    """
+    for old in folder.glob("DUMP*.dmp"):
+        old.unlink()
+    game = subprocess.Popen(["wine", variant.exe, *variant.args], cwd=folder, env=wine_env())
+    rest = None
+    while True:
+        if any(folder.glob("DUMP*.dmp")):
+            print(f"{variant.id}: the game crashed, see {folder}/DUMP*.dmp", file=sys.stderr, flush=True)
+            subprocess.run(["wineserver", "--kill"], env=wine_env(), check=False)
+            game.wait()
+            return False
+        if rest is None and game.poll() is not None:
+            rest = subprocess.Popen(["wineserver", "--wait"], env=wine_env())
+        if rest is not None and rest.poll() is not None:
+            return True
+        time.sleep(0.5)
 
 
 def check(folder):
