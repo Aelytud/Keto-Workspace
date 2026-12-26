@@ -409,7 +409,6 @@
       <div class="title">
         <strong>{name}</strong>
         <div class="status">
-          <span class="dot"></span>
           {viewer ? `Shared by ${workspace.spec.owner.username}, you may ${shareText(workspace.shareRole!).toLowerCase()}` : runningFor ? `Running for ${runningFor}` : 'Running'}
         </div>
       </div>

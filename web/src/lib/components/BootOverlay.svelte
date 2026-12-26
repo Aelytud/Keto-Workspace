@@ -38,7 +38,7 @@
 
   // For the person who waits: what happens for them, not how the system does it.
   const STAGES: Array<{ phases: WorkspacePhase[]; label: string; hint: string }> = [
-    { phases: ['Pending', 'PullingImage'], label: 'Getting ready', hint: 'The very first time takes a little longer' },
+    { phases: ['Pending', 'PullingImage'], label: 'Getting ready', hint: 'Loading, the first time takes a little longer' },
     { phases: ['Starting'], label: 'Starting up', hint: 'Almost there' },
     { phases: ['Ready'], label: 'Connecting', hint: 'The picture appears in a moment' }
   ];
