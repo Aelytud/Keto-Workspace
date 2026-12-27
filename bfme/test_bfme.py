@@ -1,4 +1,5 @@
 """python3 -m unittest discover bfme"""
+import os
 import json
 import tempfile
 import unittest
@@ -39,6 +40,15 @@ class Launcher(unittest.TestCase):
         bfme.count(variant, played_seconds=15)
         bfme.count(variant, played_seconds=15, crashes=1)
         self.assertEqual(bfme.record(), {"v": {"starts": 1, "crashes": 1, "played_seconds": 30}})
+
+    def test_drawing_ignores_the_last_game(self):
+        frames = bfme.PREFIX.parent / "frames"
+        with mock.patch.object(bfme, "FRAMES", frames):
+            self.assertFalse(bfme.drawing(0))
+            frames.write_text("1 16.0")
+            os.utime(frames, (100, 100))
+            self.assertTrue(bfme.drawing(99))
+            self.assertFalse(bfme.drawing(101))
 
     def test_statistics_of_the_games_become_numbers(self):
         folder = bfme.user_dir(bfme.GAMES_KNOWN["rotwk"])

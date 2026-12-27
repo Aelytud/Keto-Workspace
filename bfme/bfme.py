@@ -341,6 +341,14 @@ def user_dir(game):
     return PREFIX / "drive_c/users" / os.environ.get("USER", "abc") / "AppData/Roaming" / game.user_dir
 
 
+def drawing(since):
+    """Whether a game has shown a picture after that time."""
+    try:
+        return FRAMES.stat().st_mtime > since
+    except OSError:
+        return False
+
+
 def record():
     try:
         return json.loads(RECORD.read_text(encoding="utf-8"))

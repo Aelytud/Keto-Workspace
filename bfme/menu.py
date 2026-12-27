@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import gi
@@ -231,7 +232,16 @@ class Menu(Gtk.Window):
         bar = Gtk.ProgressBar(margin_top=24, pulse_step=0.02)
         page.pack_start(bar, False, False, 0)
         self.swap(page)
-        self.pulse = GLib.timeout_add(30, lambda: bar.pulse() or True)
+        begun = time.time()
+
+        def beat():
+            if bfme.drawing(begun):          # behind the game it would keep a third of a processor core busy
+                self.pulse = 0
+                bar.set_fraction(1)          # pulsing goes on by itself until the bar has a length
+                return False
+            bar.pulse()
+            return True
+        self.pulse = GLib.timeout_add(30, beat)
         settled = bfme.Settled()
 
         def go():
