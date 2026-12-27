@@ -148,6 +148,10 @@ fn meta_auth_token_paths() -> Value {
 
 fn user_workspace_paths() -> Value {
     json!({
+        "/api/v1/preferences": {
+            "get": { "tags": ["Preferences"], "operationId": "getPreferences", "summary": "What the signed-in person chose for themselves", "responses": { "200": { "description": "Preferences" } } },
+            "put": { "tags": ["Preferences"], "operationId": "putPreferences", "summary": "Save them", "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "hideControls": { "type": "boolean", "default": false } } } } } }, "responses": { "200": { "description": "Preferences" } } }
+        },
         "/api/v1/quota": {
             "get": { "tags": ["Quota"], "operationId": "getQuota", "summary": "Get effective user quota and current usage", "x-required-permissions": ["workspaces.read", "quotas.read"], "responses": { "200": { "description": "Quota summary" } } }
         },

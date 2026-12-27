@@ -31,6 +31,26 @@ class Launcher(unittest.TestCase):
                              {"Game.exe": "old", "Data/a.big": "a", "GAME2.DAT": "foreign"})
             self.assertEqual((target / "Game.exe").is_symlink(), not copy)
 
+    def test_the_start_waits_for_the_size_of_the_browser(self):
+        now = [0]
+        settled = bfme.Settled(lambda: now[0])
+        small, large = (1920, 1080), (1920, 1200)
+        steps = [(0, small, False, False), (90, large, False, False), (91, small, True, False), (92, large, True, False),
+                 (95, large, True, False), (96, large, True, True)]
+        for at, size, watched, ready in steps:
+            now[0] = at
+            self.assertEqual(settled.look(size, watched), ready, at)
+        settled = bfme.Settled(lambda: now[0])
+        for at, watched, ready in [(0, True, False), (11, True, False), (12, True, True), (13, False, False), (14, True, False)]:
+            now[0] = at
+            self.assertEqual(settled.look(small, watched), ready, at)
+
+    def test_only_a_standing_connection_counts_as_watching(self):
+        table = bfme.PREFIX.parent / "tcp"
+        for state, port, expected in [("0A", "0BB8", False), ("01", "0BB9", False), ("01", "0BB8", True)]:
+            table.write_text(f"  sl  local rem st\n   0: 0100007F:{port} 0100007F:D431 {state} 00000000:0\n")
+            self.assertEqual(bfme.watched([table, "/missing"]), expected)
+
     def test_link_keeps_an_unchanged_folder_and_rebuilds_a_changed_one(self):
         target = bfme.RUN / "x"
         bfme.link(target, "base")

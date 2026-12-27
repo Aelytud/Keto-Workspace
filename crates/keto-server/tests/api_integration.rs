@@ -16,7 +16,7 @@ use keto_core::{
     rbac::DEFAULT_ACCESS_PERMISSIONS,
 };
 use keto_server::{
-    ControlPlaneStore, InMemoryApiTokenStore, InMemoryControlPlaneStore,
+    ControlPlaneStore, InMemoryApiTokenStore, InMemoryControlPlaneStore, InMemoryPreferencesStore,
     InMemoryTemplateAccessStore, KetoTokenVerifier, ServerState,
 };
 use kronos_auth::{Auth, hash_api_token};
@@ -131,6 +131,7 @@ async fn setup_app_with_tokens() -> (
         rbac,
         Arc::new(token_store.clone()),
         Arc::new(InMemoryTemplateAccessStore::new()),
+        Arc::new(InMemoryPreferencesStore::default()),
     );
 
     // The production stack: Kronos middleware + auth + Keto routes.
@@ -1230,4 +1231,32 @@ async fn similar_usernames_do_not_share_a_volume() {
         .map(|w| w.spec.pvc_name.unwrap())
         .collect();
     assert_eq!(volumes.len(), 2, "{volumes:?}");
+}
+
+#[tokio::test]
+async fn preferences_belong_to_one_person() {
+    let (app, _store) = setup_app().await;
+    let path = "/api/v1/preferences";
+    let call = |user: &'static str, method: &'static str, body| {
+        let request = req_as(user, "workspace-users", method, path, body);
+        app.clone().oneshot(request)
+    };
+    let hidden = serde_json::json!({ "hideControls": true });
+    let shown = serde_json::json!({ "hideControls": false });
+
+    let first = call("alice", "GET", None).await.unwrap();
+    assert_eq!(read_json(first).await, shown);
+    let saved = call("alice", "PUT", Some(hidden.clone())).await.unwrap();
+    assert_eq!(saved.status(), StatusCode::OK);
+    let own = call("alice", "GET", None).await.unwrap();
+    assert_eq!(read_json(own).await, hidden);
+    let other = call("bob", "GET", None).await.unwrap();
+    assert_eq!(read_json(other).await, shown);
+
+    let mut nobody = Request::builder().uri(path).body(Body::empty()).unwrap();
+    nobody
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5555))));
+    let refused = app.clone().oneshot(nobody).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
 }

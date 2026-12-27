@@ -159,6 +159,9 @@ r.get('/api/v1/auth/me', ({ modes }) =>
       ? devUser({ username: 'sam', displayName: 'Sam', groups: ['grp-keto-friends'], roles: [], permissions: [] })
       : devUser());
 authRoutes(r);
+let preferences = { hideControls: false };
+r.get('/api/v1/preferences', () => preferences);
+r.put('/api/v1/preferences', ({ body }) => (preferences = { ...preferences, ...body }));
 r.get('/api/v1/quota', ({ modes }) => ({
   quota: {
     effective: { policyNames: ['default'], scopeType: 'Default', limits: { maxConcurrentWorkspaces: 4, maxPersistentWorkspaces: 3, maxTotalCpu: '12', maxTotalMemory: '24Gi', maxTotalGpu: 1 } },

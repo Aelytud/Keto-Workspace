@@ -1,5 +1,6 @@
 pub mod capacity;
 pub mod openapi;
+pub mod preferences;
 pub mod quota;
 pub mod rbac_store;
 pub mod routes;
@@ -11,6 +12,9 @@ pub mod token_store;
 pub use capacity::{
     ClusterCapacity, GpuSummary, NodeCapacity, TemplateAvailability, TemplateAvailabilityStatus,
     compute_cluster_capacity, compute_template_availability,
+};
+pub use preferences::{
+    InMemoryPreferencesStore, KubePreferencesStore, Preferences, PreferencesStore,
 };
 pub use quota::{
     QuotaError, QuotaSummary, QuotaUsage, ResolvedQuota, check_launch_quota, evaluate_quota_usage,

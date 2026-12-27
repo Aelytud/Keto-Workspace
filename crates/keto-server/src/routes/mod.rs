@@ -16,6 +16,7 @@ use kronos_http::ApiError;
 use tracing::warn;
 use uuid::Uuid;
 
+use crate::preferences::PreferencesStore;
 use crate::quota::QuotaError;
 use crate::selkies::SelkiesTokenClient;
 use crate::store::{ControlPlaneStore, StoreError};
@@ -39,6 +40,7 @@ pub struct ServerState {
     pub rbac: kronos_rbac::RbacService,
     pub tokens: Arc<dyn ApiTokenStore>,
     pub template_access: Arc<dyn TemplateAccessStore>,
+    pub preferences: Arc<dyn PreferencesStore>,
     pub owner_tokens: Arc<DashMap<String, OwnerTokenEntry>>,
     pub user_launch_locks: Arc<DashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -53,6 +55,7 @@ impl ServerState {
         rbac: kronos_rbac::RbacService,
         tokens: Arc<dyn ApiTokenStore>,
         template_access: Arc<dyn TemplateAccessStore>,
+        preferences: Arc<dyn PreferencesStore>,
     ) -> Self {
         Self {
             config,
@@ -61,6 +64,7 @@ impl ServerState {
             rbac,
             tokens,
             template_access,
+            preferences,
             owner_tokens: Arc::new(DashMap::new()),
             user_launch_locks: Arc::new(DashMap::new()),
         }
@@ -100,6 +104,10 @@ pub fn router(state: ServerState) -> Router {
         )
         .route("/tokens/{id}", delete(tokens::revoke_token))
         .route("/quota", get(user::get_quota))
+        .route(
+            "/preferences",
+            get(user::get_preferences).put(user::put_preferences),
+        )
         .route("/templates", get(user::list_templates))
         .route("/templates/{name}", get(user::get_template))
         .route(

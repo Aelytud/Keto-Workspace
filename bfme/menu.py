@@ -116,7 +116,7 @@ class Menu(Gtk.Window):
         # Picked on Keto's page already: go straight there, the menu comes after the game
         chosen = next((v for v in self.variants() if v.id == os.environ.get("KETO_CHOICE")), None)
         if chosen and not bfme.unavailable(chosen):
-            GLib.timeout_add(600, lambda: self.start(chosen))      # the window needs its full size first
+            GLib.timeout_add(600, lambda: self.start(chosen, wait=True))
         else:
             self.choose()
 
@@ -221,8 +221,7 @@ class Menu(Gtk.Window):
         return True
 
     # --- Playing ---
-    def start(self, variant):
-        size, scale = self.get_allocation(), self.get_scale_factor()
+    def start(self, variant, wait=False):
         self.cards = []
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
         page.pack_start(Cover(variant, 480, 300, bottom=True), False, False, 0)
@@ -232,9 +231,20 @@ class Menu(Gtk.Window):
         page.pack_start(bar, False, False, 0)
         self.swap(page)
         self.pulse = GLib.timeout_add(30, lambda: bar.pulse() or True)
-        # The page stays: the game opens on top of it, so the screen is never empty
-        threading.Thread(target=self.play, args=(variant, (size.width * scale, size.height * scale)),
-                         daemon=True).start()
+        settled = bfme.Settled()
+
+        def go():
+            if wait and not settled.look(self.screen(), bfme.watched()):
+                return True
+            # The page stays: the game opens on top of it, so the screen is never empty
+            threading.Thread(target=self.play, args=(variant, self.screen()), daemon=True).start()
+            return False
+        if go():
+            GLib.timeout_add(250, go)
+
+    def screen(self):
+        size, scale = self.get_allocation(), self.get_scale_factor()
+        return size.width * scale, size.height * scale
 
     def play(self, variant, screen):
         notice = ""

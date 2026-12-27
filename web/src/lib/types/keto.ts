@@ -39,6 +39,12 @@ export interface GpuSpec {
   count: number;
 }
 
+/** What a person chose for themselves, on every device. */
+export interface Preferences {
+  /** The button of a session stays away until the pointer is at the edge. */
+  hideControls: boolean;
+}
+
 export interface TemplateChoice {
   id: string;
   name: string;

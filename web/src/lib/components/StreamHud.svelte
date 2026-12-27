@@ -6,11 +6,12 @@
    * postMessage: clipboard, upload, resolution, scaling, sound and microphone, and live fps.
    * On another origin only the session actions are offered.
    */
-  import { Button, ConfirmDialog, Icon, Segmented, Slider, Switch } from '@aelytud/kronos-ui';
+  import { Button, ConfirmDialog, Icon, Segmented, Slider, Switch, errorMessage, pushToast } from '@aelytud/kronos-ui';
   import { tick } from 'svelte';
   import { fly, fade } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import TemplateLogo from './TemplateLogo.svelte';
+  import { ketoApi } from '$lib/api/keto.js';
   import { shareText, since } from '$lib/workspace.js';
   import type { WorkspaceDto } from '../types/keto.js';
 
@@ -87,6 +88,32 @@
   type Prefs = { res: string; scales?: Record<string, number>; sound: boolean; volume: number; mic: boolean };
   const key = $derived(`keto.stream.${workspace.name}`);
   const startRes = () => (window.innerWidth * window.devicePixelRatio <= 2560 ? 'fit' : '1080');
+  const even = (n: number): number => Math.round(n / 2) * 2;
+  /**
+   * A game picks its size once, when it starts, and never follows the window: its screen is as large as
+   * the one of the person and stays so while the session runs. In a window the browser shows it smaller.
+   */
+  const isGame = $derived(workspace.template?.category.toLowerCase() === 'gaming');
+  const gameSize = $derived.by((): [number, number] | null => {
+    if (!isGame) return null;
+    const run = workspace.status.startedAt ?? '';
+    const slot = `keto.game-size.${workspace.name}`;
+    try {
+      const saved = JSON.parse(localStorage.getItem(slot) ?? 'null') as { run: string; size: [number, number] } | null;
+      if (saved?.run === run) return saved.size;
+    } catch {
+      /* ignore broken entries */
+    }
+    const width = window.screen.width * window.devicePixelRatio;
+    const height = window.screen.height * window.devicePixelRatio;
+    const size: [number, number] = width <= 2560 ? [even(width), even(height)] : sizeOf('1080')!;
+    try {
+      localStorage.setItem(slot, JSON.stringify({ run, size }));
+    } catch {
+      /* private mode */
+    }
+    return size;
+  });
   const defaults: Prefs = { res: 'fit', sound: true, volume: 100, mic: false };
   let prefs = $state<Prefs>({ ...defaults });
   $effect(() => {
@@ -119,9 +146,10 @@
     if (!base) return null;
     const [w, h] = base;
     const shape = window.screen.width / window.screen.height || w / h;
-    const even = (n: number) => Math.min(4080, Math.round(n / 2) * 2); // encoders want even sides, Selkies stops at 4080
-    return shape < w / h ? [w, even(w / shape)] : [even(h * shape), h];
+    const side = (n: number) => Math.min(4080, even(n)); // encoders want even sides, Selkies stops at 4080
+    return shape < w / h ? [w, side(w / shape)] : [side(h * shape), h];
   }
+  const target = (v: string): [number, number] | null => gameSize ?? sizeOf(v);
   let streamed = $state<[number, number] | null>(null);
   /**
    * A fixed resolution is streamed at that size and stretched over the whole window by the
@@ -132,7 +160,7 @@
   let settle: number | undefined;
   const automatic = $derived(Math.min(300, Math.max(100,
     Math.round(((RES[prefs.res]?.size[1] ?? nativeHeight) / 1080) * 4) * 25)));
-  const scale = $derived(prefs.scales?.[prefs.res] ?? automatic);
+  const scale = $derived(isGame ? 100 : (prefs.scales?.[prefs.res] ?? automatic));
 
   function applyScale(pct: number): void {
     if (!viewer) send({ type: 'settings', settings: { scaling_dpi: Math.round(96 * pct / 100) } });
@@ -140,7 +168,7 @@
   function setRes(v: string): void {
     if (viewer) return;
     save({ res: v });
-    const r = sizeOf(v);
+    const r = target(v);
     streamed = r;
     if (r) {
       send({ type: 'setScaleLocally', value: true });
@@ -163,7 +191,7 @@
       el.id = 'keto-stream-style';
       doc.head.appendChild(el);
     }
-    const r = sizeOf(prefs.res);
+    const r = target(prefs.res);
     const px = (frame?.clientWidth ?? 0) * window.devicePixelRatio;
     const factor = r && px ? px / r[0] : 0;
     const exact = factor >= 2 && Math.abs(factor - Math.round(factor)) < 0.01;
@@ -334,24 +362,88 @@
     };
   });
 
+  // Hidden, the button comes back while the pointer is at the edge next to it. The stream gets every
+  // movement all the same: Keto only listens, nothing lies over the picture.
+  let hidden = $state(false);
+  let savingHidden = $state(false);
+  let near = $state(false);
+  $effect(() => {
+    void ketoApi.getPreferences().then((p) => (hidden = p.hideControls)).catch(() => {});
+  });
+  async function setHidden(on: boolean): Promise<void> {
+    const before = hidden;
+    hidden = on;
+    savingHidden = true;
+    try {
+      await ketoApi.savePreferences({ hideControls: on });
+    } catch (err) {
+      hidden = before;
+      pushToast({ title: 'Could not save this', description: errorMessage(err), tone: 'danger' });
+    } finally {
+      savingHidden = false;
+    }
+  }
+  $effect(() => {
+    const f = frame;
+    if (!hidden || !direct || !f) return;
+    let win: Window | null = null;
+    const look = (e: PointerEvent) => {
+      const middle = f.clientHeight / 2;
+      near = e.clientX <= (near ? 48 : 12) && Math.abs(e.clientY - middle) <= 110;
+    };
+    const events = ['pointermove', 'pointerdown'] as const;
+    const stop = () => {
+      try {
+        for (const type of events) win?.removeEventListener(type, look, true);
+      } catch {
+        /* frame navigated away */
+      }
+    };
+    const listen = () => {
+      stop();
+      win = f.contentWindow;
+      for (const type of events) win?.addEventListener(type, look, { capture: true, passive: true });
+    };
+    f.addEventListener('load', listen);
+    listen();
+    return () => {
+      f.removeEventListener('load', listen);
+      stop();
+      near = false;
+    };
+  });
+  const away = $derived(hidden && direct && !near);
+
   let handle = $state<HTMLButtonElement>();
   let closeButton = $state<HTMLButtonElement>();
   let fullscreen = $state(false);
-  let homeOpen = $state(false);
-  let clipboardOpen = $state(false);
+  /** What is used while playing or working is on the first page, the rest one step further. */
+  let view = $state<'main' | 'picture' | 'files'>('main');
+  let backButton = $state<HTMLButtonElement>();
+  const pictureText = $derived(isGame ? '' : prefs.res === 'fit' ? 'Native' : (RES[prefs.res]?.label ?? ''));
+  async function show(next: typeof view): Promise<void> {
+    view = next;
+    await tick();
+    (next === 'main' ? closeButton : backButton)?.focus({ preventScroll: true });
+  }
 
   async function togglePanel(next: boolean) {
     open = next;
+    view = 'main';
     if (next) fullscreen = Boolean(document.fullscreenElement);
     await tick();
-    (next ? closeButton : handle)?.focus({ preventScroll: true });
+    near = false;
+    // Without a button to go back to, the keyboard belongs to the app again.
+    if (!next && hidden && direct) frame?.focus();
+    else (next ? closeButton : handle)?.focus({ preventScroll: true });
   }
 
   function panelKeys(event: KeyboardEvent) {
     if (confirmResetOpen || confirmStopOpen) return;
     if (event.key === 'Escape') {
       event.preventDefault();
-      void togglePanel(false);
+      if (view === 'main') void togglePanel(false);
+      else void show('main');
     }
     if (event.key !== 'Tab') return;
     const controls = (event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(
@@ -378,7 +470,7 @@
 {#if poor && direct && !showIdleWarning && !open}
   <div class="hud-conn" role="status" transition:fly={{ y: -12, duration: 200 }}>
     <span>Weak connection{#if connFacts.length}<span class="hud-conn-facts"> {connFacts.join(', ')}</span>{/if}</span>
-    {#if !viewer && prefs.res !== '1080' && prefs.res !== '720'}
+    {#if !viewer && !isGame && prefs.res !== '1080' && prefs.res !== '720'}
       <button type="button" class="hud-link" onclick={() => setRes('1080')}>Use Full HD</button>
     {/if}
   </div>
@@ -394,8 +486,8 @@
 <svelte:document onfullscreenchange={() => (fullscreen = Boolean(document.fullscreenElement))} />
 
 {#if !open}
-  <button bind:this={handle} type="button" class="handle" aria-keyshortcuts="C" aria-label="Open the {name} panel"
-    title="Session controls" onclick={() => togglePanel(true)}>
+  <button bind:this={handle} type="button" class={['handle', { 'is-away': away }]} aria-keyshortcuts="C" aria-label="Open the {name} panel"
+    title="Session controls" onpointerleave={() => (near = false)} onclick={() => togglePanel(true)}>
     <Icon name="sliders" size={16} />
   </button>
 {:else}
@@ -405,38 +497,69 @@
   <div class="panel" role="dialog" aria-modal="true" aria-label="{name} panel" tabindex="-1"
     onkeydown={panelKeys} transition:fly={{ x: -12, duration: 150, easing: cubicOut }}>
     <header>
-      <TemplateLogo template={workspace.template} size={19} box={34} radius={8} />
-      <div class="title">
-        <strong>{name}</strong>
-        <div class="status">
-          {viewer ? `Shared by ${workspace.spec.owner.username}, you may ${shareText(workspace.shareRole!).toLowerCase()}` : runningFor ? `Running for ${runningFor}` : 'Running'}
+      {#if view === 'main'}
+        <TemplateLogo template={workspace.template} size={19} box={34} radius={8} />
+        <div class="title">
+          <strong>{name}</strong>
+          <div class="status">
+            {viewer ? `Shared by ${workspace.spec.owner.username}, you may ${shareText(workspace.shareRole!).toLowerCase()}` : runningFor ? `Running for ${runningFor}` : 'Running'}
+          </div>
         </div>
-      </div>
+      {:else}
+        <button bind:this={backButton} type="button" class="close" aria-label="Back" onclick={() => void show('main')}><Icon name="chevron-left" size={17} /></button>
+        <div class="title"><strong>{view === 'picture' ? 'Picture' : 'Clipboard and files'}</strong></div>
+      {/if}
       <button bind:this={closeButton} type="button" class="close" aria-label="Close session controls"
         onclick={() => togglePanel(false)}><Icon name="x" size={17} /></button>
     </header>
 
     <div class="body">
-      {#if direct}
+      {#if view === 'main'}
+        <div class="commands">
+          <Button block variant="primary" icon="monitor" aria-keyshortcuts="F" onclick={() => { open = false; ontogglefullscreen(); }}>{fullscreen ? 'Exit fullscreen' : 'Fullscreen'}</Button>
+        </div>
+        {#if direct}
+          <section aria-label="Sound">
+            <Switch label="Sound" checked={stats.audio ?? prefs.sound} onchange={setSound} />
+            {#if stats.audio ?? prefs.sound}
+              <Slider label="Volume" min={0} max={100} step={5} value={prefs.volume} unit="%" onchange={setVolume} />
+            {/if}
+            {#if !viewer}
+              <Switch label="Microphone" checked={stats.mic ?? prefs.mic} onchange={setMic} />
+            {/if}
+          </section>
+        {/if}
+        <div class="rows">
+          {#if direct}
+            <button type="button" class="row" onclick={() => void show('picture')}>
+              <Icon name="eye" size={16} />Picture
+              <span class="end">{pictureText}<Icon name="chevron-right" size={14} /></span>
+            </button>
+            <button type="button" class="row" onclick={() => void show('files')}>
+              <Icon name="copy" size={16} />Clipboard and files
+              <span class="end">{#if clipFromRemote}<span class="dot"></span>{/if}<Icon name="chevron-right" size={14} /></span>
+            </button>
+          {/if}
+          {#if !viewer}
+            <button type="button" class="row" onclick={() => { open = false; onopenshare(); }}><Icon name="share" size={16} />Share</button>
+          {/if}
+          {#if workspace.template?.multiMonitor}
+            <button type="button" class="row" onclick={onopensecondarydisplay}><Icon name="window" size={16} />Second display</button>
+          {/if}
+        </div>
+        {#if direct}
+          <section aria-label="This menu">
+            <Switch label="Hide the menu button" description="Move the pointer to the left edge to get it back" checked={hidden} disabled={savingHidden} onchange={(on) => void setHidden(on)} />
+          </section>
+        {/if}
+      {:else if view === 'picture'}
         <!-- Always there, also before the first numbers: nothing below may move. -->
         <dl class="facts">
           {#each liveFacts as f (f.unit)}<div><dt>{f.label}</dt><dd>{f.value}<span>{f.unit}</span></dd></div>{/each}
         </dl>
-      {/if}
-      <div class="commands">
-        <button aria-keyshortcuts="F" type="button" onclick={() => { open = false; ontogglefullscreen(); }}>
-          <Icon name="monitor" size={16} />{fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-        </button>
-        {#if workspace.template?.multiMonitor}
-          <button type="button" onclick={onopensecondarydisplay}><Icon name="window" size={16} />Display 2</button>
-        {/if}
-        {#if !viewer}
-          <button type="button" onclick={() => { open = false; onopenshare(); }}><Icon name="share" size={16} />Share</button>
-        {/if}
-      </div>
-
-      {#if direct}
-        {#if !viewer}
+        {#if isGame && streamed}
+          <section><p class="size">{streamed[0]} × {streamed[1]}, the size of your screen. It stays so while the game runs.</p></section>
+        {:else if !viewer}
           <section>
             <h3>Resolution</h3>
             <Segmented block value={prefs.res} items={[
@@ -448,77 +571,61 @@
             <button class="auto" disabled={!prefs.scales?.[prefs.res]} onclick={() => setScale(0)}>Auto scale ({automatic}%)</button>
           </section>
         {/if}
-        <section aria-label="Audio">
-          <Switch label="Speakers" checked={stats.audio ?? prefs.sound} onchange={setSound} />
-          <Slider label="Volume" min={0} max={100} step={5} value={prefs.volume} unit="%" onchange={setVolume} />
-          {#if !viewer}
-            <Switch label="Microphone" checked={stats.mic ?? prefs.mic} onchange={setMic} />
-          {/if}
-        </section>
-        <section class="transfer" aria-label="Transfer">
-          <button type="button" class="row" aria-expanded={clipboardOpen} onclick={() => (clipboardOpen = !clipboardOpen)}>
-            <Icon name="copy" size={16} />Clipboard
-            {#if clipFromRemote && !clipboardOpen}<span class="dot"></span>{/if}
-            <span class="end"><Icon name={clipboardOpen ? 'chevron-up' : 'chevron-down'} size={14} /></span>
-          </button>
-          {#if clipboardOpen}
-            <textarea aria-label="Clipboard inside the session" rows="3" readonly={viewer}
-              placeholder={viewer ? 'Nothing copied inside yet' : 'Text to paste inside'}
-              bind:value={clip} oninput={() => { clipFromRemote = false; clipSent = false; }}></textarea>
-            <div class="clip-actions">
-              <span>{clipFromRemote ? 'Copied inside' : ''}</span>
-              {#if !viewer}
-                <Button size="sm" disabled={!clip} onclick={sendClip}>{clipSent ? 'Sent' : 'Send'}</Button>
-              {/if}
-            </div>
-          {/if}
-          {#if !viewer}
+      {:else}
+        <div class="rows">
+          <h3>Clipboard</h3>
+          <textarea aria-label="Clipboard inside the session" rows="3" readonly={viewer}
+            placeholder={viewer ? 'Nothing copied inside yet' : 'Text to paste inside'}
+            bind:value={clip} oninput={() => { clipFromRemote = false; clipSent = false; }}></textarea>
+          <div class="clip-actions">
+            <span>{clipFromRemote ? 'Copied inside' : ''}</span>
+            {#if !viewer}
+              <Button size="sm" disabled={!clip} onclick={sendClip}>{clipSent ? 'Sent' : 'Send'}</Button>
+            {/if}
+          </div>
+        </div>
+        {#if !viewer}
+          <div class="rows">
             <button type="button" class="row" onclick={startUpload}>
               <Icon name="upload" size={16} />Upload file
               <span class="end">To home folder</span>
             </button>
-          {/if}
-          {#if upload}
-            <p role="status" class="hud-upload is-{upload.state}" transition:fade={{ duration: 120 }}>
-              <Icon name={upload.state === 'busy' ? 'spinner' : upload.state === 'done' ? 'check' : 'alert-circle'} size={14} />
-              <span>
-                {upload.state === 'busy' ? 'Uploading' : upload.state === 'done' ? 'Uploaded' : 'Upload failed'}
-                <strong>{upload.name}</strong>
-                {#if upload.state === 'failed' && upload.message}{upload.message}{/if}
-              </span>
-            </p>
-          {/if}
-        </section>
-      {/if}
-      {#if !viewer && workspace.resetAllowed}
-        <div class="home-section">
-          <button type="button" class="row" aria-expanded={homeOpen} onclick={() => (homeOpen = !homeOpen)}>
-            <Icon name="hard-drive" size={16} />Home folder
-            <span class="end"><Icon name={homeOpen ? 'chevron-up' : 'chevron-down'} size={14} /></span>
-          </button>
-          {#if homeOpen}
-            <button type="button" class="row wipe" disabled={resetting} onclick={() => (confirmResetOpen = true)}>
-              <Icon name="trash" size={16} />Empty home folder
-            </button>
-          {/if}
-        </div>
+            {#if upload}
+              <p role="status" class="hud-upload is-{upload.state}" transition:fade={{ duration: 120 }}>
+                <Icon name={upload.state === 'busy' ? 'spinner' : upload.state === 'done' ? 'check' : 'alert-circle'} size={14} />
+                <span>
+                  {upload.state === 'busy' ? 'Uploading' : upload.state === 'done' ? 'Uploaded' : 'Upload failed'}
+                  <strong>{upload.name}</strong>
+                  {#if upload.state === 'failed' && upload.message}{upload.message}{/if}
+                </span>
+              </p>
+            {/if}
+            {#if workspace.resetAllowed}
+              <button type="button" class="row wipe" disabled={resetting} onclick={() => (confirmResetOpen = true)}>
+                <Icon name="trash" size={16} />Empty home folder
+              </button>
+            {/if}
+          </div>
+        {/if}
       {/if}
     </div>
 
-    <footer>
-      {#if viewer}
-        <Button block onclick={ondisconnect} icon="log-out">Leave session</Button>
-      {:else}
-        <div class="idle">
-          <span>{remainingSeconds === null ? 'Stays open while you are connected' : `Closes when idle in ${Math.ceil(remainingSeconds / 60)} min`}</span>
-          <Button size="sm" variant="ghost" aria-keyshortcuts="Y" loading={extending} onclick={onextend}>Keep running</Button>
-        </div>
-        <div class="actions">
-          <Button icon="log-out" onclick={ondisconnect}>Leave session</Button>
-          <Button icon="power" variant="danger" loading={stopping} onclick={stop}>Stop</Button>
-        </div>
-      {/if}
-    </footer>
+    {#if view === 'main'}
+      <footer>
+        {#if viewer}
+          <Button block onclick={ondisconnect} icon="log-out">Leave session</Button>
+        {:else}
+          <div class="idle">
+            <span>{remainingSeconds === null ? 'Stays open while you are connected' : `Closes when idle in ${Math.ceil(remainingSeconds / 60)} min`}</span>
+            <Button size="sm" variant="ghost" aria-keyshortcuts="Y" loading={extending} onclick={onextend}>Keep running</Button>
+          </div>
+          <div class="actions">
+            <Button icon="log-out" onclick={ondisconnect}>Leave session</Button>
+            <Button icon="power" variant="danger" loading={stopping} onclick={stop}>Stop</Button>
+          </div>
+        {/if}
+      </footer>
+    {/if}
   </div>
 {/if}
 
@@ -571,7 +678,12 @@
     color: var(--ink-muted);
     box-shadow: var(--shadow-pop);
   }
+  .handle { transition: translate 150ms ease-out, opacity 150ms ease-out; }
   .handle:hover, .handle:focus-visible { color: var(--ink); }
+  .handle.is-away:not(:focus-visible) { translate: -100% -50%; opacity: 0; pointer-events: none; }
+  @media (prefers-reduced-motion: reduce) {
+    .handle { transition: none; }
+  }
   .scrim { inset: 0; z-index: 41; background: rgb(0 0 0 / 12%); cursor: default; }
   .panel, .hud-warning {
     background: var(--bg-100);
@@ -612,7 +724,7 @@
   .facts dd { margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; white-space: nowrap; }
   .facts dd span { margin-left: var(--space-1); font-size: 12px; font-weight: 400; color: var(--ink-muted); }
   .body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-  header, .status, .commands, .commands button, .row, .clip-actions, .idle, .hud-upload {
+  header, .status, .row, .clip-actions, .idle, .hud-upload {
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -624,24 +736,24 @@
   .dot { width: 6px; height: 6px; background: var(--success); border-radius: 50%; flex: none; }
   .close, .end { display: grid; place-items: center; }
   .panel .close { width: 32px; height: 32px; color: var(--ink-muted); border-radius: 6px; }
-  .commands { padding: 0 var(--space-4) var(--space-3); gap: var(--space-2); flex-wrap: wrap; }
-  .commands button { justify-content: center; gap: var(--space-1); flex: auto; min-height: 32px; padding: 0 var(--space-2); border-radius: 6px; font-size: 12px; border: 1px solid var(--line-strong); }
+  .commands { padding: 0 var(--space-4) var(--space-4); }
   .panel button:hover { background: var(--hover); color: var(--ink); }
   button:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-  section, .home-section, footer { border-top: 1px solid var(--line); }
+  section, .rows, footer { border-top: 1px solid var(--line); }
   section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding: var(--space-4); }
   h3 { font-weight: 500; font-size: 13px; margin: 0 0 calc(var(--space-1) * -1); }
-  .transfer, .home-section { padding: var(--space-1) var(--space-2); gap: 0; }
-  .transfer:has(+ .home-section) { padding-bottom: 0; }
-  .transfer + .home-section { border-top: 0; padding-top: 0; }
+  .rows { padding: var(--space-2); }
+  .rows h3 { margin: var(--space-2) var(--space-2) var(--space-1); }
   section :global(.u-slider) { --inverse: var(--accent); }
   section :global(.u-slider-value) { font-size: 13px; }
   section :global(.u-field-label) { font-weight: 400; }
   .panel .row { width: 100%; padding: var(--space-2); border-radius: 6px; text-align: left; }
-  .row :global(svg), .commands :global(svg) { color: var(--ink-muted); }
-  .end { margin-left: auto; }
+  .row :global(svg) { color: var(--ink-muted); }
+  .end { margin-left: auto; grid-auto-flow: column; gap: var(--space-2); }
   .panel .wipe, .panel .wipe:hover { color: var(--danger); }
   textarea {
+    display: block;
+    width: calc(100% - 2 * var(--space-2));
     margin: var(--space-1) var(--space-2);
     padding: var(--space-2) var(--space-3);
     background: var(--bg-000);
@@ -668,7 +780,7 @@
   }
   @media (pointer: coarse) {
     .handle { width: 40px; }
-    .panel .row, .commands button { min-height: 42px; }
+    .panel .row { min-height: 42px; }
   }
   .hud-link { align-self: flex-start; padding: 2px var(--space-1); border: 0; background: none; color: var(--ink-muted); font: inherit; font-size: 12px; cursor: pointer; }
   .hud-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }

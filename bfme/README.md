@@ -52,8 +52,9 @@ The menu groups the variants by game and marks the one played last (`active_vari
 Enter starts. So Keto needs one template for all versions. The game runs in
 `games/<id>` in the home, a folder of links to the share: a bind mount would need rights the pod does not have. At every
 start the address of `net1`, without it of `eth0`, is written to `Options.ini` for LAN matches,
-and the size of the browser window as the resolution: with any other one the game does not react to the mouse. After
-resizing the window, start the game again. The name in the LAN lobby is the Keto user (`KETO_USER`)
+and the size of the screen as the resolution: with any other one the game does not react to the mouse. The game never
+changes it again, so a picked version starts once the browser is connected, and Keto keeps the screen of a template of
+the category `Gaming` as large as the player's own, also in a window. The name in the LAN lobby is the Keto user (`KETO_USER`)
 until the player changes it in the game.
 
 ## Crashes

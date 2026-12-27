@@ -3,6 +3,7 @@ import type {
   ClusterCapacity,
   CrdEntryDto,
   CrdKindParam,
+  Preferences,
   QuotaResponse,
   ShareDto,
   ShareRole,
@@ -14,6 +15,8 @@ import type {
 import { api } from './client.js';
 
 export const ketoApi = {
+  getPreferences: () => api.get<Preferences>('/preferences'),
+  savePreferences: (preferences: Preferences) => api.put<Preferences>('/preferences', preferences),
   getQuota: () => api.get<QuotaResponse>('/quota'),
   getTemplates: () => api.get<CatalogTemplateDto[]>(`/templates`),
   getWorkspaces: () => api.get<WorkspaceDto[]>(`/workspaces`),

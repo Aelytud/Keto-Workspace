@@ -208,6 +208,41 @@ def lan_address():
         return s.getsockname()[0]
 
 
+def watched(tables=("/proc/net/tcp", "/proc/net/tcp6"), port=3000):
+    """Whether somebody is connected to the picture."""
+    for table in tables:
+        try:
+            lines = Path(table).read_text(encoding="ascii").splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            _, local, _, state = line.split()[:4]
+            if state == "01" and int(local.rsplit(":", 1)[1], 16) == port:
+                return True
+    return False
+
+
+class Settled:
+    """Whether the screen has the size of the player's browser. The game keeps the size it starts with, and the
+    container is up long before the browser is connected.
+    """
+    QUIET, SAME = 4, 12     # seconds without a change; seconds of watching when the size was right all along
+
+    def __init__(self, clock=time.monotonic):
+        self.clock, self.size, self.since, self.changed = clock, None, None, None
+
+    def look(self, size, is_watched):
+        now, before, self.size = self.clock(), self.size, size
+        if not is_watched:
+            self.since = self.changed = None
+            return False
+        if self.since is None:
+            self.since = now
+        if before is not None and size != before:
+            self.changed = now
+        return now >= (self.since + self.SAME if self.changed is None else self.changed + self.QUIET)
+
+
 def write_options(path, address, screen=None):
     """Keeps the player's settings; a missing file gets defaults, without it the game does not start.
 

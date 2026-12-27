@@ -22,6 +22,7 @@ use uuid::Uuid;
 use crate::capacity::{
     TemplateAvailability, compute_cluster_capacity, compute_template_availability,
 };
+use crate::preferences::Preferences;
 use crate::quota::{
     QuotaSummary, check_launch_quota, evaluate_quota_usage, resolve_effective_quota,
 };
@@ -178,6 +179,24 @@ pub async fn get_quota(
     Ok(Json(QuotaResponse {
         quota: QuotaSummary { effective, usage },
     }))
+}
+
+/// `GET /api/v1/preferences` – What the signed-in person chose for themselves.
+pub async fn get_preferences(
+    State(state): State<ServerState>,
+    principal: Principal,
+) -> Result<Json<Preferences>, ApiError> {
+    Ok(Json(state.preferences.get(&principal.subject).await?))
+}
+
+/// `PUT /api/v1/preferences`
+pub async fn put_preferences(
+    State(state): State<ServerState>,
+    principal: Principal,
+    Json(body): Json<Preferences>,
+) -> Result<Json<Preferences>, ApiError> {
+    state.preferences.save(&principal.subject, &body).await?;
+    Ok(Json(body))
 }
 
 /// `GET /api/v1/templates` – Returns authorized templates with live cluster/GPU availability.

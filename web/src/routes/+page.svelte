@@ -439,7 +439,7 @@
                 {#if i === 0 || rows[i - 1]?.kind !== r.kind}
                   <li class="kx-sec" role="presentation">{r.kind === 'session' ? 'Open now' : q ? 'Start' : 'Start something'}</li>
                 {/if}
-                <li data-index={i} aria-current={i === cursor}>
+                <li class="kx-row" data-index={i} aria-current={i === cursor}>
                   {#if r.kind === 'session'}
                     {@const st = sessionState(r.ws.status.phase)}
                     <SessionRow
@@ -455,6 +455,9 @@
                       onpointermove={() => { if (!listEl?.contains(document.activeElement)) cursor = i; }}
                       onclick={() => run(r)}
                     />
+                    {#if !r.ws.shareRole && canLaunch && st !== 'stopping'}
+                      <Button variant="ghost" icon={st === 'error' ? 'x' : 'power'} label="{st === 'error' ? 'Dismiss' : 'Stop'} {r.ws.template?.displayName ?? r.ws.name}" tooltip={st === 'error' ? 'Dismiss' : 'Stop'} loading={busy === r.ws.name} onclick={() => (st === 'error' ? askStop(r.ws) : (stopAsk = r.ws))} />
+                    {/if}
                   {:else}
                     {@const off = r.t.availability.status === 'NodeOffline'}
                     <SessionRow
@@ -469,6 +472,9 @@
                       onpointermove={() => { if (!listEl?.contains(document.activeElement)) cursor = i; }}
                       onclick={() => run(r)}
                     />
+                    {#if canLaunch && !off}
+                      <Button variant="ghost" icon="play" label="Start {r.t.spec.displayName}" tooltip={kept(r.t) && !r.t.spec.choices?.length ? 'Resume' : 'Start'} loading={busy === r.t.name} onclick={() => run(r)} />
+                    {/if}
                   {/if}
                 </li>
               {:else}
@@ -505,25 +511,6 @@
             {#if st === 'error'}
               <p class="kx-bad">{failText(ws)}</p>
             {/if}
-            <KeyValue
-              items={[
-                ...(ws.shareRole
-                  ? [
-                      { label: 'Shared by', value: ws.spec.owner.username },
-                      { label: 'You may', value: shareText(ws.shareRole) }
-                    ]
-                  : []),
-                ...(choiceName(ws) ? [{ label: 'Version', value: choiceName(ws) }] : []),
-                ...(st === 'running'
-                  ? [
-                      { label: 'Open for', value: since(ws.status.startedAt, now) || 'Just opened' },
-                      { label: 'Closes when idle', value: idleLeft(ws, now) ?? (ws.status.activeConnections > 0 ? 'Not while in use' : 'Not yet') },
-                      { label: 'Connected', value: ws.status.activeConnections === 1 ? '1 person' : `${ws.status.activeConnections} people` }
-                    ]
-                  : []),
-                { label: 'Files', value: ws.spec.ephemeral ? 'Thrown away when it stops' : 'Kept' }
-              ]}
-            />
             <div class="kx-actions">
               {#if st === 'running' || st === 'starting'}
                 <Button variant="primary" size="sm" href={workspaceHref(ws)}>{st === 'starting' ? 'Watch it start' : 'Open'}</Button>
@@ -547,6 +534,25 @@
                 {/if}
               {/if}
             </div>
+            <KeyValue
+              items={[
+                ...(ws.shareRole
+                  ? [
+                      { label: 'Shared by', value: ws.spec.owner.username },
+                      { label: 'You may', value: shareText(ws.shareRole) }
+                    ]
+                  : []),
+                ...(choiceName(ws) ? [{ label: 'Version', value: choiceName(ws) }] : []),
+                ...(st === 'running'
+                  ? [
+                      { label: 'Open for', value: since(ws.status.startedAt, now) || 'Just opened' },
+                      { label: 'Closes when idle', value: idleLeft(ws, now) ?? (ws.status.activeConnections > 0 ? 'Not while in use' : 'Not yet') },
+                      { label: 'Connected', value: ws.status.activeConnections === 1 ? '1 person' : `${ws.status.activeConnections} people` }
+                    ]
+                  : []),
+                { label: 'Files', value: ws.spec.ephemeral ? 'Thrown away when it stops' : 'Kept' }
+              ]}
+            />
             <div class="kx-links">
               {#if !ws.shareRole && canLaunch && st === 'running'}
                 <button type="button" class="kx-more" onclick={() => { shareFor = ws; shareOpen = true; }}>Share…</button>
@@ -562,6 +568,10 @@
             {#if t.availability.status !== 'Available'}
               <p class="kx-bad">{t.availability.status === 'NodeOffline' ? 'It cannot be started right now. Try again later.' : 'Everything is in use right now. It starts as soon as there is room.'}</p>
             {/if}
+            <div class="kx-actions">
+              <Button variant="primary" size="sm" loading={busy === t.name} disabled={!canLaunch || atLimit || t.availability.status === 'NodeOffline'} onclick={() => void start(t)}>{saved && !t.spec.choices?.length ? 'Resume' : 'Start'}</Button>
+            </div>
+            {#if atLimit}<p class="kx-hint">{limitText} Stop one first.</p>{/if}
             {#if t.spec.choices?.length}
               <ChoiceList choices={t.spec.choices} value={choiceOf(t) ?? ''} onpick={(id) => (picked[t.name] = id)} />
             {:else}
@@ -572,15 +582,11 @@
                 ]}
               />
             {/if}
-            <div class="kx-actions">
-              <Button variant="primary" size="sm" loading={busy === t.name} disabled={!canLaunch || atLimit || t.availability.status === 'NodeOffline'} onclick={() => void start(t)}>{saved && !t.spec.choices?.length ? 'Resume' : 'Start'}</Button>
-            </div>
             {#if saved}
               <div class="kx-links">
                 <a class="kx-more" href="/workspaces?ws={encodeURIComponent(saved.name)}">Files and details</a>
               </div>
             {/if}
-            {#if atLimit}<p class="kx-hint">{limitText} Stop one first.</p>{/if}
           {/if}
         </aside>
       </div>
@@ -590,9 +596,9 @@
 <ConfirmDialog
   open={stopAsk !== null}
   title={`Stop ${stopAsk?.template?.displayName ?? stopAsk?.name ?? ''}?`}
-  description="It keeps nothing: everything saved inside is thrown away."
+  description={stopAsk?.spec.ephemeral ? 'It keeps nothing: everything saved inside is thrown away.' : 'What is open inside closes. Your files stay.'}
   confirmLabel="Stop"
-  tone="danger"
+  tone={stopAsk?.spec.ephemeral ? 'danger' : 'neutral'}
   onclose={() => (stopAsk = null)}
   onconfirm={() => { const ws = stopAsk; stopAsk = null; if (ws) void stop(ws); }}
 />
@@ -620,6 +626,8 @@
   .kx-ground { position: absolute; inset: 0; --kx-calm: linear-gradient(90deg, black, rgb(0 0 0 / 0.22) calc(50% - 440px), rgb(0 0 0 / 0.22) calc(50% + 440px), black); -webkit-mask-image: var(--kx-calm); mask-image: var(--kx-calm); }
   .kx-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; }
   .kx-sec { padding: var(--space-3) var(--space-2) var(--space-2); font-size: 14px; color: var(--ink-muted); }
+  .kx-row { display: flex; align-items: center; gap: var(--space-1); }
+  .kx-row > :global(:first-child) { flex: 1; min-width: 0; }
   .kx-wait { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-6); }
   .kx-empty { padding: var(--space-6) var(--space-2); color: var(--ink-muted); font-size: 14px; }
 
