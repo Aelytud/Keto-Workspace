@@ -82,6 +82,18 @@ pub struct WorkspaceOwner {
     pub username: String,
 }
 
+impl WorkspaceOwner {
+    /// The name only counts without a uid: it may be given to someone else later.
+    #[must_use]
+    pub fn is(&self, uid: &str, username: &str) -> bool {
+        if self.uid.is_empty() {
+            self.username == username
+        } else {
+            self.uid == uid
+        }
+    }
+}
+
 /// Desired execution state of a workspace.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "PascalCase")]
@@ -185,4 +197,21 @@ pub struct WorkspaceEvent {
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_type: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reused_username_does_not_inherit_a_workspace() {
+        let owner = |uid: &str| WorkspaceOwner {
+            uid: uid.into(),
+            username: "alex".into(),
+        };
+        assert!(owner("1").is("1", "renamed"));
+        assert!(!owner("1").is("2", "alex"));
+        assert!(owner("").is("2", "alex"));
+        assert!(!owner("").is("2", "sam"));
+    }
 }

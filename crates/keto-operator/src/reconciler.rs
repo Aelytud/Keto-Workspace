@@ -10,10 +10,10 @@ use k8s_openapi::api::networking::v1::NetworkPolicy;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use keto_core::{
     ANNOTATION_RESET_PVC, COMPONENT_PREPULL, Config, DesiredState, FINALIZER_WORKSPACE,
-    LABEL_K8S_COMPONENT, LABEL_WORKSPACE, LABEL_WORKSPACE_NAMESPACE, NetworkPolicyMode,
-    PREPULL_DAEMONSET_NAME, PersistenceMode, Workspace, WorkspaceEvent, WorkspaceNetworkPolicy,
-    WorkspaceNetworkPolicySpec, WorkspacePhase, WorkspaceStatus, WorkspaceTemplate,
-    default_blocked_cidrs,
+    LABEL_K8S_COMPONENT, LABEL_OWNER_UID, LABEL_WORKSPACE, LABEL_WORKSPACE_NAMESPACE,
+    NetworkPolicyMode, PREPULL_DAEMONSET_NAME, PersistenceMode, Workspace, WorkspaceEvent,
+    WorkspaceNetworkPolicy, WorkspaceNetworkPolicySpec, WorkspacePhase, WorkspaceStatus,
+    WorkspaceTemplate, default_blocked_cidrs, sanitize_k8s_name,
 };
 use kronos_http::CancellationToken;
 use kube::api::{Api, DeleteParams, ListParams, Patch, PatchParams, PostParams};
@@ -44,6 +44,17 @@ pub enum ReconcileError {
     Kube(#[from] kube::Error),
     #[error("workspace object has no name")]
     MissingName,
+    #[error("volume '{0}' belongs to someone else")]
+    VolumeOwner(String),
+}
+
+/// Whether a volume may be mounted for `ws`. Volumes made by hand carry no owner.
+fn same_owner(pvc: &PersistentVolumeClaim, ws: &Workspace) -> bool {
+    pvc.metadata
+        .labels
+        .as_ref()
+        .and_then(|labels| labels.get(LABEL_OWNER_UID))
+        .is_none_or(|uid| *uid == sanitize_k8s_name(&ws.spec.owner.uid))
 }
 
 #[derive(Clone)]
@@ -561,6 +572,9 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
             Some(existing) if existing.metadata.deletion_timestamp.is_some() => {
                 return Ok(Action::requeue(Duration::from_secs(3)));
             }
+            Some(existing) if !same_owner(&existing, &ws) => {
+                return Err(ReconcileError::VolumeOwner(pvc_name));
+            }
             Some(_) => {}
             None => {
                 let pvc = build_pvc(&ws, &tpl, sys_ns, ws_ns);
@@ -999,4 +1013,32 @@ fn error_policy_prepull(
 #[allow(dead_code)]
 fn _assert_labels(map: &BTreeMap<String, String>) -> bool {
     map.contains_key(LABEL_WORKSPACE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_volume_is_only_mounted_for_its_owner() {
+        let spec = serde_json::json!({
+            "templateRef": "zed",
+            "owner": { "uid": "uid-anna", "username": "anna" },
+        });
+        let ws = Workspace {
+            metadata: ObjectMeta::default(),
+            spec: serde_json::from_value(spec).unwrap(),
+            status: None,
+        };
+        let volume = |uid: &str| PersistentVolumeClaim {
+            metadata: ObjectMeta {
+                labels: Some(BTreeMap::from([(LABEL_OWNER_UID.into(), uid.into())])),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(same_owner(&volume("uid-anna"), &ws));
+        assert!(!same_owner(&volume("uid-other"), &ws));
+        assert!(same_owner(&PersistentVolumeClaim::default(), &ws));
+    }
 }

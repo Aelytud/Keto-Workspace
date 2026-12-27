@@ -191,9 +191,7 @@ pub fn evaluate_quota_usage(
     let mut seen_pvcs = HashSet::new();
 
     for ws in workspaces {
-        let is_owner =
-            ws.spec.owner.uid == principal.subject || ws.spec.owner.username == principal.username;
-        if !is_owner {
+        if !ws.spec.owner.is(&principal.subject, &principal.username) {
             continue;
         }
 

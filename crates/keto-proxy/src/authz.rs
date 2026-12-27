@@ -40,9 +40,11 @@ pub fn authorize_access(
         return Err(AuthzError::WorkspaceNotReady(ws_name.to_string(), phase));
     }
 
-    let is_owner = workspace.spec.owner.uid == principal.subject
-        || workspace.spec.owner.username == principal.username;
-    if is_owner {
+    if workspace
+        .spec
+        .owner
+        .is(&principal.subject, &principal.username)
+    {
         return Ok(AccessGrant::Owner);
     }
 

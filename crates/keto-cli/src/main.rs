@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::BufRead as _;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,9 +15,10 @@ use keto_server::{
     ApiTokenStore, KetoTokenVerifier, KubeApiTokenStore, KubeControlPlaneStore, KubeRbacStore,
     KubeTemplateAccessStore, SelkiesTokenClient, ServerState,
 };
-use kronos_auth::Auth;
+use kronos_auth::{Auth, PermissionResolver, Principal, Standing};
 use kronos_config::{AppConfig as _, Source};
 use kronos_http::{CancellationToken, Server};
+use kronos_rbac::RbacService;
 use kronos_telemetry::MetricsHandle;
 
 #[derive(Debug, Parser)]
@@ -117,6 +119,21 @@ async fn main() -> anyhow::Result<()> {
     run(source, roles).await
 }
 
+/// The proxy decides by owner and share and needs no permissions, only whether someone may still
+/// use Keto.
+struct StandingOnly(RbacService);
+
+#[async_trait::async_trait]
+impl PermissionResolver for StandingOnly {
+    async fn standing(&self, principal: &Principal, signed_in_at: Option<i64>) -> Standing {
+        self.0.standing(principal, signed_in_at).await
+    }
+
+    async fn resolve_permissions(&self, _: &Principal) -> anyhow::Result<BTreeSet<String>> {
+        Ok(BTreeSet::new())
+    }
+}
+
 async fn run(source: Source, roles: &[Role]) -> anyhow::Result<()> {
     let cfg: Arc<Config> = Arc::new(kronos_config::load(&source)?);
     kronos_telemetry::init_tracing(Config::APP, &cfg.telemetry)?;
@@ -151,9 +168,11 @@ async fn run(source: Source, roles: &[Role]) -> anyhow::Result<()> {
     let auth = if let Some(ref store) = token_store {
         let mut builder = Auth::builder(cfg.auth.clone(), &cfg.server)
             .api_tokens(Arc::new(KetoTokenVerifier::new(Arc::clone(store))));
-        if roles.contains(&Role::Api) {
-            builder = builder.permission_resolver(Arc::new(rbac.clone()));
-        }
+        builder = if roles.contains(&Role::Api) {
+            builder.permission_resolver(Arc::new(rbac.clone()))
+        } else {
+            builder.permission_resolver(Arc::new(StandingOnly(rbac.clone())))
+        };
         Some(
             builder
                 .build()

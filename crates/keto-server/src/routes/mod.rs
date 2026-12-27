@@ -161,23 +161,14 @@ pub fn router(state: ServerState) -> Router {
 }
 
 pub(crate) fn is_workspace_owner(principal: &Principal, ws: &Workspace) -> bool {
-    ws.spec.owner.uid == principal.subject || ws.spec.owner.username == principal.username
+    ws.spec.owner.is(&principal.subject, &principal.username)
 }
 
 /// Deterministically derives an owner Selkies token from the workspace's master token and name
 /// so all `keto-server` replicas agree on the same `own-` token without cross-replica state.
 fn derive_owner_token(master_token: &str, ws_name: &str) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in master_token
-        .as_bytes()
-        .iter()
-        .chain(b":")
-        .chain(ws_name.as_bytes())
-    {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("own-{hash:016x}")
+    let hash = kronos_auth::hash_api_token(&format!("{master_token}:{ws_name}"));
+    format!("own-{}", &hash[..32])
 }
 
 /// Ensures an owner Selkies token exists (and is synced with the Pod when Ready) for `tokenMode: true`.
@@ -336,10 +327,15 @@ pub(crate) fn compute_workspace_dto(
         .and_then(|t| parse_duration(&t.spec.lifecycle.idle_warning_before).ok())
         .map_or(300, |d| d.num_seconds().max(0));
 
+    // The id of a share is what opens it. Owners read theirs from the shares endpoint; a guest
+    // would find the id of a share with more rights here.
+    let mut spec = ws.spec.clone();
+    spec.shares.clear();
+
     user::WorkspaceDto {
         name,
         namespace,
-        spec: ws.spec.clone(),
+        spec,
         status: ws.status.clone().unwrap_or_default(),
         template: tpl.map(|t| user::TemplateSummaryDto {
             name: t.metadata.name.clone().unwrap_or_default(),

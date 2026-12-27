@@ -352,6 +352,10 @@ async fn catalog_quota_reset_sharing_admin_and_gitops_protection() {
         .await
         .unwrap();
     assert_eq!(resp_bob.status(), StatusCode::OK);
+    // Another share may allow more than Bob's, so he does not learn its id.
+    let seen = read_json(resp_bob).await;
+    assert_eq!(seen["shareId"], share_id.as_str());
+    assert_eq!(seen["spec"]["shares"], serde_json::json!([]));
 
     // Bob sees the explicitly shared workspace in GET /api/v1/workspaces
     let resp_bob_list = app
@@ -1199,4 +1203,31 @@ async fn launching_again_reuses_a_failed_persistent_workspace() {
     assert_eq!(again["name"], first["name"]);
     assert_eq!(again["status"]["phase"], "Pending");
     assert_eq!(store.list_workspaces().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn similar_usernames_do_not_share_a_volume() {
+    let (app, store) = setup_app().await;
+    for user in ["anna.b", "anna-b"] {
+        let resp = app
+            .clone()
+            .oneshot(req_as(
+                user,
+                "workspace-users",
+                "POST",
+                "/api/v1/workspaces",
+                Some(serde_json::json!({ "templateRef": "debian-desktop" })),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::CREATED);
+    }
+    let volumes: std::collections::BTreeSet<_> = store
+        .list_workspaces()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|w| w.spec.pvc_name.unwrap())
+        .collect();
+    assert_eq!(volumes.len(), 2, "{volumes:?}");
 }

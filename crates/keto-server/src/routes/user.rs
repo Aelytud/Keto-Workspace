@@ -487,7 +487,16 @@ pub async fn create_workspace(
             "pvc-{u_part}-{t_part}-{short_id}"
         )))
     } else {
-        Some(sanitize_k8s_name(&format!("pvc-{u_part}-{t_part}")))
+        let name = sanitize_k8s_name(&format!("pvc-{u_part}-{t_part}"));
+        // Different usernames can shorten to the same name; a volume has one owner.
+        let taken = all_workspaces.iter().any(|w| {
+            w.spec.pvc_name.as_deref() == Some(name.as_str()) && !is_workspace_owner(&principal, w)
+        });
+        Some(if taken {
+            sanitize_k8s_name(&format!("{name}-{short_id}"))
+        } else {
+            name
+        })
     };
 
     let labels = BTreeMap::from([
