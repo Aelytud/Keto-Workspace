@@ -13,9 +13,9 @@
   import { env as publicEnv } from '$env/dynamic/public';
   import '../app.css';
   import { untrack, type Snippet } from 'svelte';
-  import { goto, onNavigate } from '$app/navigation';
+  import { beforeNavigate, goto, onNavigate } from '$app/navigation';
   import { buildNavGroups, canAccessSettings } from '$lib/state/admin.js';
-  import { page } from '$app/state';
+  import { page, updated } from '$app/state';
   import { notifications, refreshWorkspaces } from '$lib/state/notifications.svelte.js';
   import {
     canReadQuota,
@@ -37,6 +37,11 @@
 
   $effect(() => {
     initKronosTheme();
+  });
+
+  // A tab from before a release loads the new version with the next page it opens; a running session stays.
+  beforeNavigate(({ willUnload, to }) => {
+    if (updated.current && !willUnload && to) location.href = to.url.href;
   });
 
   // Anonymous users are redirected to /login by the API client (401 handler).
@@ -102,6 +107,8 @@
   // Pages rise in softly instead of popping (kit motion helper).
   onNavigate(pageTransition);
 </script>
+
+<svelte:document onvisibilitychange={() => { if (!document.hidden) void updated.check(); }} />
 
 {#if onLogin}
   {@render children()}

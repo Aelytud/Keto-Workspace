@@ -6,6 +6,8 @@ import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 const config = {
   preprocess: vitePreprocess(),
   kit: {
+    // An open tab notices a release within a minute, see the root layout.
+    version: { pollInterval: 60_000 },
     adapter: adapter({ fallback: 'index.html' }),
     // Hashes SvelteKit's inline bootstrap into a <meta> CSP; nginx adds frame-ancestors etc.
     csp: kronosCsp({
