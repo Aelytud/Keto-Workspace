@@ -62,6 +62,20 @@ until the player changes it in the game.
 A crashed game leaves `DUMP-*.dmp` in its folder in the home. The launcher then closes the game and its error window
 and goes back to the menu with a friendly line. `d3d9.c` prevents one known crash of the games, see its comment.
 
+## Picture and mouse
+
+`d3dx9_27.dll` comes from Microsoft's DirectX package, fetched while the image is built. With the copy Wine brings,
+troops and heroes of BFME 2 and RotWK are invisible. DXVK holds the games at 60 pictures a second.
+
+While the player aims an ability the games only follow a mouse that is locked to the picture; Keto does that for
+templates of the category `Gaming` with the first click.
+
+## Statistics
+
+`metrics.py` serves Prometheus numbers on port 9109 of `SELKIES_ADDR`: whether a game runs, its load, the pictures per
+second counted by `d3d9.c`, starts, crashes and time per variant (`keto-record.json` in the home), and what BFME 2 and
+RotWK write into `<profile>RealTimeStats.ini` at the end of a match. BFME 1 keeps no such file.
+
 ## Copy protection
 
 The games from the discs decrypt `lotrbfme.dat` (BFME 1) or `game2.dat` (BFME 2, RotWK) with the serial in the registry

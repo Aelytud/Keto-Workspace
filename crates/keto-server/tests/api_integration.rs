@@ -1241,8 +1241,8 @@ async fn preferences_belong_to_one_person() {
         let request = req_as(user, "workspace-users", method, path, body);
         app.clone().oneshot(request)
     };
-    let hidden = serde_json::json!({ "hideControls": true });
-    let shown = serde_json::json!({ "hideControls": false });
+    let hidden = serde_json::json!({ "hideControls": true, "showStats": true });
+    let shown = serde_json::json!({ "hideControls": false, "showStats": false });
 
     let first = call("alice", "GET", None).await.unwrap();
     assert_eq!(read_json(first).await, shown);

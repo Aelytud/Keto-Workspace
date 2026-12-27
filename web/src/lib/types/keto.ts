@@ -43,6 +43,7 @@ export interface GpuSpec {
 export interface Preferences {
   /** The button of a session stays away until the pointer is at the edge. */
   hideControls: boolean;
+  showStats: boolean;
 }
 
 export interface TemplateChoice {

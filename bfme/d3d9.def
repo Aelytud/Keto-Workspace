@@ -13,7 +13,7 @@ EXPORTS
   DebugSetLevel = dxvk_d3d9.DebugSetLevel @34
   DebugSetMute = dxvk_d3d9.DebugSetMute @35
   Direct3D9EnableMaximizedWindowedModeShim = dxvk_d3d9.Direct3D9EnableMaximizedWindowedModeShim @36
-  Direct3DCreate9 = dxvk_d3d9.Direct3DCreate9 @37
+  Direct3DCreate9 = Direct3DCreate9@4 @37
   Direct3DCreate9Ex = dxvk_d3d9.Direct3DCreate9Ex @38
   Direct3DCreate9On12 = dxvk_d3d9.Direct3DCreate9On12 @20
   Direct3DCreate9On12Ex = dxvk_d3d9.Direct3DCreate9On12Ex @21

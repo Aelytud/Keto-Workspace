@@ -20,12 +20,16 @@ from pathlib import Path
 
 HOME = Path(os.environ.get("HOME", "/config"))
 GAMES = Path(os.environ.get("GAMES_DIR", "/games/bfme"))
-# DXVK, and in front of it the guard of d3d9.c against a crash of the games
-DLLS = {"dxvk_d3d9.dll": Path("/opt/dxvk/x32/d3d9.dll"), "d3d9.dll": Path("/opt/keto-bfme/d3d9.dll")}
+# DXVK, and in front of it the guard of d3d9.c against a crash of the games. d3dx9_27 is the one of Microsoft: with
+# the copy of Wine everything that moves with a skeleton is invisible, so all troops and heroes of BFME 2 and RotWK
+DLLS = {"d3dx9_27.dll": Path("/opt/keto-bfme/d3dx9_27.dll"),
+        "dxvk_d3d9.dll": Path("/opt/dxvk/x32/d3d9.dll"), "d3d9.dll": Path("/opt/keto-bfme/d3d9.dll")}
 PREFIX = HOME / "wine"
 LICENSES = HOME / "license"
 RUN = HOME / "games"
 ACTIVE = HOME / "active_variant"
+RECORD = HOME / "keto-record.json"            # starts, crashes and seconds per variant, for metrics.py
+FRAMES = Path("/dev/shm/keto-frames")         # written by d3d9.c
 APP_PATHS = r"HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\App Paths"
 EA = r"HKEY_LOCAL_MACHINE\Software\Electronic Arts"
 
@@ -275,7 +279,9 @@ def wine_env():
     # Without DISPLAY Wine draws on Wayland directly: the X server of the session has no DRI3, DXVK cannot show there
     env = {k: v for k, v in os.environ.items() if k != "DISPLAY"}
     return {**env, "WINEPREFIX": str(PREFIX), "WINEDEBUG": env.get("WINEDEBUG", "-all"),
-            "WINEDLLOVERRIDES": "hnetcfg,mscoree,mshtml=;winemenubuilder.exe=;d3d9,dxvk_d3d9=n,b"}
+            # The stream shows 60 pictures a second; more would only take the graphics card from the other players
+            "DXVK_CONFIG": "d3d9.maxFrameRate = 60",
+            "WINEDLLOVERRIDES": "hnetcfg,mscoree,mshtml=;winemenubuilder.exe=;d3d9,dxvk_d3d9,d3dx9_27=n,b"}
 
 
 def wine(*args, **kwargs):
@@ -330,6 +336,32 @@ def registry(variant, folder, base_folder):
     return registry_text(entries)
 
 
+def user_dir(game):
+    """Where a game keeps options, saves and statistics."""
+    return PREFIX / "drive_c/users" / os.environ.get("USER", "abc") / "AppData/Roaming" / game.user_dir
+
+
+def record():
+    try:
+        return json.loads(RECORD.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def count(variant, **more):
+    """Adds to the record of a variant; statistics must never stop a game."""
+    counts = record()
+    mine = counts.setdefault(variant.id, {"starts": 0, "crashes": 0, "played_seconds": 0})
+    for name, value in more.items():
+        mine[name] = mine.get(name, 0) + value
+    try:
+        new = RECORD.with_suffix(".new")
+        new.write_text(json.dumps(counts), encoding="utf-8")
+        new.replace(RECORD)
+    except OSError as error:
+        print(f"record: {error}", file=sys.stderr, flush=True)
+
+
 def prepare(variant, screen=None):
     """Everything before the start, screen is its width and height; returns the game folder."""
     if problem := unavailable(variant):
@@ -350,10 +382,9 @@ def prepare(variant, screen=None):
     file.write_text(registry(variant, folder, base_folder), encoding="utf-16")
     wine(r"C:\windows\syswow64\regedit.exe", "/S", r"C:\keto.reg")      # the 32-bit view the games read
     file.unlink()
-    appdata = PREFIX / "drive_c/users" / os.environ.get("USER", "abc") / "AppData/Roaming"
-    user_dir = appdata / GAMES_KNOWN[variant.game].user_dir
-    write_options(user_dir / "Options.ini", lan_address(), screen)
-    write_nickname(user_dir / "Network.ini", os.environ.get("KETO_USER"))
+    files = user_dir(GAMES_KNOWN[variant.game])
+    write_options(files / "Options.ini", lan_address(), screen)
+    write_nickname(files / "Network.ini", os.environ.get("KETO_USER"))
     ACTIVE.write_text(variant.id + "\n", encoding="utf-8")
     return folder
 
@@ -369,11 +400,17 @@ def launch(variant, folder):
     mod = ["-mod", windows_path(RUN / f"{variant.id}_mod")] if variant.mod else []
     game = subprocess.Popen(["wine", variant.exe, *mod, *variant.args], cwd=folder, env=wine_env())
     rest = None
+    count(variant, starts=1)
+    counted = time.monotonic()
     while True:
+        if time.monotonic() - counted >= 15:
+            count(variant, played_seconds=15)
+            counted += 15
         if any(folder.glob("DUMP*.dmp")):
             print(f"{variant.id}: the game crashed, see {folder}/DUMP*.dmp", file=sys.stderr, flush=True)
             subprocess.run(["wineserver", "--kill"], env=wine_env(), check=False)
             game.wait()
+            count(variant, crashes=1)
             return False
         if rest is None and game.poll() is not None:
             rest = subprocess.Popen(["wineserver", "--wait"], env=wine_env())

@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 import gi
 
@@ -259,5 +260,7 @@ class Menu(Gtk.Window):
 
 
 if __name__ == "__main__":
+    # Not in autostart_wayland: that file is copied into a new home once and never again
+    subprocess.Popen([sys.executable, str(Path(__file__).with_name("metrics.py"))])
     Menu()
     Gtk.main()

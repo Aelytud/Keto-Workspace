@@ -159,7 +159,7 @@ r.get('/api/v1/auth/me', ({ modes }) =>
       ? devUser({ username: 'sam', displayName: 'Sam', groups: ['grp-keto-friends'], roles: [], permissions: [] })
       : devUser());
 authRoutes(r);
-let preferences = { hideControls: false };
+let preferences = { hideControls: false, showStats: false };
 r.get('/api/v1/preferences', () => preferences);
 r.put('/api/v1/preferences', ({ body }) => (preferences = { ...preferences, ...body }));
 r.get('/api/v1/quota', ({ modes }) => ({

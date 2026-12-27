@@ -21,6 +21,8 @@ const CONFIGMAP_NAME: &str = "keto-preferences";
 pub struct Preferences {
     /// The button of a session stays away until the pointer is at the edge of the screen.
     pub hide_controls: bool,
+    /// Pictures per second, delay and data rate stand in the corner of a session.
+    pub show_stats: bool,
 }
 
 #[async_trait]

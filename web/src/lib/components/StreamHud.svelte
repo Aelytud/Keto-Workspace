@@ -13,7 +13,7 @@
   import TemplateLogo from './TemplateLogo.svelte';
   import { ketoApi } from '$lib/api/keto.js';
   import { shareText, since } from '$lib/workspace.js';
-  import type { WorkspaceDto } from '../types/keto.js';
+  import type { Preferences, WorkspaceDto } from '../types/keto.js';
 
   interface Props {
     workspace: WorkspaceDto;
@@ -85,7 +85,7 @@
 
   // Each new session starts at the window's own pixels: any other size is stretched and looks soft.
   // Only screens beyond QHD start at Full HD, 4K is much work for a CPU encoder. Scale overrides are kept.
-  type Prefs = { res: string; scales?: Record<string, number>; sound: boolean; volume: number; mic: boolean };
+  type Prefs = { res: string; scales?: Record<string, number>; sound: boolean; volume: number; mic: boolean; hold?: boolean };
   const key = $derived(`keto.stream.${workspace.name}`);
   const startRes = () => (window.innerWidth * window.devicePixelRatio <= 2560 ? 'fit' : '1080');
   const even = (n: number): number => Math.round(n / 2) * 2;
@@ -240,7 +240,7 @@
   }
 
   type Stats = { fps?: number; audio?: boolean; mic?: boolean };
-  type Client = { connection?: string };
+  type Client = { connection?: string; resolution?: string };
   type Sample = Record<string, unknown>;
   let stats = $state<Stats>({});
 
@@ -298,9 +298,9 @@
     }, 1000);
     return () => window.clearInterval(t);
   });
-  // Selkies only measures while someone looks: on while the note or the drawer is open.
+  // Selkies only measures while someone looks: on while the note, the numbers or the drawer are open.
   $effect(() => {
-    const watch = (poor || open) && direct;
+    const watch = (poor || open || showStats) && direct;
     send({ type: 'statsOpen', open: watch });
   });
   const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -320,9 +320,24 @@
     { label: 'Delay', unit: 'ms', value: latency !== null ? String(Math.round(latency)) : '–' }
   ]);
 
-  // Live numbers only while the drawer is open.
+  const details = $derived.by(() => {
+    const ms = (key: string): string => (num(sample?.[key]) === null ? '–' : `${num(sample?.[key])!.toFixed(1)} ms`);
+    const percent = (key: string): string => (num(sample?.[key]) === null ? '–' : `${Math.round(num(sample?.[key])!)} %`);
+    return [
+      ...liveFacts.map((f) => [f.label, `${f.value} ${f.unit}`]),
+      ['Size', String(client.resolution ?? '–').replace('x', ' × ')],
+      ['Encode', ms('encode_ms')],
+      ['Decode', ms('decode_ms')],
+      ['Lost frames', String(num(sample?.lost_frames) ?? '–')],
+      ['Sound buffer', ms('audio_buffer_ms')],
+      ['Processor', percent('cpu_percent')],
+      ['Graphics', percent('gpu_percent')]
+    ];
+  });
+
+  // Live numbers only while somebody looks at them.
   $effect(() => {
-    if (!open || !direct) return;
+    if (!(open || showStats) || !direct) return;
     send({ type: 'getStats' });
     const t = window.setInterval(() => send({ type: 'getStats' }), 2000);
     return () => window.clearInterval(t);
@@ -365,22 +380,23 @@
   // Hidden, the button comes back while the pointer is at the edge next to it. The stream gets every
   // movement all the same: Keto only listens, nothing lies over the picture.
   let hidden = $state(false);
-  let savingHidden = $state(false);
+  let showStats = $state(false);
+  let savingOwn = $state(false);
   let near = $state(false);
   $effect(() => {
-    void ketoApi.getPreferences().then((p) => (hidden = p.hideControls)).catch(() => {});
+    void ketoApi.getPreferences().then((p) => ({ hideControls: hidden, showStats } = p)).catch(() => {});
   });
-  async function setHidden(on: boolean): Promise<void> {
-    const before = hidden;
-    hidden = on;
-    savingHidden = true;
+  async function saveOwn(next: Preferences): Promise<void> {
+    const before = { hideControls: hidden, showStats };
+    ({ hideControls: hidden, showStats } = next);
+    savingOwn = true;
     try {
-      await ketoApi.savePreferences({ hideControls: on });
+      await ketoApi.savePreferences(next);
     } catch (err) {
-      hidden = before;
+      ({ hideControls: hidden, showStats } = before);
       pushToast({ title: 'Could not save this', description: errorMessage(err), tone: 'danger' });
     } finally {
-      savingHidden = false;
+      savingOwn = false;
     }
   }
   $effect(() => {
@@ -414,22 +430,53 @@
   });
   const away = $derived(hidden && direct && !near);
 
+  /**
+   * In a game the mouse belongs to the picture from the first click on: it cannot slip out at the edge, and games
+   * that hide the pointer to aim only see movements this way. Alt+Tab or Esc let it out, in fullscreen Esc is a key
+   * of the game and has to be held for that.
+   */
+  const holds = $derived(isGame && !viewer && direct && prefs.hold !== false);
+  $effect(() => {
+    const f = frame;
+    if (!holds || !f) return;
+    let doc: Document | null = null;
+    const hold = (e: MouseEvent) => {
+      const field = doc?.getElementById('overlayInput');
+      if (open || !field || e.target !== field || doc?.pointerLockElement) return;
+      // Refused for a second after Esc: the next click takes it
+      void Promise.resolve(field.requestPointerLock()).catch(() => {});
+    };
+    const listen = () => {
+      doc?.removeEventListener('mousedown', hold, true);
+      doc = f.contentDocument;
+      doc?.addEventListener('mousedown', hold, true);
+    };
+    f.addEventListener('load', listen);
+    listen();
+    return () => {
+      f.removeEventListener('load', listen);
+      doc?.removeEventListener('mousedown', hold, true);
+      doc?.exitPointerLock();
+    };
+  });
+  $effect(() => {
+    if (open && direct) frame?.contentDocument?.exitPointerLock();
+  });
+  $effect(() => {
+    if (!holds || !fullscreen) return;
+    const keyboard = (navigator as Navigator & { keyboard?: { lock?: (keys: string[]) => Promise<void>; unlock?: () => void } }).keyboard;
+    void keyboard?.lock?.(['Escape']).catch(() => {});
+    return () => keyboard?.unlock?.();
+  });
+
   let handle = $state<HTMLButtonElement>();
   let closeButton = $state<HTMLButtonElement>();
   let fullscreen = $state(false);
-  /** What is used while playing or working is on the first page, the rest one step further. */
-  let view = $state<'main' | 'picture' | 'files'>('main');
-  let backButton = $state<HTMLButtonElement>();
-  const pictureText = $derived(isGame ? '' : prefs.res === 'fit' ? 'Native' : (RES[prefs.res]?.label ?? ''));
-  async function show(next: typeof view): Promise<void> {
-    view = next;
-    await tick();
-    (next === 'main' ? closeButton : backButton)?.focus({ preventScroll: true });
-  }
+  let homeOpen = $state(false);
+  let clipboardOpen = $state(false);
 
   async function togglePanel(next: boolean) {
     open = next;
-    view = 'main';
     if (next) fullscreen = Boolean(document.fullscreenElement);
     await tick();
     near = false;
@@ -442,8 +489,7 @@
     if (confirmResetOpen || confirmStopOpen) return;
     if (event.key === 'Escape') {
       event.preventDefault();
-      if (view === 'main') void togglePanel(false);
-      else void show('main');
+      void togglePanel(false);
     }
     if (event.key !== 'Tab') return;
     const controls = (event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>(
@@ -483,6 +529,12 @@
   </div>
 {/if}
 
+{#if showStats && direct}
+  <dl class="numbers" aria-label="Live numbers">
+    {#each details as [name, value] (name)}<div><dt>{name}</dt><dd>{value}</dd></div>{/each}
+  </dl>
+{/if}
+
 <svelte:document onfullscreenchange={() => (fullscreen = Boolean(document.fullscreenElement))} />
 
 {#if !open}
@@ -497,69 +549,38 @@
   <div class="panel" role="dialog" aria-modal="true" aria-label="{name} panel" tabindex="-1"
     onkeydown={panelKeys} transition:fly={{ x: -12, duration: 150, easing: cubicOut }}>
     <header>
-      {#if view === 'main'}
-        <TemplateLogo template={workspace.template} size={19} box={34} radius={8} />
-        <div class="title">
-          <strong>{name}</strong>
-          <div class="status">
-            {viewer ? `Shared by ${workspace.spec.owner.username}, you may ${shareText(workspace.shareRole!).toLowerCase()}` : runningFor ? `Running for ${runningFor}` : 'Running'}
-          </div>
+      <TemplateLogo template={workspace.template} size={19} box={34} radius={8} />
+      <div class="title">
+        <strong>{name}</strong>
+        <div class="status">
+          {viewer ? `Shared by ${workspace.spec.owner.username}, you may ${shareText(workspace.shareRole!).toLowerCase()}` : runningFor ? `Running for ${runningFor}` : 'Running'}
         </div>
-      {:else}
-        <button bind:this={backButton} type="button" class="close" aria-label="Back" onclick={() => void show('main')}><Icon name="chevron-left" size={17} /></button>
-        <div class="title"><strong>{view === 'picture' ? 'Picture' : 'Clipboard and files'}</strong></div>
-      {/if}
+      </div>
       <button bind:this={closeButton} type="button" class="close" aria-label="Close session controls"
         onclick={() => togglePanel(false)}><Icon name="x" size={17} /></button>
     </header>
 
     <div class="body">
-      {#if view === 'main'}
-        <div class="commands">
-          <Button block variant="primary" icon="monitor" aria-keyshortcuts="F" onclick={() => { open = false; ontogglefullscreen(); }}>{fullscreen ? 'Exit fullscreen' : 'Fullscreen'}</Button>
-        </div>
-        {#if direct}
-          <section aria-label="Sound">
-            <Switch label="Sound" checked={stats.audio ?? prefs.sound} onchange={setSound} />
-            {#if stats.audio ?? prefs.sound}
-              <Slider label="Volume" min={0} max={100} step={5} value={prefs.volume} unit="%" onchange={setVolume} />
-            {/if}
-            {#if !viewer}
-              <Switch label="Microphone" checked={stats.mic ?? prefs.mic} onchange={setMic} />
-            {/if}
-          </section>
-        {/if}
-        <div class="rows">
-          {#if direct}
-            <button type="button" class="row" onclick={() => void show('picture')}>
-              <Icon name="eye" size={16} />Picture
-              <span class="end">{pictureText}<Icon name="chevron-right" size={14} /></span>
-            </button>
-            <button type="button" class="row" onclick={() => void show('files')}>
-              <Icon name="copy" size={16} />Clipboard and files
-              <span class="end">{#if clipFromRemote}<span class="dot"></span>{/if}<Icon name="chevron-right" size={14} /></span>
-            </button>
-          {/if}
-          {#if !viewer}
-            <button type="button" class="row" onclick={() => { open = false; onopenshare(); }}><Icon name="share" size={16} />Share</button>
-          {/if}
-          {#if workspace.template?.multiMonitor}
-            <button type="button" class="row" onclick={onopensecondarydisplay}><Icon name="window" size={16} />Second display</button>
-          {/if}
-        </div>
-        {#if direct}
-          <section aria-label="This menu">
-            <Switch label="Hide the menu button" description="Move the pointer to the left edge to get it back" checked={hidden} disabled={savingHidden} onchange={(on) => void setHidden(on)} />
-          </section>
-        {/if}
-      {:else if view === 'picture'}
+      {#if direct}
         <!-- Always there, also before the first numbers: nothing below may move. -->
         <dl class="facts">
           {#each liveFacts as f (f.unit)}<div><dt>{f.label}</dt><dd>{f.value}<span>{f.unit}</span></dd></div>{/each}
         </dl>
-        {#if isGame && streamed}
-          <section><p class="size">{streamed[0]} × {streamed[1]}, the size of your screen. It stays so while the game runs.</p></section>
-        {:else if !viewer}
+      {/if}
+      <div class="commands">
+        <button aria-keyshortcuts="F" type="button" onclick={() => { open = false; ontogglefullscreen(); }}>
+          <Icon name="monitor" size={16} />{fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+        </button>
+        {#if workspace.template?.multiMonitor}
+          <button type="button" onclick={onopensecondarydisplay}><Icon name="window" size={16} />Display 2</button>
+        {/if}
+        {#if !viewer}
+          <button type="button" onclick={() => { open = false; onopenshare(); }}><Icon name="share" size={16} />Share</button>
+        {/if}
+      </div>
+
+      {#if direct}
+        {#if !viewer && !isGame}
           <section>
             <h3>Resolution</h3>
             <Segmented block value={prefs.res} items={[
@@ -571,61 +592,84 @@
             <button class="auto" disabled={!prefs.scales?.[prefs.res]} onclick={() => setScale(0)}>Auto scale ({automatic}%)</button>
           </section>
         {/if}
-      {:else}
-        <div class="rows">
-          <h3>Clipboard</h3>
-          <textarea aria-label="Clipboard inside the session" rows="3" readonly={viewer}
-            placeholder={viewer ? 'Nothing copied inside yet' : 'Text to paste inside'}
-            bind:value={clip} oninput={() => { clipFromRemote = false; clipSent = false; }}></textarea>
-          <div class="clip-actions">
-            <span>{clipFromRemote ? 'Copied inside' : ''}</span>
-            {#if !viewer}
-              <Button size="sm" disabled={!clip} onclick={sendClip}>{clipSent ? 'Sent' : 'Send'}</Button>
-            {/if}
-          </div>
-        </div>
-        {#if !viewer}
-          <div class="rows">
+        <section aria-label="Audio">
+          <Switch label="Speakers" checked={stats.audio ?? prefs.sound} onchange={setSound} />
+          <Slider label="Volume" min={0} max={100} step={5} value={prefs.volume} unit="%" onchange={setVolume} />
+          {#if !viewer}
+            <Switch label="Microphone" checked={stats.mic ?? prefs.mic} onchange={setMic} />
+          {/if}
+        </section>
+        <section aria-label="Display">
+          {#if isGame && !viewer}
+            <Switch label="Keep the mouse in the game" description="Alt+Tab lets it out" checked={prefs.hold !== false} onchange={(on) => save({ hold: on })} />
+          {/if}
+          <Switch label="Show live numbers" checked={showStats} disabled={savingOwn} onchange={(on) => void saveOwn({ hideControls: hidden, showStats: on })} />
+          <Switch label="Hide the menu button" description="Comes back at the left edge" checked={hidden} disabled={savingOwn} onchange={(on) => void saveOwn({ hideControls: on, showStats })} />
+        </section>
+        <section class="transfer" aria-label="Transfer">
+          <button type="button" class="row" aria-expanded={clipboardOpen} onclick={() => (clipboardOpen = !clipboardOpen)}>
+            <Icon name="copy" size={16} />Clipboard
+            {#if clipFromRemote && !clipboardOpen}<span class="dot"></span>{/if}
+            <span class="end"><Icon name={clipboardOpen ? 'chevron-up' : 'chevron-down'} size={14} /></span>
+          </button>
+          {#if clipboardOpen}
+            <textarea aria-label="Clipboard inside the session" rows="3" readonly={viewer}
+              placeholder={viewer ? 'Nothing copied inside yet' : 'Text to paste inside'}
+              bind:value={clip} oninput={() => { clipFromRemote = false; clipSent = false; }}></textarea>
+            <div class="clip-actions">
+              <span>{clipFromRemote ? 'Copied inside' : ''}</span>
+              {#if !viewer}
+                <Button size="sm" disabled={!clip} onclick={sendClip}>{clipSent ? 'Sent' : 'Send'}</Button>
+              {/if}
+            </div>
+          {/if}
+          {#if !viewer}
             <button type="button" class="row" onclick={startUpload}>
               <Icon name="upload" size={16} />Upload file
               <span class="end">To home folder</span>
             </button>
-            {#if upload}
-              <p role="status" class="hud-upload is-{upload.state}" transition:fade={{ duration: 120 }}>
-                <Icon name={upload.state === 'busy' ? 'spinner' : upload.state === 'done' ? 'check' : 'alert-circle'} size={14} />
-                <span>
-                  {upload.state === 'busy' ? 'Uploading' : upload.state === 'done' ? 'Uploaded' : 'Upload failed'}
-                  <strong>{upload.name}</strong>
-                  {#if upload.state === 'failed' && upload.message}{upload.message}{/if}
-                </span>
-              </p>
-            {/if}
-            {#if workspace.resetAllowed}
-              <button type="button" class="row wipe" disabled={resetting} onclick={() => (confirmResetOpen = true)}>
-                <Icon name="trash" size={16} />Empty home folder
-              </button>
-            {/if}
-          </div>
-        {/if}
+          {/if}
+          {#if upload}
+            <p role="status" class="hud-upload is-{upload.state}" transition:fade={{ duration: 120 }}>
+              <Icon name={upload.state === 'busy' ? 'spinner' : upload.state === 'done' ? 'check' : 'alert-circle'} size={14} />
+              <span>
+                {upload.state === 'busy' ? 'Uploading' : upload.state === 'done' ? 'Uploaded' : 'Upload failed'}
+                <strong>{upload.name}</strong>
+                {#if upload.state === 'failed' && upload.message}{upload.message}{/if}
+              </span>
+            </p>
+          {/if}
+        </section>
+      {/if}
+      {#if !viewer && workspace.resetAllowed}
+        <div class="home-section">
+          <button type="button" class="row" aria-expanded={homeOpen} onclick={() => (homeOpen = !homeOpen)}>
+            <Icon name="hard-drive" size={16} />Home folder
+            <span class="end"><Icon name={homeOpen ? 'chevron-up' : 'chevron-down'} size={14} /></span>
+          </button>
+          {#if homeOpen}
+            <button type="button" class="row wipe" disabled={resetting} onclick={() => (confirmResetOpen = true)}>
+              <Icon name="trash" size={16} />Empty home folder
+            </button>
+          {/if}
+        </div>
       {/if}
     </div>
 
-    {#if view === 'main'}
-      <footer>
-        {#if viewer}
-          <Button block onclick={ondisconnect} icon="log-out">Leave session</Button>
-        {:else}
-          <div class="idle">
-            <span>{remainingSeconds === null ? 'Stays open while you are connected' : `Closes when idle in ${Math.ceil(remainingSeconds / 60)} min`}</span>
-            <Button size="sm" variant="ghost" aria-keyshortcuts="Y" loading={extending} onclick={onextend}>Keep running</Button>
-          </div>
-          <div class="actions">
-            <Button icon="log-out" onclick={ondisconnect}>Leave session</Button>
-            <Button icon="power" variant="danger" loading={stopping} onclick={stop}>Stop</Button>
-          </div>
-        {/if}
-      </footer>
-    {/if}
+    <footer>
+      {#if viewer}
+        <Button block onclick={ondisconnect} icon="log-out">Leave session</Button>
+      {:else}
+        <div class="idle">
+          <span>{remainingSeconds === null ? 'Stays open while you are connected' : `Closes when idle in ${Math.ceil(remainingSeconds / 60)} min`}</span>
+          <Button size="sm" variant="ghost" aria-keyshortcuts="Y" loading={extending} onclick={onextend}>Keep running</Button>
+        </div>
+        <div class="actions">
+          <Button icon="log-out" onclick={ondisconnect}>Leave session</Button>
+          <Button icon="power" variant="danger" loading={stopping} onclick={stop}>Stop</Button>
+        </div>
+      {/if}
+    </footer>
   </div>
 {/if}
 
@@ -684,6 +728,24 @@
   @media (prefers-reduced-motion: reduce) {
     .handle { transition: none; }
   }
+  .numbers {
+    position: absolute;
+    top: var(--space-2);
+    right: var(--space-2);
+    z-index: 30;
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    background: color-mix(in srgb, var(--bg-100) 80%, transparent);
+    border-radius: 6px;
+    color: var(--ink);
+    font-size: 12px;
+    line-height: 18px;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+  .numbers div { display: flex; justify-content: space-between; gap: var(--space-4); }
+  .numbers dt { opacity: 0.7; }
+  .numbers dd { margin: 0; }
   .scrim { inset: 0; z-index: 41; background: rgb(0 0 0 / 12%); cursor: default; }
   .panel, .hud-warning {
     background: var(--bg-100);
@@ -724,7 +786,7 @@
   .facts dd { margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; white-space: nowrap; }
   .facts dd span { margin-left: var(--space-1); font-size: 12px; font-weight: 400; color: var(--ink-muted); }
   .body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-  header, .status, .row, .clip-actions, .idle, .hud-upload {
+  header, .status, .commands, .commands button, .row, .clip-actions, .idle, .hud-upload {
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -736,24 +798,24 @@
   .dot { width: 6px; height: 6px; background: var(--success); border-radius: 50%; flex: none; }
   .close, .end { display: grid; place-items: center; }
   .panel .close { width: 32px; height: 32px; color: var(--ink-muted); border-radius: 6px; }
-  .commands { padding: 0 var(--space-4) var(--space-4); }
+  .commands { padding: 0 var(--space-4) var(--space-3); gap: var(--space-2); flex-wrap: wrap; }
+  .commands button { justify-content: center; gap: var(--space-1); flex: auto; min-height: 32px; padding: 0 var(--space-2); border-radius: 6px; font-size: 12px; border: 1px solid var(--line-strong); }
   .panel button:hover { background: var(--hover); color: var(--ink); }
   button:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-  section, .rows, footer { border-top: 1px solid var(--line); }
+  section, .home-section, footer { border-top: 1px solid var(--line); }
   section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); padding: var(--space-4); }
   h3 { font-weight: 500; font-size: 13px; margin: 0 0 calc(var(--space-1) * -1); }
-  .rows { padding: var(--space-2); }
-  .rows h3 { margin: var(--space-2) var(--space-2) var(--space-1); }
+  .transfer, .home-section { padding: var(--space-1) var(--space-2); gap: 0; }
+  .transfer:has(+ .home-section) { padding-bottom: 0; }
+  .transfer + .home-section { border-top: 0; padding-top: 0; }
   section :global(.u-slider) { --inverse: var(--accent); }
   section :global(.u-slider-value) { font-size: 13px; }
   section :global(.u-field-label) { font-weight: 400; }
   .panel .row { width: 100%; padding: var(--space-2); border-radius: 6px; text-align: left; }
-  .row :global(svg) { color: var(--ink-muted); }
-  .end { margin-left: auto; grid-auto-flow: column; gap: var(--space-2); }
+  .row :global(svg), .commands :global(svg) { color: var(--ink-muted); }
+  .end { margin-left: auto; }
   .panel .wipe, .panel .wipe:hover { color: var(--danger); }
   textarea {
-    display: block;
-    width: calc(100% - 2 * var(--space-2));
     margin: var(--space-1) var(--space-2);
     padding: var(--space-2) var(--space-3);
     background: var(--bg-000);
@@ -780,7 +842,7 @@
   }
   @media (pointer: coarse) {
     .handle { width: 40px; }
-    .panel .row { min-height: 42px; }
+    .panel .row, .commands button { min-height: 42px; }
   }
   .hud-link { align-self: flex-start; padding: 2px var(--space-1); border: 0; background: none; color: var(--ink-muted); font: inherit; font-size: 12px; cursor: pointer; }
   .hud-link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }

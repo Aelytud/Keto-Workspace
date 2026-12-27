@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 import bfme
+import metrics
 
 
 class Launcher(unittest.TestCase):
@@ -15,7 +16,7 @@ class Launcher(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         bfme.GAMES, bfme.LICENSES, bfme.RUN = root / "share", root / "license", root / "run"
-        bfme.PREFIX, bfme.ACTIVE = root / "wine", root / "active_variant"
+        bfme.PREFIX, bfme.ACTIVE, bfme.RECORD = root / "wine", root / "active_variant", root / "record.json"
         for name, text in {"base/Game.exe": "old", "base/Data/a.big": "a", "mod/lotrbfme2ep1.exe": "ep1",
                            "base/GAME2.DAT": "foreign", "base-bfme2-1.06/LotrBfme2.exe": "bfme2"}.items():
             path = bfme.GAMES / name
@@ -30,6 +31,31 @@ class Launcher(unittest.TestCase):
                               if p.is_file() and p.name != ".source.json"},
                              {"Game.exe": "old", "Data/a.big": "a", "GAME2.DAT": "foreign"})
             self.assertEqual((target / "Game.exe").is_symlink(), not copy)
+
+    def test_the_record_adds_up_and_survives_a_broken_file(self):
+        variant = bfme.Variant(id="v", name="V", game="bfme2", source="base", exe="game.exe")
+        bfme.RECORD.write_text("{broken")
+        bfme.count(variant, starts=1)
+        bfme.count(variant, played_seconds=15)
+        bfme.count(variant, played_seconds=15, crashes=1)
+        self.assertEqual(bfme.record(), {"v": {"starts": 1, "crashes": 1, "played_seconds": 30}})
+
+    def test_statistics_of_the_games_become_numbers(self):
+        folder = bfme.user_dir(bfme.GAMES_KNOWN["rotwk"])
+        folder.mkdir(parents=True)
+        (folder / "teRealTimeStats.ini").write_text(
+            "ElvesAverageGameTime = 1.#INF\r\nElvesUnitsKilledRTS = 12\r\nElvesTimePlayed = 280\r\n"
+            "MenWinsVsAI = 3\r\nFavoriteSide = Elves\r\nUseMapListTooltips = 1\r\n")
+        with mock.patch.dict("os.environ", {"KETO_USER": 'a"b'}):
+            rows = list(metrics.profiles())
+        self.assertEqual(rows[0], 'bfme_profile{player="a\\"b",game="rotwk",army="Elves",profile="te",stat="units_killed"} 12.0')
+        self.assertEqual([r.split("stat=")[1] for r in rows],
+                         ['"units_killed"} 12.0', '"time_played"} 280.0', '"wins_vs_ai"} 3.0'])
+
+    def test_the_page_stands_without_a_game(self):
+        with mock.patch.object(metrics, "PROC", bfme.PREFIX):
+            text = metrics.page()
+        self.assertIn('bfme_game_running{player="",variant=""} 0', text)
 
     def test_the_start_waits_for_the_size_of_the_browser(self):
         now = [0]

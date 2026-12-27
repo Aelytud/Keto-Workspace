@@ -21,3 +21,4 @@ kubeconfig*.yaml
 *.swo
 .idea/
 .vscode/
+__pycache__/

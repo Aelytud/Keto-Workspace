@@ -275,6 +275,17 @@
     else void stop(ws);
   }
 
+  /** A closed session whose files are no longer wanted. */
+  let wipeAsk = $state<WorkspaceDto | null>(null);
+  async function wipe(ws: WorkspaceDto): Promise<void> {
+    try {
+      await ketoApi.deleteWorkspace(ws.name);
+      await load();
+    } catch (err) {
+      pushToast({ title: 'Could not delete the files', description: errorMessage(err), tone: 'danger' });
+    }
+  }
+
   async function stop(ws: WorkspaceDto): Promise<void> {
     if (busy) return;
     busy = ws.name;
@@ -464,17 +475,14 @@
                       title={r.t.spec.displayName}
                       icon={templateLogo({ name: r.t.name, displayName: r.t.spec.displayName, icon: r.t.spec.icon })}
                       fallbackIcon={kindIcon(r.t.spec.category, r.t.name)}
-                      meta={off ? 'not available right now' : r.t.availability.status === 'Busy' ? 'no room right now' : kept(r.t) ? 'your files are waiting' : r.t.spec.category}
+                      meta={off ? 'not available right now' : r.t.availability.status === 'Busy' ? 'no room right now' : kept(r.t) ? 'closed, files kept' : r.t.spec.category}
                       {off}
-                      action={busy === r.t.name ? 'Starting…' : off ? undefined : kept(r.t) && !r.t.spec.choices?.length ? 'Resume ↵' : 'Start ↵'}
+                      action={busy === r.t.name ? 'Starting…' : off ? undefined : 'Start ↵'}
                       current={i === cursor}
                       tabindex={i === cursor ? 0 : -1}
                       onpointermove={() => { if (!listEl?.contains(document.activeElement)) cursor = i; }}
                       onclick={() => run(r)}
                     />
-                    {#if canLaunch && !off}
-                      <Button variant="ghost" icon="play" label="Start {r.t.spec.displayName}" tooltip={kept(r.t) && !r.t.spec.choices?.length ? 'Resume' : 'Start'} loading={busy === r.t.name} onclick={() => run(r)} />
-                    {/if}
                   {/if}
                 </li>
               {:else}
@@ -569,7 +577,7 @@
               <p class="kx-bad">{t.availability.status === 'NodeOffline' ? 'It cannot be started right now. Try again later.' : 'Everything is in use right now. It starts as soon as there is room.'}</p>
             {/if}
             <div class="kx-actions">
-              <Button variant="primary" size="sm" loading={busy === t.name} disabled={!canLaunch || atLimit || t.availability.status === 'NodeOffline'} onclick={() => void start(t)}>{saved && !t.spec.choices?.length ? 'Resume' : 'Start'}</Button>
+              <Button variant="primary" size="sm" loading={busy === t.name} disabled={!canLaunch || atLimit || t.availability.status === 'NodeOffline'} onclick={() => void start(t)}>Start</Button>
             </div>
             {#if atLimit}<p class="kx-hint">{limitText} Stop one first.</p>{/if}
             {#if t.spec.choices?.length}
@@ -585,6 +593,7 @@
             {#if saved}
               <div class="kx-links">
                 <a class="kx-more" href="/workspaces?ws={encodeURIComponent(saved.name)}">Files and details</a>
+                {#if canLaunch && saved.resetAllowed}<button type="button" class="kx-more" onclick={() => (wipeAsk = saved)}>Delete files…</button>{/if}
               </div>
             {/if}
           {/if}
@@ -601,6 +610,16 @@
   tone={stopAsk?.spec.ephemeral ? 'danger' : 'neutral'}
   onclose={() => (stopAsk = null)}
   onconfirm={() => { const ws = stopAsk; stopAsk = null; if (ws) void stop(ws); }}
+/>
+
+<ConfirmDialog
+  open={wipeAsk !== null}
+  title={`Delete the files of ${wipeAsk?.template?.displayName ?? wipeAsk?.name ?? ''}?`}
+  description="It is closed already. This deletes everything saved in it for good; the next start begins fresh."
+  confirmLabel="Delete files"
+  tone="danger"
+  onclose={() => (wipeAsk = null)}
+  onconfirm={() => { const ws = wipeAsk; wipeAsk = null; if (ws) void wipe(ws); }}
 />
 
 {#if shareFor}
