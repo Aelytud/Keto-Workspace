@@ -29,6 +29,7 @@ LICENSES = HOME / "license"
 RUN = HOME / "games"
 ACTIVE = HOME / "active_variant"
 RECORD = HOME / "keto-record.json"            # starts, crashes and seconds per variant, for metrics.py
+MATCHES = HOME / "keto-matches.json"          # see matches.py
 FRAMES = Path("/dev/shm/keto-frames")         # written by d3d9.c
 APP_PATHS = r"HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\App Paths"
 EA = r"HKEY_LOCAL_MACHINE\Software\Electronic Arts"

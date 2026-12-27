@@ -383,6 +383,17 @@
   let showStats = $state(false);
   let savingOwn = $state(false);
   let near = $state(false);
+  /** Where the picture begins: a game keeps its shape, so a window of another shape has black bars. */
+  let edge = $state(0);
+  const beside = (x: number, y: number): boolean => x <= edge + (near ? 48 : 12) && Math.abs(y - (frame?.clientHeight ?? 0) / 2) <= 110;
+  $effect(() => {
+    const f = frame;
+    const size = gameSize;
+    if (!f || !size) return void (edge = 0);
+    const measure = new ResizeObserver(() => (edge = Math.max(0, Math.round((f.clientWidth - f.clientHeight * (size[0] / size[1])) / 2))));
+    measure.observe(f);
+    return () => measure.disconnect();
+  });
   $effect(() => {
     void ketoApi.getPreferences().then((p) => ({ hideControls: hidden, showStats } = p)).catch(() => {});
   });
@@ -404,8 +415,8 @@
     if (!hidden || !direct || !f) return;
     let win: Window | null = null;
     const look = (e: PointerEvent) => {
-      const middle = f.clientHeight / 2;
-      near = e.clientX <= (near ? 48 : 12) && Math.abs(e.clientY - middle) <= 110;
+      if (f.contentDocument?.pointerLockElement) return;
+      near = beside(e.clientX, e.clientY);
     };
     const events = ['pointermove', 'pointerdown'] as const;
     const stop = () => {
@@ -436,27 +447,70 @@
    * of the game and has to be held for that.
    */
   const holds = $derived(isGame && !viewer && direct && prefs.hold !== false);
+  /** The game's own pointer is on the button. It is drawn in the picture, so the browser cannot tell. */
+  let over = $state(false);
   $effect(() => {
     const f = frame;
     if (!holds || !f) return;
-    let doc: Document | null = null;
-    const hold = (e: MouseEvent) => {
-      const field = doc?.getElementById('overlayInput');
-      if (open || !field || e.target !== field || doc?.pointerLockElement) return;
+    let win: Window | null = null;
+    let at = { x: 0, y: 0 };
+    const isLocked = () => Boolean(f.contentDocument?.pointerLockElement);
+    const move = (e: PointerEvent) => {
+      if (!isLocked()) return;
+      const [w, h] = gameSize ?? [f.clientWidth, f.clientHeight];
+      const width = f.clientWidth - 2 * edge;
+      const top = Math.max(0, (f.clientHeight - width * (h / w)) / 2);
+      // The game stops its pointer at the edges of the picture: there both are at the same place again
+      at = {
+        x: Math.min(edge + width, Math.max(edge, at.x + e.movementX)),
+        y: Math.min(f.clientHeight - top, Math.max(top, at.y + e.movementY))
+      };
+      near = beside(at.x, at.y);
+      over = at.x <= edge + 28 && Math.abs(at.y - f.clientHeight / 2) <= 30;
+    };
+    const press = (e: MouseEvent) => {
+      if (isLocked()) {
+        if (!over || e.button !== 0) return;
+        // This click is for the button, the game must not see it
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (e.type === 'mousedown') togglePanel(true);
+        return;
+      }
+      const field = f.contentDocument?.getElementById('overlayInput');
+      if (e.type !== 'mousedown' || open || !field || e.target !== field) return;
+      at = { x: e.clientX, y: e.clientY };
       // Refused for a second after Esc: the next click takes it
       void Promise.resolve(field.requestPointerLock()).catch(() => {});
     };
+    const free = () => {
+      if (!isLocked()) near = over = false;
+    };
+    const stop = () => {
+      try {
+        win?.removeEventListener('pointermove', move, true);
+        win?.removeEventListener('pointerdown', press, true);
+        win?.removeEventListener('mousedown', press, true);
+        win?.document.removeEventListener('pointerlockchange', free);
+      } catch {
+        /* frame navigated away */
+      }
+    };
     const listen = () => {
-      doc?.removeEventListener('mousedown', hold, true);
-      doc = f.contentDocument;
-      doc?.addEventListener('mousedown', hold, true);
+      stop();
+      win = f.contentWindow;
+      win?.addEventListener('pointermove', move, true);
+      win?.addEventListener('pointerdown', press, true);
+      win?.addEventListener('mousedown', press, true);
+      win?.document.addEventListener('pointerlockchange', free);
     };
     f.addEventListener('load', listen);
     listen();
     return () => {
       f.removeEventListener('load', listen);
-      doc?.removeEventListener('mousedown', hold, true);
-      doc?.exitPointerLock();
+      stop();
+      near = over = false;
+      f.contentDocument?.exitPointerLock();
     };
   });
   $effect(() => {
@@ -538,7 +592,7 @@
 <svelte:document onfullscreenchange={() => (fullscreen = Boolean(document.fullscreenElement))} />
 
 {#if !open}
-  <button bind:this={handle} type="button" class={['handle', { 'is-away': away }]} aria-keyshortcuts="C" aria-label="Open the {name} panel"
+  <button bind:this={handle} type="button" class={['handle', { 'is-away': away, 'is-over': over }]} style:left="{edge}px" aria-keyshortcuts="C" aria-label="Open the {name} panel"
     title="Session controls" onpointerleave={() => (near = false)} onclick={() => togglePanel(true)}>
     <Icon name="sliders" size={16} />
   </button>
@@ -723,7 +777,7 @@
     box-shadow: var(--shadow-pop);
   }
   .handle { transition: translate 150ms ease-out, opacity 150ms ease-out; }
-  .handle:hover, .handle:focus-visible { color: var(--ink); }
+  .handle:hover, .handle:focus-visible, .handle.is-over { color: var(--ink); background: var(--bg-200); }
   .handle.is-away:not(:focus-visible) { translate: -100% -50%; opacity: 0; pointer-events: none; }
   @media (prefers-reduced-motion: reduce) {
     .handle { transition: none; }

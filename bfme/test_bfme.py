@@ -1,6 +1,7 @@
 """python3 -m unittest discover bfme"""
 import os
 import json
+import struct
 import tempfile
 import unittest
 from dataclasses import replace
@@ -8,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 import bfme
+import matches
 import metrics
 
 
@@ -61,6 +63,39 @@ class Launcher(unittest.TestCase):
         self.assertEqual(rows[0], 'bfme_profile{player="a\\"b",game="rotwk",army="Elves",profile="te",stat="units_killed"} 12.0')
         self.assertEqual([r.split("stat=")[1] for r in rows],
                          ['"units_killed"} 12.0', '"time_played"} 280.0', '"wins_vs_ai"} 3.0'])
+
+    def test_a_recording_becomes_a_match(self):
+        bfme.MATCHES = bfme.PREFIX.parent / "matches.json"
+        game = bfme.GAMES_KNOWN["rotwk"]
+        folder = bfme.user_dir(game) / "Replays"
+        folder.mkdir(parents=True)
+        file = folder / "Last Replay.BfME2Replay"
+        head = (b"\0L\0a\0s\0t\0\0;M=387maps/map mp carnen mire;MC=E6CB7479;MS=786408;SI=-1;GR=1 0 1 100 ;"
+                b"S=Hme,A630004,8094,TT,5,1,-1,-1,0,1,22:CE,-1,-1,-1,-1,0,1:Hyou,A630005,8094,TT,5,0,-1:X:X:X;\x000\0\x1a")
+        file.write_bytes(b"BFME2RPL" + struct.pack("<II", 1000, 0) + head)
+        self.assertEqual(matches.collect("v", game), [])          # still running
+        text = b"PlayerTemplate FactionMen\nEnd\nPlayerTemplate FactionWild\nEnd\n"
+        name = b"data\\ini\\playertemplate.ini\0"
+        size = 16 + 8 + len(name)
+        (bfme.RUN / "v").mkdir(parents=True)
+        (bfme.RUN / "v/_a.big").write_bytes(b"BIGF" + struct.pack(">III", 0, 1, size) + struct.pack(">II", size, len(text))
+                                            + name + text)
+        file.write_bytes(b"BFME2RPL" + struct.pack("<II", 1000, 1928) + head)
+        for _ in range(2):                                        # counted once, however often somebody asks
+            self.assertEqual(matches.collect("v", game), [
+                {"began": 1000, "seconds": 928, "army": "Goblins", "against": "Easy computer, you", "map": "Carnen Mire",
+                 "variant": "v"}])
+        file.write_bytes(b"something else")
+        self.assertEqual(len(matches.collect("v", game)), 1)
+
+    def test_the_longest_picture_stays_until_somebody_asks(self):
+        bfme.FRAMES = bfme.PREFIX.parent / "frames"
+        pictures = metrics.Pictures()
+        for text in ("100 812.5 3 2 1", "160 17.0 3 2 1"):
+            bfme.FRAMES.write_text(text)
+            pictures.look()
+        self.assertEqual(pictures.look(), (160, [3, 2, 1]))
+        self.assertEqual([pictures.take(), pictures.take()], [812.5, 0])
 
     def test_the_page_stands_without_a_game(self):
         with mock.patch.object(metrics, "PROC", bfme.PREFIX):

@@ -35,5 +35,5 @@ RUN pacman -Syu --noconfirm --needed \
 
 COPY --chmod=0755 autostart_wayland /defaults/
 # The folder exists already: BuildKit would give it the mode of the files, and nobody but root could open it
-COPY --chmod=0644 bfme.py menu.py metrics.py /opt/keto-bfme/
+COPY --chmod=0644 bfme.py menu.py metrics.py matches.py /opt/keto-bfme/
 COPY --from=guard --chmod=0644 /d3d9.dll /d3dx9_27.dll /opt/keto-bfme/

@@ -7,6 +7,10 @@
  * this maps a page of zeros there and lets the read run again. The game files stay untouched, which matches
  * between players depend on.
  *
+ * The games guard their data with a mutex and take it many thousand times in a busy second. Wine asks its server for
+ * every step of that where the kernel has no ntsync (Talos), and the picture stands still for a second or more. A mutex
+ * without a name is only used inside the game, so critical sections do the same without asking anybody.
+ *
  * It also counts the pictures the game shows, once a second into FRAMES, for the statistics (metrics.py).
  */
 #define COBJMACROS
@@ -42,6 +46,7 @@ static void count_frame(void)
     static LARGE_INTEGER frequency, last, written;
     static unsigned long long frames;
     static double longest;
+    static unsigned long slow[3];                 /* pictures that took over 50, 100 and 250 ms */
     LARGE_INTEGER now;
     double ms;
 
@@ -53,13 +58,17 @@ static void count_frame(void)
     frames++;
     if (ms > longest)
         longest = ms;
-    if (now.QuadPart - written.QuadPart >= frequency.QuadPart) {
-        char line[64];
+    slow[0] += ms > 50;
+    slow[1] += ms > 100;
+    slow[2] += ms > 250;
+    if (ms > 50 || now.QuadPart - written.QuadPart >= frequency.QuadPart) {
+        char line[96];
         DWORD done;
         HANDLE file = CreateFileA(FRAMES, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
 
         if (file != INVALID_HANDLE_VALUE) {
-            WriteFile(file, line, snprintf(line, sizeof(line), "%llu %.1f\n", frames, longest), &done, NULL);
+            WriteFile(file, line, snprintf(line, sizeof(line), "%llu %.1f %lu %lu %lu\n", frames, longest, slow[0],
+                                          slow[1], slow[2]), &done, NULL);
             CloseHandle(file);
         }
         written = now;
@@ -113,12 +122,203 @@ IDirect3D9 *WINAPI Direct3DCreate9(UINT version)
     return d3d;
 }
 
+/* The lock behind a mutex, by its handle; handles are small multiples of four */
+static CRITICAL_SECTION *locks[1 << 14];
+
+static CRITICAL_SECTION *lock_of(HANDLE handle)
+{
+    ULONG_PTR number = (ULONG_PTR)handle >> 2;
+
+    return ((ULONG_PTR)handle & 3) == 0 && number < ARRAYSIZE(locks) ? locks[number] : NULL;
+}
+
+static HANDLE WINAPI fast_create(SECURITY_ATTRIBUTES *security, BOOL owned, const char *name)
+{
+    HANDLE handle = CreateMutexA(security, name ? owned : FALSE, name);
+    ULONG_PTR number = (ULONG_PTR)handle >> 2;
+    CRITICAL_SECTION *lock;
+
+    if (name || !handle)
+        return handle;
+    if (number < ARRAYSIZE(locks) && (lock = HeapAlloc(GetProcessHeap(), 0, sizeof(*lock)))) {
+        InitializeCriticalSection(lock);
+        if (owned)
+            EnterCriticalSection(lock);
+        locks[number] = lock;
+    } else if (owned) {
+        WaitForSingleObject(handle, INFINITE);
+    }
+    SetLastError(ERROR_SUCCESS);
+    return handle;
+}
+
+static DWORD WINAPI fast_wait(HANDLE handle, DWORD timeout)
+{
+    CRITICAL_SECTION *lock = lock_of(handle);
+    DWORD start;
+
+    if (!lock)
+        return WaitForSingleObject(handle, timeout);
+    if (timeout == INFINITE) {
+        EnterCriticalSection(lock);
+        return WAIT_OBJECT_0;
+    }
+    for (start = GetTickCount(); !TryEnterCriticalSection(lock); Sleep(1))
+        if (GetTickCount() - start >= timeout)
+            return WAIT_TIMEOUT;
+    return WAIT_OBJECT_0;
+}
+
+/* The sound library waits for its mutex or the event that ends it, whichever comes first. */
+static DWORD WINAPI fast_wait_any(DWORD count, const HANDLE *handles, BOOL all, DWORD timeout)
+{
+    HANDLE others[MAXIMUM_WAIT_OBJECTS];
+    DWORD places[MAXIMUM_WAIT_OBJECTS], start = GetTickCount(), rest = 0, i, result;
+
+    for (i = 0; i < count && i < MAXIMUM_WAIT_OBJECTS; i++)
+        if (!lock_of(handles[i])) {
+            others[rest] = handles[i];
+            places[rest++] = i;
+        }
+    if (rest == count || all || count > MAXIMUM_WAIT_OBJECTS)
+        return WaitForMultipleObjects(count, handles, all, timeout);
+    for (;;) {
+        for (i = 0; i < count; i++) {
+            CRITICAL_SECTION *lock = lock_of(handles[i]);
+
+            if (lock && TryEnterCriticalSection(lock))
+                return WAIT_OBJECT_0 + i;
+        }
+        if (timeout != INFINITE && GetTickCount() - start >= timeout)
+            return WAIT_TIMEOUT;
+        if (!rest) {
+            Sleep(1);
+            continue;
+        }
+        result = WaitForMultipleObjects(rest, others, FALSE, 1);
+        if (result < WAIT_OBJECT_0 + rest)
+            return WAIT_OBJECT_0 + places[result - WAIT_OBJECT_0];
+        if (result != WAIT_TIMEOUT)
+            return result;
+    }
+}
+
+static BOOL WINAPI fast_release(HANDLE handle)
+{
+    CRITICAL_SECTION *lock = lock_of(handle);
+
+    if (!lock)
+        return ReleaseMutex(handle);
+    if (lock->OwningThread != ULongToHandle(GetCurrentThreadId())) {
+        SetLastError(ERROR_NOT_OWNER);
+        return FALSE;
+    }
+    LeaveCriticalSection(lock);
+    return TRUE;
+}
+
+static BOOL WINAPI fast_close(HANDLE handle)
+{
+    CRITICAL_SECTION *lock = lock_of(handle);
+
+    if (lock) {                                   /* the number is free for another object once it is closed */
+        locks[(ULONG_PTR)handle >> 2] = NULL;
+        DeleteCriticalSection(lock);
+        HeapFree(GetProcessHeap(), 0, lock);
+    }
+    return CloseHandle(handle);
+}
+
+/*
+ * The game made some before it loaded this file, and holds the busiest of them while it does. Taken over is what is
+ * free or held by this thread, as often as it holds it; a mutex of another thread, or with a name, stays one.
+ */
+static void adopt_mutexes(void)
+{
+    LONG (WINAPI *query_mutant)(HANDLE, int, void *, ULONG, ULONG *) =
+        (void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtQueryMutant");
+    LONG (WINAPI *query_object)(HANDLE, int, void *, ULONG, ULONG *) =
+        (void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtQueryObject");
+    struct { LONG count; BOOLEAN owned, abandoned; } state;
+    struct { USHORT length, size; WCHAR *text; WCHAR room[256]; } name;
+    CRITICAL_SECTION *lock;
+    ULONG_PTR number;
+
+    for (number = 1; number < ARRAYSIZE(locks); number++) {
+        HANDLE handle = (HANDLE)(number << 2);
+
+        if (query_mutant(handle, 0, &state, sizeof(state), NULL) || (state.count != 1 && !state.owned) ||
+            query_object(handle, 1, &name, sizeof(name), NULL) || name.length)
+            continue;
+        if (!(lock = HeapAlloc(GetProcessHeap(), 0, sizeof(*lock))))
+            continue;
+        InitializeCriticalSection(lock);
+        for (; state.count < 1; state.count++) {  /* 1 is free, 0 taken once, -1 twice */
+            EnterCriticalSection(lock);
+            ReleaseMutex(handle);
+        }
+        locks[number] = lock;
+    }
+}
+
+static const struct { const char *name; void *mine; } hooks[] = {
+    {"CreateMutexA", (void *)fast_create}, {"WaitForSingleObject", (void *)fast_wait},
+    {"ReleaseMutex", (void *)fast_release}, {"CloseHandle", (void *)fast_close},
+    {"WaitForMultipleObjects", (void *)fast_wait_any},          /* not every file has this one */
+};
+#define NEEDED (ARRAYSIZE(hooks) - 1)
+
+/* Where a module keeps the addresses of these functions; whether it has all that belong together. */
+static BOOL find_slots(HMODULE file, void **slots[ARRAYSIZE(hooks)])
+{
+    BYTE *base = (BYTE *)file;
+    const IMAGE_NT_HEADERS *nt = (void *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    const IMAGE_DATA_DIRECTORY *table = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    const IMAGE_IMPORT_DESCRIPTOR *module = (void *)(base + table->VirtualAddress);
+    HMODULE kernel = GetModuleHandleA("kernel32.dll");
+    unsigned i;
+
+    if (!table->VirtualAddress)
+        return FALSE;
+    for (; module->Name; module++) {
+        void **slot = (void **)(base + module->FirstThunk);
+
+        if (!lstrcmpiA((char *)base + module->Name, "kernel32.dll"))
+            for (; *slot; slot++)
+                for (i = 0; i < ARRAYSIZE(hooks); i++)
+                    if (*slot == (void *)GetProcAddress(kernel, hooks[i].name))
+                        slots[i] = slot;
+    }
+    for (i = 0; i < NEEDED && slots[i]; i++)
+        ;
+    return i == NEEDED;
+}
+
+/* Puts these functions in place of the ones the game and its sound library import. */
+static void hook_mutexes(void)
+{
+    HMODULE files[] = {GetModuleHandleA(NULL), GetModuleHandleA("mss32.dll")};
+    void **slots[ARRAYSIZE(files)][ARRAYSIZE(hooks)] = {0};
+    void *before;
+    unsigned f, i;
+
+    for (f = 0; f < ARRAYSIZE(files); f++)        /* only together they keep each other's word */
+        if (files[f] && !find_slots(files[f], slots[f]))
+            return;
+    adopt_mutexes();
+    for (f = 0; f < ARRAYSIZE(files); f++)
+        for (i = 0; i < ARRAYSIZE(hooks); i++)
+            if (slots[f][i])
+                replace(slots[f][i], hooks[i].mine, &before);
+}
+
 BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, void *reserved)
 {
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(self);
         AddVectoredExceptionHandler(1, fill_hole);
+        hook_mutexes();
     }
     return TRUE;
 }

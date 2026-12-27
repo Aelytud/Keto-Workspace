@@ -1928,7 +1928,7 @@ dependencies = [
 
 [[package]]
 name = "keto-cli"
-version = "0.9.31"
+version = "0.9.32"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1950,7 +1950,7 @@ dependencies = [
 
 [[package]]
 name = "keto-core"
-version = "0.9.31"
+version = "0.9.32"
 dependencies = [
  "chrono",
  "k8s-openapi",
@@ -1970,7 +1970,7 @@ dependencies = [
 
 [[package]]
 name = "keto-operator"
-version = "0.9.31"
+version = "0.9.32"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1990,7 +1990,7 @@ dependencies = [
 
 [[package]]
 name = "keto-proxy"
-version = "0.9.31"
+version = "0.9.32"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2017,7 +2017,7 @@ dependencies = [
 
 [[package]]
 name = "keto-server"
-version = "0.9.31"
+version = "0.9.32"
 dependencies = [
  "anyhow",
  "async-trait",

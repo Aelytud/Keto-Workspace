@@ -1,0 +1,85 @@
+"""The matches somebody played, read from the recordings the games make of every one of them. The games themselves only
+keep statistics of profiles that play against the computer to the end.
+"""
+import json
+import re
+import struct
+import time
+
+import bfme
+
+KEEP = 200
+COMPUTER = {"E": "Easy", "M": "Medium", "H": "Hard", "B": "Brutal"}
+HEADER = re.compile(rb"M=(?P<map>[^;]*);.*?;S=(?P<slots>[^\0]*?):?;?\0(?P<own>-?\d+)\0", re.S)
+
+
+def armies(*folders):
+    """The armies in the order the game numbers them; of files with the same name the first archive wins."""
+    for path in [p for folder in folders for p in sorted(folder.glob("*.big"), key=lambda p: p.name.lower())]:
+        try:
+            with path.open("rb") as file:
+                kind, _, count, size = struct.unpack(">4sIII", file.read(16))
+                if not kind.startswith(b"BIG") or size > 32 << 20:
+                    continue
+                index = file.read(size)
+                at = index.lower().find(b"data\\ini\\playertemplate.ini\0")
+                if at < 8:
+                    continue
+                file.seek(struct.unpack_from(">I", index, at - 8)[0])
+                text = file.read(struct.unpack_from(">I", index, at - 4)[0]).decode("latin-1")
+        except (OSError, struct.error):
+            continue
+        return [name.removeprefix("Faction").replace("Wild", "Goblins") for name in re.findall(r"^\s*PlayerTemplate\s+(\S+)", text, re.M)]
+    return []
+
+
+def read(path):
+    """What the head of a recording says; None while the match runs or for a file that is none."""
+    with path.open("rb") as file:
+        raw = file.read(16384)
+    found = HEADER.search(raw)
+    if raw[:4] != b"BFME" or not found:
+        return None
+    began, ended = struct.unpack_from("<II", raw, 8)
+    if not began < ended < began + 86400:
+        return None
+    slots = [s.split(",") for s in found["slots"].decode("utf-8", "replace").split(":") if s[:1] in "HC"]
+    own = int(found["own"])
+    if not 0 <= own < len(slots) or slots[own][0][0] != "H":
+        return None
+
+    def number(slot):                            # behind name, address, port, state and colour; computers have no address
+        return int(slot[5] if slot[0][0] == "H" else slot[2])
+
+    others = [s[0][1:] if s[0][0] == "H" else COMPUTER.get(s[0][1:], "") + " computer"
+              for i, s in enumerate(slots) if i != own]
+    return {"began": began, "seconds": ended - began, "army": number(slots[own]), "against": ", ".join(sorted(others)),
+            "map": re.sub(r"^.*/(map )?(mp |wor )?", "", found["map"].decode("latin-1")).title()}
+
+
+def played():
+    try:
+        return list(json.loads(bfme.MATCHES.read_text()))
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def collect(variant, game):
+    """Adds the last match to the list in the home once it is over: the next one takes the place of its recording."""
+    folder = bfme.user_dir(game) / "Replays"
+    newest = max(folder.glob("*Replay"), key=lambda p: p.stat().st_mtime, default=None)
+    match = newest and read(newest)
+    known = played()
+    if not match or any(m["began"] == match["began"] for m in known):
+        return known
+    names = armies(bfme.RUN / f"{variant}_mod", bfme.RUN / variant)
+    match["army"] = names[match["army"]] if 0 <= match["army"] < len(names) else "Random"
+    known = [*known, match | {"variant": variant}][-KEEP:]
+    part = bfme.MATCHES.with_suffix(".part")
+    part.write_text(json.dumps(known))
+    part.replace(bfme.MATCHES)
+    return known
+
+
+def recent(matches, days=30):
+    return [m for m in matches if m["began"] > time.time() - days * 86400][-50:]

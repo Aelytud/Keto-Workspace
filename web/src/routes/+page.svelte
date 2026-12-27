@@ -251,6 +251,21 @@
     }
   }
 
+  // ?start=firefox starts it right away, for links on other pages such as the start page of the house.
+  // What has a choice of versions is only shown, so the choice is not made for somebody.
+  let asked = page.url.searchParams.get('start');
+  $effect(() => {
+    if (!loaded || loadError || !asked) return;
+    const t = templates.find((x) => x.name === asked);
+    asked = null;
+    // Going back must not start it again
+    void goto('/', { replaceState: true }).then(() => {
+      if (t && (t.spec.choices?.length ?? 0) > 1 && !liveOf(t)) return void (q = t.spec.displayName);
+      if (t) return start(t);
+      pushToast({ title: 'This is not available to you', tone: 'danger' });
+    });
+  });
+
   async function retry(ws: WorkspaceDto): Promise<void> {
     if (busy) return;
     busy = ws.name;

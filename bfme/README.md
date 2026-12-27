@@ -61,6 +61,8 @@ until the player changes it in the game.
 
 A crashed game leaves `DUMP-*.dmp` in its folder in the home. The launcher then closes the game and its error window
 and goes back to the menu with a friendly line. `d3d9.c` prevents one known crash of the games, see its comment.
+It also replaces the mutexes of the game and of its sound library by locks inside the process: without ntsync in the
+kernel every step of them goes through the Wine server, and busy moments stood still for one or two seconds.
 
 ## Picture and mouse
 
@@ -74,7 +76,9 @@ templates of the category `Gaming` with the first click.
 
 `metrics.py` serves Prometheus numbers on port 9109 of `SELKIES_ADDR`: whether a game runs, its load, the pictures per
 second counted by `d3d9.c`, starts, crashes and time per variant (`keto-record.json` in the home), and what BFME 2 and
-RotWK write into `<profile>RealTimeStats.ini` at the end of a match. BFME 1 keeps no such file.
+RotWK write into `<profile>RealTimeStats.ini` at the end of a match. BFME 1 keeps no such file, and the others count only
+a skirmish against the computer. `matches.py` therefore reads the head of the recording the game makes of every match
+(map, armies, length) and keeps the last 200 in `keto-matches.json`.
 
 ## Copy protection
 

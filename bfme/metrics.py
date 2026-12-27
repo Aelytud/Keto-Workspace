@@ -1,15 +1,17 @@
-"""Numbers for Prometheus on port 9109 of the address Keto uses: what is played, how well it runs, and the statistics
-the games keep themselves.
+"""Numbers for Prometheus on port 9109 of the address Keto uses: what is played, how well it runs, the matches, and the
+statistics the games keep themselves.
 """
 import math
 import os
 import re
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import bfme
+import matches
 
 PORT = 9109
 PROC = Path("/proc")
@@ -78,6 +80,38 @@ def load(folder):
         int(fields[17]), sum(clients.values())
 
 
+class Pictures:
+    """The guard names the longest picture of every second. This keeps the longest one until Prometheus asks."""
+    def __init__(self):
+        self.longest = 0
+        self.lock = threading.Lock()
+
+    def look(self):
+        """All pictures, and how many took over 50, 100 and 250 ms; nothing while no game draws."""
+        if time.time() - bfme.FRAMES.stat().st_mtime > 10:
+            return None
+        frames, longest, *slow = bfme.FRAMES.read_text().split()
+        with self.lock:
+            self.longest = max(self.longest, float(longest))
+        return int(frames), [int(n) for n in slow]
+
+    def take(self):
+        with self.lock:
+            longest, self.longest = self.longest, 0
+        return longest
+
+    def watch(self):
+        while True:
+            try:
+                self.look()
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.5)
+
+
+PICTURES = Pictures()
+
+
 def running():
     variant = bfme.ACTIVE.read_text(encoding="utf-8").strip() if bfme.ACTIVE.is_file() else ""
     total = [0, 0, 0, 0]
@@ -96,12 +130,14 @@ def running():
     yield line("bfme_game_cpu_seconds_total", total[0], **labels)
     yield line("bfme_game_memory_bytes", total[1], **labels)
     yield line("bfme_game_threads", total[2], **labels)
-    yield line("bfme_game_gpu_seconds_total", total[3] / 1e9, **labels)
+    if total[3]:                                 # only some drivers tell
+        yield line("bfme_game_gpu_seconds_total", total[3] / 1e9, **labels)
     try:
-        if time.time() - bfme.FRAMES.stat().st_mtime < 10:
-            frames, longest = bfme.FRAMES.read_text().split()
-            yield line("bfme_game_frames_total", int(frames), **labels)
-            yield line("bfme_game_longest_frame_seconds", float(longest) / 1000, **labels)
+        if drawn := PICTURES.look():
+            yield line("bfme_game_frames_total", drawn[0], **labels)
+            yield line("bfme_game_longest_frame_seconds", PICTURES.take() / 1000, **labels)
+            for limit, number in zip((0.05, 0.1, 0.25), drawn[1]):
+                yield line("bfme_game_slow_frames_total", number, over=limit, **labels)
     except (OSError, ValueError):
         pass
 
@@ -113,12 +149,22 @@ def history():
             yield line(f"bfme_{name}_total", value, player=player(), variant=variant)
 
 
+def fought():
+    """One line per match with its length; the time of its start keeps two of them apart."""
+    variant = next((v for v in bfme.catalog() if v.id == bfme.active()), None)
+    known = matches.collect(variant.id, bfme.GAMES_KNOWN[variant.game]) if variant else matches.played()
+    for m in matches.recent(known):
+        yield line("bfme_match_seconds", m["seconds"], player=player(), variant=m["variant"], map=m["map"],
+                   army=m["army"], against=m["against"],
+                   began=time.strftime("%Y-%m-%d %H:%M", time.localtime(m["began"])))
+
+
 def page():
     out = []
-    for part in (running, history, profiles):
+    for part in (running, history, fought, profiles):
         try:
             out += part()
-        except (OSError, ValueError) as error:   # one unreadable file must not take the rest along
+        except (OSError, ValueError, KeyError, bfme.Problem) as error:   # one unreadable file must not take the rest along
             print(f"metrics: {error}", file=sys.stderr, flush=True)
     return "\n".join([*out, ""])
 
@@ -137,4 +183,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    threading.Thread(target=PICTURES.watch, daemon=True).start()
     HTTPServer((os.environ.get("SELKIES_ADDR") or "0.0.0.0", PORT), Handler).serve_forever()
