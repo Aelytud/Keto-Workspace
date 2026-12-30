@@ -84,9 +84,39 @@ class Launcher(unittest.TestCase):
         for _ in range(2):                                        # counted once, however often somebody asks
             self.assertEqual(matches.collect("v", game), [
                 {"began": 1000, "seconds": 928, "army": "Goblins", "against": "Easy computer, you", "map": "Carnen Mire",
-                 "variant": "v"}])
+                 "counts": {}, "variant": "v"}])
         file.write_bytes(b"something else")
         self.assertEqual(len(matches.collect("v", game)), 1)
+
+    def test_orders_of_the_player_are_counted_once_the_match_is_over(self):
+        def order(frame, kind, player, *arguments):
+            return struct.pack("<IIIB", frame, kind, player, len(arguments)) + b"".join(
+                bytes([a, 1]) for a in arguments) + b"".join(b"\1" * matches.ARGUMENTS[a] for a in arguments)
+
+        bfme.MATCHES = bfme.PREFIX.parent / "matches.json"
+        game = bfme.GAMES_KNOWN["rotwk"]
+        folder = bfme.user_dir(game) / "Replays"
+        folder.mkdir(parents=True)
+        body = b"".join([order(1, 1001, 4, 2, 3), order(5, 1047, 4, 2, 0, 0), order(5, 1047, 4, 2, 0, 0), order(6, 1048, 4, 2, 0),
+                         order(7, 1050, 4, 0, 6, 1), order(7, 1050, 3, 0, 6, 1), order(8, 1098, 4, 0), order(9, 1060, 4, 8)])
+        raw = (b"BFME2RPL" + struct.pack("<II", 1000, 1928) + b"\0;M=1maps/map mp x;MC=1;S=Hyou,A,1,TT,5,0:Hme,B,1,TT,5,1:X;\x001\0"
+               + b"heroes of any length" + body)
+        file = folder / "Last Replay.BfME2Replay"
+        file.write_bytes(raw)
+        # A match an older version kept without counts gets them while its recording is still there
+        bfme.MATCHES.write_text('[{"began": 1000, "seconds": 928, "variant": "v"}]')
+        known = matches.collect("v", game)
+        self.assertEqual([m["counts"] for m in known], [{"orders": 5, "units": 1, "upgrades": 0, "buildings": 1}])
+        file.write_bytes(raw[:-3])
+        self.assertEqual(matches.ordered(file), {})
+
+    def test_an_nvidia_card_is_told_apart_from_none(self):
+        told = mock.Mock(stdout="NVIDIA GeForce GTX 1080, 42, [N/A], 61\n")
+        with mock.patch.object(metrics.subprocess, "run", return_value=told):
+            self.assertEqual([row.split("{")[0] + row.split("}")[1] for row in metrics.card()],
+                             ["bfme_card_busy_ratio 0.42", "bfme_card_temperature_celsius 61.0"])
+        with mock.patch.object(metrics.subprocess, "run", side_effect=FileNotFoundError):
+            self.assertEqual(list(metrics.card()), [])
 
     def test_the_longest_picture_stays_until_somebody_asks(self):
         bfme.FRAMES = bfme.PREFIX.parent / "frames"

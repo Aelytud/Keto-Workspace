@@ -78,7 +78,9 @@ templates of the category `Gaming` with the first click.
 second counted by `d3d9.c`, starts, crashes and time per variant (`keto-record.json` in the home), and what BFME 2 and
 RotWK write into `<profile>RealTimeStats.ini` at the end of a match. BFME 1 keeps no such file, and the others count only
 a skirmish against the computer. `matches.py` therefore reads the head of the recording the game makes of every match
-(map, armies, length) and keeps the last 200 in `keto-matches.json`.
+(map, armies, length), counts the orders of the player in it (all, units, buildings, upgrades) and keeps the last 200 in
+`keto-matches.json`. Who won, and what was killed or lost, is not in a recording. An NVIDIA card is asked through
+`nvidia-smi`: the numbers are those of the whole card, also when several players share it.
 
 ## Copy protection
 

@@ -4,6 +4,7 @@ statistics the games keep themselves.
 import math
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -142,6 +143,20 @@ def running():
         pass
 
 
+def card():
+    """The NVIDIA card with everything that runs on it; the driver tells nothing about a single game."""
+    try:
+        told = subprocess.run(["nvidia-smi", "--query-gpu=name,utilization.gpu,utilization.encoder,temperature.gpu",
+                               "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return                                   # another card, or none
+    for row in told.splitlines():
+        name, *numbers = (part.strip() for part in row.split(","))
+        for metric, number, scale in zip(("busy_ratio", "encoder_ratio", "temperature_celsius"), numbers, (100, 100, 1)):
+            if number.isdigit():
+                yield line(f"bfme_card_{metric}", int(number) / scale, player=player(), card=name)
+
+
 def history():
     """Counted by the launcher over all sessions, they lie in the home."""
     for variant, counts in bfme.record().items():
@@ -154,14 +169,16 @@ def fought():
     variant = next((v for v in bfme.catalog() if v.id == bfme.active()), None)
     known = matches.collect(variant.id, bfme.GAMES_KNOWN[variant.game]) if variant else matches.played()
     for m in matches.recent(known):
-        yield line("bfme_match_seconds", m["seconds"], player=player(), variant=m["variant"], map=m["map"],
-                   army=m["army"], against=m["against"],
-                   began=time.strftime("%Y-%m-%d %H:%M", time.localtime(m["began"])))
+        labels = {"player": player(), "variant": m["variant"], "map": m["map"], "army": m["army"], "against": m["against"],
+                  "began": time.strftime("%Y-%m-%d %H:%M", time.localtime(m["began"]))}
+        yield line("bfme_match_seconds", m["seconds"], **labels)
+        for kind, number in m.get("counts", {}).items():
+            yield line("bfme_match_ordered", number, kind=kind, **labels)
 
 
 def page():
     out = []
-    for part in (running, history, fought, profiles):
+    for part in (running, card, history, fought, profiles):
         try:
             out += part()
         except (OSError, ValueError, KeyError, bfme.Problem) as error:   # one unreadable file must not take the rest along
