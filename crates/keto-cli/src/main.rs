@@ -12,8 +12,9 @@ use keto_proxy::{
     ActivityTracker, KubeActivityReporter, KubeWorkspaceCache, ProxyState, run_proxy,
 };
 use keto_server::{
-    ApiTokenStore, KetoTokenVerifier, KubeApiTokenStore, KubeControlPlaneStore,
-    KubePreferencesStore, KubeRbacStore, KubeTemplateAccessStore, SelkiesTokenClient, ServerState,
+    ApiTokenStore, GuestAwareResolver, InviteStore, KetoTokenVerifier, KubeApiTokenStore,
+    KubeControlPlaneStore, KubeInviteStore, KubePreferencesStore, KubeRbacStore,
+    KubeTemplateAccessStore, SelkiesTokenClient, ServerState,
 };
 use kronos_auth::{Auth, PermissionResolver, Principal, Standing};
 use kronos_config::{AppConfig as _, Source};
@@ -155,6 +156,10 @@ async fn run(source: Source, roles: &[Role]) -> anyhow::Result<()> {
             .await
             .context("failed to initialize RBAC AccessGroup CRDs")?;
     }
+    let invites: Arc<dyn InviteStore> = Arc::new(KubeInviteStore::new(
+        kube.clone(),
+        &cfg.kubernetes.system_namespace,
+    ));
     let token_store: Option<Arc<dyn ApiTokenStore>> =
         if roles.iter().any(|r| matches!(r, Role::Api | Role::Proxy)) {
             Some(Arc::new(KubeApiTokenStore::new(
@@ -169,7 +174,10 @@ async fn run(source: Source, roles: &[Role]) -> anyhow::Result<()> {
         let mut builder = Auth::builder(cfg.auth.clone(), &cfg.server)
             .api_tokens(Arc::new(KetoTokenVerifier::new(Arc::clone(store))));
         builder = if roles.contains(&Role::Api) {
-            builder.permission_resolver(Arc::new(rbac.clone()))
+            builder.permission_resolver(Arc::new(GuestAwareResolver::new(
+                rbac.clone(),
+                Arc::clone(&invites),
+            )))
         } else {
             builder.permission_resolver(Arc::new(StandingOnly(rbac.clone())))
         };
@@ -246,6 +254,7 @@ async fn run(source: Source, roles: &[Role]) -> anyhow::Result<()> {
             kube,
             ns.system_namespace.clone(),
         ));
+        let auth = auth.context("auth")?;
         let state = ServerState::new(
             Arc::clone(&cfg),
             store,
@@ -254,8 +263,9 @@ async fn run(source: Source, roles: &[Role]) -> anyhow::Result<()> {
             token_store.context("token store")?,
             template_access,
             preferences,
-        );
-        let api = auth.context("auth")?.install(keto_server::router(state));
+        )
+        .with_guests(invites, auth.clone());
+        let api = auth.install(keto_server::router(state));
         let shutdown = shutdown.clone();
         tasks.spawn(async move { server.serve(api, shutdown).await.context("api") });
     } else {

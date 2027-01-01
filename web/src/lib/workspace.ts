@@ -209,3 +209,10 @@ export function failedStep(ws: WorkspaceDto): number {
   const c = failure(ws);
   return /FailedScheduling|Insufficient|Unschedulable|ErrImagePull|ImagePullBackOff|InvalidImageName/i.test(`${c?.reason} ${c?.message}`) ? 0 : 1;
 }
+
+/** "21:40", with the day when it is not today. */
+export function clockTime(iso: string): string {
+  const d = new Date(iso);
+  const today = d.toDateString() === new Date().toDateString();
+  return d.toLocaleString('en', { ...(today ? {} : { weekday: 'short', day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit', hour12: false });
+}

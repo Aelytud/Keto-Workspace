@@ -16,8 +16,9 @@ use keto_core::{
     rbac::DEFAULT_ACCESS_PERMISSIONS,
 };
 use keto_server::{
-    ControlPlaneStore, InMemoryApiTokenStore, InMemoryControlPlaneStore, InMemoryPreferencesStore,
-    InMemoryTemplateAccessStore, KetoTokenVerifier, ServerState,
+    ControlPlaneStore, GuestAwareResolver, InMemoryApiTokenStore, InMemoryControlPlaneStore,
+    InMemoryInviteStore, InMemoryPreferencesStore, InMemoryTemplateAccessStore, KetoTokenVerifier,
+    ServerState,
 };
 use kronos_auth::{Auth, hash_api_token};
 use kronos_rbac::MemoryRbacStore;
@@ -36,6 +37,10 @@ async fn setup_app_with_tokens() -> (
     let mut cfg = Config::default();
     cfg.auth.roles = BTreeMap::from([("admin".to_string(), vec!["admins".to_string()])]);
     cfg.auth.forward_auth.enabled = true;
+    // Sessions for guests
+    cfg.auth.local.enabled = true;
+    cfg.auth.session.secret = Some("0123456789abcdef0123456789abcdef0123456789abcdef".to_string());
+    cfg.auth.session.secure = false;
     cfg.auth.forward_auth.trusted_proxies = vec!["127.0.0.1/32".parse().unwrap()];
     let rbac = build_rbac_service(Arc::new(MemoryRbacStore::new()), &cfg);
     rbac.ensure_defaults().await.unwrap();
@@ -50,8 +55,12 @@ async fn setup_app_with_tokens() -> (
     .await
     .unwrap();
     let token_store = InMemoryApiTokenStore::new();
+    let invites = InMemoryInviteStore::default();
     let auth = Auth::builder(cfg.auth.clone(), &cfg.server)
-        .permission_resolver(Arc::new(rbac.clone()))
+        .permission_resolver(Arc::new(GuestAwareResolver::new(
+            rbac.clone(),
+            Arc::new(invites.clone()),
+        )))
         .api_tokens(Arc::new(KetoTokenVerifier::new(Arc::new(
             token_store.clone(),
         ))))
@@ -66,6 +75,7 @@ async fn setup_app_with_tokens() -> (
     tpl_browser.spec.access = AccessSpec {
         allowed_groups: vec!["workspace-users".to_string()],
         allowed_users: vec![],
+        guest_invites: false,
     };
     store.upsert_template(tpl_browser).await.unwrap();
 
@@ -75,6 +85,7 @@ async fn setup_app_with_tokens() -> (
     tpl_desktop.spec.access = AccessSpec {
         allowed_groups: vec!["workspace-users".to_string()],
         allowed_users: vec![],
+        guest_invites: false,
     };
     // Mark as Flux-managed to test GitOps write-protection!
     tpl_desktop.metadata.annotations = Some(BTreeMap::from([(
@@ -88,6 +99,7 @@ async fn setup_app_with_tokens() -> (
     tpl_admin.spec.access = AccessSpec {
         allowed_groups: vec!["admins".to_string()],
         allowed_users: vec![],
+        guest_invites: false,
     };
     store.upsert_template(tpl_admin).await.unwrap();
 
@@ -132,7 +144,8 @@ async fn setup_app_with_tokens() -> (
         Arc::new(token_store.clone()),
         Arc::new(InMemoryTemplateAccessStore::new()),
         Arc::new(InMemoryPreferencesStore::default()),
-    );
+    )
+    .with_guests(Arc::new(invites), auth.clone());
 
     // The production stack: Kronos middleware + auth + Keto routes.
     (
@@ -1259,4 +1272,347 @@ async fn preferences_belong_to_one_person() {
         .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 5555))));
     let refused = app.clone().oneshot(nobody).await.unwrap();
     assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+}
+
+/// A request with the session cookie a guest got.
+fn req_guest(
+    method: &str,
+    uri: &str,
+    cookie: &str,
+    body: Option<serde_json::Value>,
+) -> Request<Body> {
+    let mut req = Request::builder().method(method).uri(uri);
+    if !cookie.is_empty() {
+        req = req.header("cookie", cookie);
+    }
+    let mut req = match body {
+        Some(json) => req
+            .header("content-type", "application/json")
+            .body(Body::from(json.to_string())),
+        None => req.body(Body::empty()),
+    }
+    .unwrap();
+    // Not the trusted proxy: the guest is known by the cookie alone
+    req.extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([10, 1, 2, 3], 4000))));
+    req
+}
+
+async fn join(app: &axum::Router, id: &str, name: &str) -> String {
+    let uri = format!("/api/v1/invites/{id}/join");
+    let body = serde_json::json!({ "name": name });
+    let resp = app
+        .clone()
+        .oneshot(req_guest("POST", &uri, "", Some(body)))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    let cookie = resp.headers()["set-cookie"].to_str().unwrap();
+    cookie.split(';').next().unwrap().to_string()
+}
+
+async fn invite(app: &axum::Router, places: u32) -> String {
+    let body = serde_json::json!({
+        "templateRef": "debian-desktop", "maxGuests": places,
+        "expiresAt": chrono::Utc::now() + chrono::Duration::hours(2),
+    });
+    let resp = app
+        .clone()
+        .oneshot(req_as(
+            "alice",
+            "workspace-users",
+            "POST",
+            "/api/v1/invites",
+            Some(body),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let made = read_json(resp).await;
+    let id = made["id"].as_str().unwrap().to_string();
+    assert!(
+        made["url"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("/invite/{id}"))
+    );
+    id
+}
+
+async fn open_for_guests(store: &InMemoryControlPlaneStore) {
+    let mut tpl = store.get_template("debian-desktop").await.unwrap().unwrap();
+    tpl.spec.access.guest_invites = true;
+    store.upsert_template(tpl).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_guest_runs_the_one_app_of_the_invitation() {
+    let (app, store) = setup_app().await;
+    let send = |req| app.clone().oneshot(req);
+    let launch = || Some(serde_json::json!({ "templateRef": "debian-desktop" }));
+
+    // Off until the template allows it, and only for who may use the template
+    let ask = || {
+        Some(
+            serde_json::json!({ "templateRef": "debian-desktop", "maxGuests": 1,
+            "expiresAt": chrono::Utc::now() + chrono::Duration::hours(2) }),
+        )
+    };
+    let resp = send(req_as(
+        "alice",
+        "workspace-users",
+        "POST",
+        "/api/v1/invites",
+        ask(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    open_for_guests(&store).await;
+    let resp = send(req_as(
+        "mallory",
+        "strangers",
+        "POST",
+        "/api/v1/invites",
+        ask(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+    let id = invite(&app, 1).await;
+    let resp = send(req_guest("GET", &format!("/api/v1/invites/{id}"), "", None))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(read_json(resp).await["host"], "alice");
+
+    let guest = join(&app, &id, "Alice").await;
+    let resp = send(req_guest("GET", "/api/v1/templates", &guest, None))
+        .await
+        .unwrap();
+    let seen = read_json(resp).await;
+    assert_eq!(seen.as_array().unwrap().len(), 1);
+    assert_eq!(seen[0]["name"], "debian-desktop");
+    assert_eq!(
+        seen[0]["spec"]["access"]["allowedGroups"],
+        serde_json::json!([])
+    );
+
+    // Another app stays closed
+    let other = Some(serde_json::json!({ "templateRef": "firefox-ephemeral" }));
+    let resp = send(req_guest("POST", "/api/v1/workspaces", &guest, other))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+    let resp = send(req_guest("POST", "/api/v1/workspaces", &guest, launch()))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let ws = read_json(resp).await;
+    let name = ws["name"].as_str().unwrap().to_string();
+    assert_eq!(ws["spec"]["ephemeral"], true);
+    assert_eq!(ws["spec"]["owner"]["username"], "Alice (guest)");
+    assert_eq!(ws["spec"]["guest"]["invite"], id.as_str());
+    assert!(ws["spec"]["pvcName"].is_null());
+
+    // One place: the next one has to wait, the first one gets the same session again
+    let second = join(&app, &id, "Bob").await;
+    let resp = send(req_guest("POST", "/api/v1/workspaces", &second, launch()))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let resp = send(req_guest(
+        "GET",
+        &format!("/api/v1/workspaces/{name}"),
+        &second,
+        None,
+    ))
+    .await
+    .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let resp = send(req_guest("POST", "/api/v1/workspaces", &guest, launch()))
+        .await
+        .unwrap();
+    assert_eq!(read_json(resp).await["name"], name.as_str());
+
+    let resp = send(req_as(
+        "alice",
+        "workspace-users",
+        "GET",
+        "/api/v1/invites",
+        None,
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        read_json(resp).await[0]["guests"],
+        serde_json::json!(["Alice"])
+    );
+
+    // Nobody else ends it, the host does, and the session goes with it
+    let uri = format!("/api/v1/invites/{id}");
+    let resp = send(req_as("mallory", "workspace-users", "DELETE", &uri, None))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    let resp = send(req_as("alice", "workspace-users", "DELETE", &uri, None))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    assert!(store.get_workspace(&name).await.unwrap().is_none());
+    let resp = send(req_guest("POST", "/api/v1/workspaces", &guest, launch()))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    let resp = send(req_guest("GET", "/api/v1/workspaces", &guest, None))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_guest_stays_out_of_everything_else() {
+    let (app, store) = setup_app().await;
+    open_for_guests(&store).await;
+    let send = |req| app.clone().oneshot(req);
+    let id = invite(&app, 3).await;
+    let guest = join(&app, &id, "Eve").await;
+
+    // A share for everyone with the link means everyone with an account
+    let body = Some(serde_json::json!({ "templateRef": "debian-desktop" }));
+    let resp = send(req_as(
+        "alice",
+        "workspace-users",
+        "POST",
+        "/api/v1/workspaces",
+        body.clone(),
+    ))
+    .await
+    .unwrap();
+    let hers = read_json(resp).await["name"].as_str().unwrap().to_string();
+    let share = Some(serde_json::json!({ "role": "Controller" }));
+    let resp = send(req_as(
+        "alice",
+        "workspace-users",
+        "POST",
+        &format!("/api/v1/workspaces/{hers}/shares"),
+        share.clone(),
+    ))
+    .await
+    .unwrap();
+    let share_id = read_json(resp).await["grant"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let resp = send(req_guest(
+        "GET",
+        &format!("/api/v1/workspaces/{hers}?share={share_id}"),
+        &guest,
+        None,
+    ))
+    .await
+    .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+    let resp = send(req_guest("POST", "/api/v1/workspaces", &guest, body))
+        .await
+        .unwrap();
+    let own = read_json(resp).await["name"].as_str().unwrap().to_string();
+    let invitation = Some(
+        serde_json::json!({ "templateRef": "debian-desktop", "maxGuests": 1,
+        "expiresAt": chrono::Utc::now() + chrono::Duration::hours(1) }),
+    );
+    for (method, uri, body) in [
+        (
+            "GET",
+            format!("/api/v1/workspaces/{own}/shares/people"),
+            None,
+        ),
+        ("POST", format!("/api/v1/workspaces/{own}/shares"), share),
+        ("GET", "/api/v1/invites".to_string(), None),
+        ("POST", "/api/v1/invites".to_string(), invitation),
+        ("DELETE", format!("/api/v1/invites/{id}"), None),
+        ("GET", "/api/v1/tokens".to_string(), None),
+        ("GET", "/api/v1/admin/workspaces".to_string(), None),
+        ("GET", "/api/v1/admin/capacity".to_string(), None),
+        ("GET", "/api/v1/rbac/groups".to_string(), None),
+        ("GET", "/api/v1/rbac/directory".to_string(), None),
+    ] {
+        let resp = send(req_guest(method, &uri, &guest, body)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{method} {uri}");
+    }
+
+    for name in [
+        "",
+        "  ",
+        "a\u{202e}b",
+        "admin (guest)",
+        "a name that is much too long for this",
+    ] {
+        let body = Some(serde_json::json!({ "name": name }));
+        let resp = send(req_guest(
+            "POST",
+            &format!("/api/v1/invites/{id}/join"),
+            "",
+            body,
+        ))
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{name:?}");
+    }
+    for bad in [
+        "inv-00000000000000000000000000000000",
+        "inv-",
+        "..%2Fworkspaces",
+    ] {
+        let resp = send(req_guest(
+            "GET",
+            &format!("/api/v1/invites/{bad}"),
+            "",
+            None,
+        ))
+        .await
+        .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{bad}");
+    }
+
+    // The template closes again: the link is dead at once
+    let mut tpl = store.get_template("debian-desktop").await.unwrap().unwrap();
+    tpl.spec.access.guest_invites = false;
+    store.upsert_template(tpl).await.unwrap();
+    let resp = send(req_guest("GET", &format!("/api/v1/invites/{id}"), "", None))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn trying_again_does_not_get_a_guest_past_the_places() {
+    let (app, store) = setup_app().await;
+    open_for_guests(&store).await;
+    let send = |req| app.clone().oneshot(req);
+    let launch = || Some(serde_json::json!({ "templateRef": "debian-desktop" }));
+    let id = invite(&app, 1).await;
+    let (first, second) = (join(&app, &id, "Ann").await, join(&app, &id, "Bob").await);
+
+    let resp = send(req_guest("POST", "/api/v1/workspaces", &first, launch()))
+        .await
+        .unwrap();
+    let name = read_json(resp).await["name"].as_str().unwrap().to_string();
+    let failed = keto_core::WorkspaceStatus {
+        phase: keto_core::WorkspacePhase::Failed,
+        ..Default::default()
+    };
+    store.set_workspace_status(&name, failed).await.unwrap();
+
+    // The failed one frees its place, so the first guest has to wait now
+    let resp = send(req_guest("POST", "/api/v1/workspaces", &second, launch()))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let again = format!("/api/v1/workspaces/{name}/start");
+    let resp = send(req_guest("POST", &again, &first, None)).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
 }

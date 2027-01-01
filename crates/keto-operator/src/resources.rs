@@ -20,7 +20,8 @@ use keto_core::{
     LABEL_K8S_NAMESPACE_NAME, LABEL_K8S_PART_OF, LABEL_MANAGED_BY, LABEL_OWNER, LABEL_OWNER_UID,
     LABEL_TEMPLATE, LABEL_WORKSPACE, LABEL_WORKSPACE_NAMESPACE, MANAGED_BY_OPERATOR,
     NetworkPolicyMode, PREPULL_DAEMONSET_NAME, PersistenceMode, SecurityPreset, StreamRoutingMode,
-    WebRtcConfig, Workspace, WorkspaceNetworkPolicySpec, WorkspaceTemplate, sanitize_k8s_name,
+    WebRtcConfig, Workspace, WorkspaceNetworkPolicySpec, WorkspaceTemplate, plain_name,
+    sanitize_k8s_name,
 };
 use rand::Rng;
 
@@ -321,7 +322,7 @@ pub fn build_pod(
         &mut env,
         EnvVar {
             name: "KETO_USER".to_string(),
-            value: Some(ws.spec.owner.username.clone()),
+            value: Some(plain_name(&ws.spec.owner.username).to_string()),
             value_from: None,
         },
     );

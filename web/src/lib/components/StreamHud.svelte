@@ -6,6 +6,7 @@
    * postMessage: clipboard, upload, resolution, scaling, sound and microphone, and live fps.
    * On another origin only the session actions are offered.
    */
+  import { isGuest } from '$lib/state/session.svelte.js';
   import { Button, ConfirmDialog, Icon, Segmented, Slider, Switch, errorMessage, pushToast } from '@aelytud/kronos-ui';
   import { tick } from 'svelte';
   import { fly, fade } from 'svelte/transition';
@@ -629,7 +630,9 @@
           <button type="button" onclick={onopensecondarydisplay}><Icon name="window" size={16} />Display 2</button>
         {/if}
         {#if !viewer}
-          <button type="button" onclick={() => { open = false; onopenshare(); }}><Icon name="share" size={16} />Share</button>
+          {#if !isGuest()}
+            <button type="button" onclick={() => { open = false; onopenshare(); }}><Icon name="share" size={16} />Share</button>
+          {/if}
         {/if}
       </div>
 

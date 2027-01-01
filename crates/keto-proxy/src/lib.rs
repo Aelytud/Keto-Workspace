@@ -66,6 +66,7 @@ mod tests {
                 shares: vec![],
                 extend_nonce: None,
                 choice: None,
+                guest: None,
             },
             status: Some(WorkspaceStatus {
                 phase: WorkspacePhase::Ready,
@@ -192,6 +193,34 @@ mod tests {
             authorize_access(&bob, &ws, Some("shr-expired"), now),
             Err(AuthzError::ShareExpired(_))
         ));
+    }
+
+    #[test]
+    fn a_guest_gets_only_the_own_session_and_only_until_the_invitation_ends() {
+        let now = Utc::now();
+        let subject = keto_core::guest_subject("inv-1", "abc");
+        let guest = principal(subject.clone(), "Bob (guest)", vec![]);
+        let mut own = ready_workspace("Bob (guest)", &subject);
+        own.spec.guest = Some(keto_core::GuestPass {
+            invite: "inv-1".to_string(),
+            expires_at: now + Duration::hours(1),
+        });
+        assert_eq!(
+            authorize_access(&guest, &own, None, now).unwrap(),
+            AccessGrant::Owner
+        );
+        assert!(authorize_access(&guest, &own, None, now + Duration::hours(1)).is_err());
+
+        let mut other = ready_workspace("alice", "u-alice");
+        other.spec.shares.push(ShareGrant {
+            id: "shr-open".to_string(),
+            role: ShareRole::Viewer,
+            created_by: "alice".to_string(),
+            created_at: Some(now),
+            expires_at: now + Duration::hours(1),
+            allowed_users: vec![],
+        });
+        assert!(authorize_access(&guest, &other, Some("shr-open"), now).is_err());
     }
 
     #[test]

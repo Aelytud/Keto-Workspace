@@ -7,11 +7,13 @@ use kronos_auth::Principal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::routes::invites::require_account;
 use crate::routes::user::require_owned_workspace;
 use crate::routes::{ServerState, sync_workspace_tokens};
 use kronos_http::ApiError;
 
 fn require_share_access(principal: &Principal, perm: &str) -> Result<(), ApiError> {
+    require_account(principal)?;
     if principal.is_admin() || principal.has_any_permission(&["workspaces.manage", perm]) {
         return Ok(());
     }

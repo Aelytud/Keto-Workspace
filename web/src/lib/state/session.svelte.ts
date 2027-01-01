@@ -9,6 +9,11 @@ export const session = createSession(api);
 let quotaRequest = 0;
 let quotaState = $state<QuotaSummary | null>(null);
 
+/** Somebody without an account, here with an invitation link. */
+export function isGuest(): boolean {
+  return session.user?.subject.startsWith('guest:') ?? false;
+}
+
 export function canOpenAdmin(): boolean {
   return (
     session.isAdmin ||

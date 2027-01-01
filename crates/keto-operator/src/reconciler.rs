@@ -342,6 +342,15 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
 
     let prev_status = ws.status.clone().unwrap_or_default();
 
+    if ws.spec.guest_expired(now) {
+        delete_if_exists(&ws_api, ws_name).await?;
+        info!(
+            workspace = ws_name,
+            "the invitation of this guest has ended"
+        );
+        return Ok(Action::await_change());
+    }
+
     // Handle PVC reset annotation safely: stop Pod first, wipe PVC, clear annotation & reset status.
     let reset_requested = ws
         .metadata
@@ -504,7 +513,14 @@ async fn apply_workspace(ws: Arc<Workspace>, ctx: &Context) -> Result<Action, Re
             terminal_status,
         )
         .await?;
-        return Ok(Action::await_change());
+        // Comes back once to remove what a guest left behind
+        return Ok(ws
+            .spec
+            .guest
+            .as_ref()
+            .map_or_else(Action::await_change, |g| {
+                Action::requeue((g.expires_at - now).to_std().unwrap_or_default())
+            }));
     }
 
     let Some(tpl) = tpl_api.get_opt(&ws.spec.template_ref).await? else {

@@ -142,6 +142,7 @@ mod tests {
                 shares: vec![],
                 extend_nonce: None,
                 choice: None,
+                guest: None,
             },
             status: None,
         }

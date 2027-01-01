@@ -12,6 +12,7 @@ description = "Control-plane REST and SSE API server for Keto"
 anyhow.workspace = true
 async-trait.workspace = true
 axum.workspace = true
+axum-extra.workspace = true
 chrono.workspace = true
 dashmap.workspace = true
 futures.workspace = true

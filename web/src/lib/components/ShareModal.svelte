@@ -15,7 +15,7 @@
     type ComboOption, Reveal
   } from '@aelytud/kronos-ui';
   import { ketoApi } from '../api/keto.js';
-  import { shareText } from '../workspace.js';
+  import { clockTime, shareText } from '../workspace.js';
   import type { ShareDto, ShareRole } from '../types/keto.js';
 
   interface Props {
@@ -48,8 +48,7 @@
   function until(iso: string): string {
     const d = new Date(iso);
     if (d.getTime() <= Date.now()) return 'expired';
-    const today = d.toDateString() === new Date().toDateString();
-    return `until ${d.toLocaleString('en', { ...(today ? {} : { weekday: 'short', day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit', hour12: false })}`;
+    return `until ${clockTime(iso)}`;
   }
   let allowedUsers = $state<string[]>([]);
   let people = $state<ComboOption[]>([]);

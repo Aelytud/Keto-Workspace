@@ -74,7 +74,7 @@ metadata:
     {{- include "app.componentLabels" (dict "root" . "component" "server") | nindent 4 }}
 rules:
   - apiGroups: ["keto.io"]
-    resources: ["workspaces", "workspaces/status", "workspacetemplates", "workspacequotas", "workspacenetworkpolicies", "accessgroups", "apitokens"]
+    resources: ["workspaces", "workspaces/status", "workspacetemplates", "workspacequotas", "workspacenetworkpolicies", "accessgroups", "apitokens", "guestinvites"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: [""]
     resources: ["configmaps"]

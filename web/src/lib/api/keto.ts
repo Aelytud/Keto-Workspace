@@ -3,6 +3,8 @@ import type {
   ClusterCapacity,
   CrdEntryDto,
   CrdKindParam,
+  InvitationDto,
+  InviteDto,
   Preferences,
   QuotaResponse,
   ShareDto,
@@ -46,6 +48,13 @@ export const ketoApi = {
     api.post<ShareDto>(`/workspaces/${encodeURIComponent(id)}/shares`, payload),
   revokeShare: (id: string, shareId: string) =>
     api.delete<void>(`/workspaces/${encodeURIComponent(id)}/shares/${encodeURIComponent(shareId)}`),
+  listInvites: () => api.get<InviteDto[]>('/invites'),
+  createInvite: (payload: { templateRef: string; choice?: string; maxGuests: number; expiresAt: string }) =>
+    api.post<InviteDto>('/invites', payload),
+  deleteInvite: (id: string) => api.delete<void>(`/invites/${encodeURIComponent(id)}`),
+  getInvitation: (id: string) => api.get<InvitationDto>(`/invites/${encodeURIComponent(id)}`),
+  joinInvite: (id: string, name: string) =>
+    api.post<void>(`/invites/${encodeURIComponent(id)}/join`, { name }),
   adminListWorkspaces: () => api.get<WorkspaceDto[]>(`/admin/workspaces`),
   adminForceStop: (id: string) =>
     api.post<WorkspaceDto>(`/admin/workspaces/${encodeURIComponent(id)}/force-stop`),

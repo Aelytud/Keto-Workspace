@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use keto_core::{ShareRole, Workspace, WorkspacePhase};
+use keto_core::{ShareRole, Workspace, WorkspacePhase, invite_of};
 use kronos_auth::Principal;
 use thiserror::Error;
 
@@ -44,11 +44,14 @@ pub fn authorize_access(
         .spec
         .owner
         .is(&principal.subject, &principal.username)
+        && !workspace.spec.guest_expired(now)
     {
         return Ok(AccessGrant::Owner);
     }
 
+    // A guest was invited to one app, not to the sessions of others.
     if let Some(token) = share_token
+        && invite_of(&principal.subject).is_none()
         && let Some(grant) = workspace.spec.shares.iter().find(|s| s.id == token)
     {
         if grant.expires_at <= now {

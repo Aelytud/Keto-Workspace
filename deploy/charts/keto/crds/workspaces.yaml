@@ -64,6 +64,19 @@ spec:
                 description: Monotonic token updated when a user extends an expiring session.
                 nullable: true
                 type: string
+              guest:
+                description: Set when the owner is a guest without an account.
+                nullable: true
+                properties:
+                  expiresAt:
+                    format: date-time
+                    type: string
+                  invite:
+                    type: string
+                required:
+                - expiresAt
+                - invite
+                type: object
               owner:
                 description: Owner identity for a workspace instance.
                 properties:

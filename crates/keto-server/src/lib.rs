@@ -1,4 +1,5 @@
 pub mod capacity;
+pub mod invite_store;
 pub mod openapi;
 pub mod preferences;
 pub mod quota;
@@ -13,6 +14,7 @@ pub use capacity::{
     ClusterCapacity, GpuSummary, NodeCapacity, TemplateAvailability, TemplateAvailabilityStatus,
     compute_cluster_capacity, compute_template_availability,
 };
+pub use invite_store::{GuestAwareResolver, InMemoryInviteStore, InviteStore, KubeInviteStore};
 pub use preferences::{
     InMemoryPreferencesStore, KubePreferencesStore, Preferences, PreferencesStore,
 };
@@ -215,6 +217,7 @@ mod tests {
                 shares: vec![],
                 extend_nonce: None,
                 choice: None,
+                guest: None,
             },
             status: Some(WorkspaceStatus {
                 phase: WorkspacePhase::Ready,

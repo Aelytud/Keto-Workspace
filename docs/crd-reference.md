@@ -50,6 +50,7 @@ Defines a launchable containerized desktop or single application.
 | `spec.lifecycle.startupTimeout` | `string` | `"3m"` | Maximum time allowed to reach `Ready` |
 | `spec.lifecycle.allowMultipleInstances` | `bool` | `false` | Allows multiple concurrent instances of this template per user |
 | `spec.access.allowedGroups` / `allowedUsers` | `string[]` | `[]` | Access allowlist (empty both = available to all signed-in users) |
+| `spec.access.guestInvites` | `bool` | `false` | Everyone who may use the template may invite guests without an account (`GuestInvite`) |
 | `spec.networkPolicyRef` | `string` | – | Referenced `WorkspaceNetworkPolicy` name |
 
 ---
@@ -63,6 +64,7 @@ Represents a concrete workspace instance belonging to an owner (`status` subreso
 - **`spec.desiredState`**: `Running` or `Stopped`.
 - **`spec.ephemeral`** / **`spec.pvcName`**: Storage binding; PVCs are preserved when persistent workspaces stop.
 - **`spec.shares[]`**: Active time-limited `Viewer` or `Controller` share grants (`id`, `role`, `createdBy`, `createdAt`, `expiresAt`, `allowedUsers`).
+- **`spec.guest`**: Set for a guest without an account (`invite`, `expiresAt`). The workspace is always ephemeral and is deleted when the invitation ends.
 - **`status.phase`**: `Pending` → `PullingImage` → `Starting` → `Ready` → `Stopping` → `Stopped` / `Failed`.
 - **`status.activeConnections`**, **`status.lastActivityAt`**, **`status.idleShutdownAt`**, **`status.recentEvents`**.
 
@@ -85,3 +87,20 @@ Defines reusable egress isolation profiles translated by `keto-operator` into Ku
 - **`spec.allowDns`**: Allows UDP/TCP port 53 to `kube-system` (always ignored in `Airgapped`).
 - **`spec.blockedCidrs[]`**: IPv4/IPv6 CIDR blocks excluded from `0.0.0.0/0` / `::/0`.
 - **`spec.allowedEgress[]`**: Explicit `{ cidr, ports: [{ protocol, port }] }` allowances in `CustomEgress` mode.
+
+---
+
+## `GuestInvite` (`kgi`)
+
+An invitation link (`<public_url>/invite/<name>`) to one template for people without an account.
+Created in the portal by anyone who may use a template with `spec.access.guestInvites: true`.
+The name is the secret of the link, so reading these objects means being able to join.
+
+- **`spec.createdBy`**, **`spec.host`**, **`spec.groups`**: who invites. The link dies when they lose the template.
+- **`spec.templateRef`**, **`spec.choice`**: what the guests run; without `choice` each guest picks a version.
+- **`spec.maxGuests`**: guests playing at the same time (1 to 7).
+- **`spec.createdAt`**, **`spec.expiresAt`**: at most 90 days ahead.
+
+A guest sees only this template, always gets an ephemeral workspace, and cannot share, open shares
+of others, create tokens or list people. Deleting the invitation in the portal also deletes the
+workspaces of its guests.

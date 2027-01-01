@@ -42,6 +42,7 @@ spec:
                 default:
                   allowedGroups: []
                   allowedUsers: []
+                  guestInvites: false
                 description: Group and user access allowlists for a template.
                 properties:
                   allowedGroups:
@@ -54,6 +55,10 @@ spec:
                     items:
                       type: string
                     type: array
+                  guestInvites:
+                    default: false
+                    description: Everyone who may use the template may also invite guests without an account.
+                    type: boolean
                 type: object
               category:
                 default: General

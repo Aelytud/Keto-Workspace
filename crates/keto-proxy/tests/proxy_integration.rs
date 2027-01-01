@@ -121,6 +121,7 @@ async fn spawn_proxy(
             }],
             extend_nonce: None,
             choice: None,
+            guest: None,
         },
         status: Some(WorkspaceStatus {
             phase: WorkspacePhase::Ready,

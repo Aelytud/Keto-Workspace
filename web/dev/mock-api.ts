@@ -2,7 +2,7 @@
  * Fake Keto API for UI work without a cluster: `npm run dev:mock`. A catalog, sessions in every
  * state, and start/stop that move through the phases on a timer like the operator would.
  * Situations for the `mock` cookie (see mock-kit): slow, fail, fail:<word>, empty, many, limit,
- * friend (may start apps, sees no admin pages), member (nothing at all).
+ * friend (may start apps, sees no admin pages), guest (came with an invitation), anon (not signed in), member (nothing at all).
  */
 import { MockError, MockEvents, MockHtml, MockRouter, authRoutes, devUser, iso, mockPlugin, HOUR, MIN } from './mock-kit';
 
@@ -83,6 +83,7 @@ const templates = [
   {"id": "rotwk-war-of-the-ring-extended", "name": "War of the Ring Extended", "group": "The Rise of the Witch-king", "description": "Version 2.1.0"},
   {"id": "rotwk-original", "name": "Original", "group": "The Rise of the Witch-king", "description": "Version 2.01"}
 ];
+templates[1].spec.access = { guestInvites: true };
 templates[5].availability = { status: 'NodeOffline', reason: 'No matching Ready cluster node available', freeGpus: 0, totalGpus: 0 };
 templates[2].availability = { status: 'Busy', reason: 'Not enough free memory on any node right now' };
 templates[6].gitops = { managed: false };
@@ -153,7 +154,11 @@ function move(w: Ws, steps: Phase[]): void {
 
 const r = new MockRouter();
 r.get('/api/v1/auth/me', ({ modes }) =>
-  modes.has('friend')
+  modes.has('guest')
+    ? devUser({ subject: 'guest:inv-00000000000000000000000000000001:abc', username: 'Mia (guest)', displayName: 'Mia', email: undefined, groups: [], roles: [], permissions: ['workspaces.read', 'workspaces.launch'] })
+    : modes.has('anon')
+      ? (() => { throw new MockError(401, 'unauthorized', 'Sign in first.'); })()
+      : modes.has('friend')
     ? devUser({ groups: ['friends'], roles: [], permissions: ['workspaces.read', 'workspaces.launch'] })
     : modes.has('member')
       ? devUser({ username: 'sam', displayName: 'Sam', groups: ['grp-keto-friends'], roles: [], permissions: [] })
@@ -222,6 +227,22 @@ r.post('/api/v1/workspaces/:id/reset-pvc', ({ params }) => dto(find(params.id!))
 r.delete('/api/v1/workspaces/:id', ({ params }) => {
   workspaces.splice(workspaces.indexOf(find(params.id!)), 1);
 });
+let invites: any[] = [{ id: 'inv-00000000000000000000000000000001', url: '/invite/inv-00000000000000000000000000000001', templateRef: 'steam', choice: null, maxGuests: 2, createdAt: iso(HOUR), expiresAt: iso(-20 * HOUR), guests: ['Kim'] }];
+r.get('/api/v1/invites', ({ modes }) => (modes.has('empty') ? [] : invites));
+r.post('/api/v1/invites', ({ body }) => {
+  const id = `inv-${Math.random().toString(16).slice(2).padEnd(32, '0')}`;
+  const made = { id, url: `/invite/${id}`, choice: null, createdAt: iso(), guests: [], ...body };
+  invites = [made, ...invites];
+  return made;
+});
+r.delete('/api/v1/invites/:id', ({ params }) => { invites = invites.filter((i) => i.id !== params.id); });
+r.get('/api/v1/invites/:id', ({ params }) => {
+  const i = invites.find((x) => x.id === params.id);
+  if (!i) throw new MockError(404, 'not_found', 'This invitation has ended. Ask for a new link.');
+  const t = templates.find((x) => x.name === i.templateRef)!;
+  return { host: 'Alex', templateRef: t.name, app: t.spec.displayName, icon: t.spec.icon, category: t.spec.category, version: t.spec.choices?.find((c: any) => c.id === i.choice)?.name ?? null, expiresAt: i.expiresAt };
+});
+r.post('/api/v1/invites/:id/join', () => undefined);
 let shares: any[] = [{ id: 'sh-7f3a9c21', role: 'Viewer', createdBy: 'alex', createdAt: iso(HOUR), expiresAt: iso(-45 * MIN), allowedUsers: ['sam'] }];
 const share = (id: string, grant: any) => ({ grant, portalUrl: `/workspace/${id}?share=${grant.id}`, streamUrl: '' });
 r.get('/api/v1/workspaces/:id/shares', ({ params, modes }) => (modes.has('empty') ? [] : shares.map((g) => share(params.id!, g))));

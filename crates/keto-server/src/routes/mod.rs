@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod invites;
 pub mod shares;
 pub mod tokens;
 pub mod user;
@@ -11,11 +12,12 @@ use axum::routing::{delete, get, post};
 use chrono::{DateTime, Duration, Utc};
 use dashmap::DashMap;
 use keto_core::{Config, ShareRole, Workspace, WorkspacePhase, WorkspaceTemplate, parse_duration};
-use kronos_auth::Principal;
+use kronos_auth::{Auth, Principal};
 use kronos_http::ApiError;
 use tracing::warn;
 use uuid::Uuid;
 
+use crate::invite_store::{InMemoryInviteStore, InviteStore};
 use crate::preferences::PreferencesStore;
 use crate::quota::QuotaError;
 use crate::selkies::SelkiesTokenClient;
@@ -41,6 +43,9 @@ pub struct ServerState {
     pub tokens: Arc<dyn ApiTokenStore>,
     pub template_access: Arc<dyn TemplateAccessStore>,
     pub preferences: Arc<dyn PreferencesStore>,
+    pub invites: Arc<dyn InviteStore>,
+    /// Signs guests in; without it nobody can join.
+    pub auth: Option<Auth>,
     pub owner_tokens: Arc<DashMap<String, OwnerTokenEntry>>,
     pub user_launch_locks: Arc<DashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -65,9 +70,31 @@ impl ServerState {
             tokens,
             template_access,
             preferences,
+            invites: Arc::new(InMemoryInviteStore::default()),
+            auth: None,
             owner_tokens: Arc::new(DashMap::new()),
             user_launch_locks: Arc::new(DashMap::new()),
         }
+    }
+
+    /// Lets guests in with the invitations of `invites`; `auth` gives them their session.
+    #[must_use]
+    pub fn with_guests(mut self, invites: Arc<dyn InviteStore>, auth: Auth) -> Self {
+        self.invites = invites;
+        self.auth = Some(auth);
+        self
+    }
+
+    /// One start at a time per person, or per invitation.
+    pub(crate) fn launch_lock(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        if self.user_launch_locks.len() > 4096 {
+            self.user_launch_locks
+                .retain(|_, v| Arc::strong_count(v) > 1);
+        }
+        self.user_launch_locks
+            .entry(key.to_string())
+            .or_default()
+            .clone()
     }
 }
 
@@ -137,6 +164,15 @@ pub fn router(state: ServerState) -> Router {
             "/workspaces/{id}/shares/{share_id}",
             delete(shares::revoke_share),
         )
+        .route(
+            "/invites",
+            get(invites::list_invites).post(invites::create_invite),
+        )
+        .route(
+            "/invites/{id}",
+            get(invites::get_invitation).delete(invites::delete_invite),
+        )
+        .route("/invites/{id}/join", post(invites::join_invite))
         .route("/admin/workspaces", get(admin::list_all_workspaces))
         .route(
             "/admin/workspaces/{id}",

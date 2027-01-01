@@ -10,9 +10,9 @@ use chrono::Utc;
 use futures::{Stream, StreamExt};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use keto_core::{
-    DesiredState, GitOpsInfo, LABEL_OWNER, LABEL_TEMPLATE, PersistenceMode, ShareRole, Workspace,
-    WorkspaceOwner, WorkspacePhase, WorkspaceSpec, WorkspaceStatus, WorkspaceTemplate,
-    WorkspaceTemplateSpec, detect_gitops_manager, parse_duration, sanitize_k8s_name,
+    DesiredState, GitOpsInfo, GuestPass, LABEL_OWNER, LABEL_TEMPLATE, PersistenceMode, ShareRole,
+    Workspace, WorkspaceOwner, WorkspacePhase, WorkspaceSpec, WorkspaceStatus, WorkspaceTemplate,
+    WorkspaceTemplateSpec, detect_gitops_manager, invite_of, parse_duration, sanitize_k8s_name,
 };
 use kronos_auth::Principal;
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,7 @@ use crate::preferences::Preferences;
 use crate::quota::{
     QuotaSummary, check_launch_quota, evaluate_quota_usage, resolve_effective_quota,
 };
+use crate::routes::invites::{invite_for, require_place};
 use crate::routes::{
     ServerState, compute_workspace_dto, ensure_owner_selkies_token, is_workspace_owner,
 };
@@ -94,7 +95,7 @@ pub struct StartWorkspaceRequest {
     pub choice: Option<String>,
 }
 
-fn check_choice(tpl: &WorkspaceTemplate, choice: Option<&str>) -> Result<(), ApiError> {
+pub(crate) fn check_choice(tpl: &WorkspaceTemplate, choice: Option<&str>) -> Result<(), ApiError> {
     match choice {
         Some(id) if !tpl.spec.offers(id) => Err(ApiError::bad_request(
             "This version is no longer offered. Load the page again and pick another one.",
@@ -195,8 +196,22 @@ pub async fn put_preferences(
     principal: Principal,
     Json(body): Json<Preferences>,
 ) -> Result<Json<Preferences>, ApiError> {
-    state.preferences.save(&principal.subject, &body).await?;
+    // Nothing of a guest is kept
+    if invite_of(&principal.subject).is_none() {
+        state.preferences.save(&principal.subject, &body).await?;
+    }
     Ok(Json(body))
+}
+
+/// The template as a guest sees it: only the version of the invitation, nothing about the setup.
+fn for_guest(mut tpl: WorkspaceTemplate, choice: Option<&str>) -> WorkspaceTemplate {
+    if choice.is_some() {
+        tpl.spec.choices.retain(|c| Some(c.id.as_str()) == choice);
+    }
+    tpl.spec.access = keto_core::AccessSpec::default();
+    tpl.spec.persistence.mode = PersistenceMode::Ephemeral;
+    tpl.spec.container.env.clear();
+    tpl
 }
 
 /// `GET /api/v1/templates` – Returns authorized templates with live cluster/GPU availability.
@@ -207,24 +222,29 @@ pub async fn list_templates(
     let can_manage = principal.is_admin()
         || principal.has_any_permission(&["templates.manage", "workspaces.manage"]);
     let policy = state.template_access.get().await.unwrap_or_default();
-    if !can_manage
-        && !principal.has_permission("templates.read")
-        && !policy.has_any_grant(&principal)
-    {
-        return Err(ApiError::forbidden(
-            "Missing required permission: templates.read or app/desktop access grant",
-        ));
-    }
-    let mut templates = state.store.list_templates().await?;
-    templates.retain(|t| {
-        let tpl_name = t.metadata.name.as_deref().unwrap_or_default();
-        t.spec.allows_principal_with_manage(
-            &principal.subject,
-            &principal.username,
-            &principal.groups,
-            can_manage,
-        ) || policy.allows_template(&principal, tpl_name)
-    });
+    let mut templates = if let Some((invite, tpl)) = invite_for(&state, &principal).await? {
+        vec![for_guest(tpl, invite.spec.choice.as_deref())]
+    } else {
+        if !can_manage
+            && !principal.has_permission("templates.read")
+            && !policy.has_any_grant(&principal)
+        {
+            return Err(ApiError::forbidden(
+                "Missing required permission: templates.read or app/desktop access grant",
+            ));
+        }
+        let mut all = state.store.list_templates().await?;
+        all.retain(|t| {
+            let tpl_name = t.metadata.name.as_deref().unwrap_or_default();
+            t.spec.allows_principal_with_manage(
+                &principal.subject,
+                &principal.username,
+                &principal.groups,
+                can_manage,
+            ) || policy.allows_template(&principal, tpl_name)
+        });
+        all
+    };
     templates.sort_by(|a, b| {
         a.spec
             .sort_order
@@ -374,8 +394,12 @@ pub async fn list_workspaces(
 pub async fn create_workspace(
     State(state): State<ServerState>,
     principal: Principal,
-    Json(req): Json<CreateWorkspaceRequest>,
+    Json(mut req): Json<CreateWorkspaceRequest>,
 ) -> Result<(StatusCode, Json<WorkspaceDto>), ApiError> {
+    // Guests of one invitation share its places. Also keeps its end from crossing a start.
+    let user_lock = state.launch_lock(invite_of(&principal.subject).unwrap_or(&principal.subject));
+    let _launch_guard = user_lock.lock().await;
+    let invite = invite_for(&state, &principal).await?.map(|(i, _)| i);
     let can_manage = principal.is_admin()
         || principal.has_any_permission(&["templates.manage", "workspaces.manage"]);
     let policy = state.template_access.get().await.unwrap_or_default();
@@ -394,31 +418,27 @@ pub async fn create_workspace(
         )));
     };
 
-    if !tpl.spec.allows_principal_with_manage(
-        &principal.subject,
-        &principal.username,
-        &principal.groups,
-        can_manage,
-    ) && !policy.allows_template(&principal, &req.template_ref)
-    {
+    let allowed = match &invite {
+        Some(invite) => invite.spec.template_ref == req.template_ref,
+        None => {
+            tpl.spec.allows_principal_with_manage(
+                &principal.subject,
+                &principal.username,
+                &principal.groups,
+                can_manage,
+            ) || policy.allows_template(&principal, &req.template_ref)
+        }
+    };
+    if !allowed {
         return Err(ApiError::forbidden(format!(
             "Not authorized to launch template '{}'",
             req.template_ref
         )));
     }
-    check_choice(&tpl, req.choice.as_deref())?;
-
-    if state.user_launch_locks.len() > 4096 {
-        state
-            .user_launch_locks
-            .retain(|_, v| std::sync::Arc::strong_count(v) > 1);
+    if let Some(choice) = invite.as_ref().and_then(|i| i.spec.choice.clone()) {
+        req.choice = Some(choice);
     }
-    let user_lock = state
-        .user_launch_locks
-        .entry(principal.subject.clone())
-        .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
-        .clone();
-    let _launch_guard = user_lock.lock().await;
+    check_choice(&tpl, req.choice.as_deref())?;
 
     let all_workspaces = state.store.list_workspaces().await?;
     let all_templates: BTreeMap<String, WorkspaceTemplate> = state
@@ -438,7 +458,7 @@ pub async fn create_workspace(
         .filter(|w| is_workspace_owner(&principal, w) && w.spec.template_ref == req.template_ref)
         .collect();
 
-    if !tpl.spec.allows_multiple_instances() {
+    if invite.is_some() || !tpl.spec.allows_multiple_instances() {
         // Return an already-running instance if present.
         if let Some(active) = existing_for_tpl.iter().find(|w| {
             w.spec.desired_state == DesiredState::Running
@@ -462,7 +482,8 @@ pub async fn create_workspace(
         }
 
         // Resume a stopped or failed persistent workspace. A second one would share its volume.
-        if tpl.spec.persistence.mode == PersistenceMode::Persistent
+        if invite.is_none()
+            && tpl.spec.persistence.mode == PersistenceMode::Persistent
             && let Some(stopped) = existing_for_tpl
                 .iter()
                 .find(|w| w.metadata.deletion_timestamp.is_none())
@@ -489,7 +510,31 @@ pub async fn create_workspace(
         }
     }
 
-    check_launch_quota(&tpl, true, &usage, effective_quota.as_ref())?;
+    let guest = invite.map(|i| {
+        let places = i.spec.max_guests;
+        let pass = GuestPass {
+            invite: i.metadata.name.unwrap_or_default(),
+            expires_at: i.spec.expires_at,
+        };
+        (pass, places)
+    });
+    // What is left of an earlier try of this guest
+    if let Some((_, places)) = &guest {
+        require_place(&all_workspaces, *places, &principal)?;
+        for name in existing_for_tpl
+            .iter()
+            .filter_map(|w| w.metadata.name.as_deref())
+        {
+            match state.store.delete_workspace(name).await {
+                Ok(()) | Err(crate::StoreError::NotFound(_)) => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+    }
+
+    // The home of a guest is thrown away with the session
+    let ephemeral = guest.is_some() || tpl.spec.persistence.mode == PersistenceMode::Ephemeral;
+    check_launch_quota(&tpl, !ephemeral, &usage, effective_quota.as_ref())?;
 
     let short_id = &Uuid::new_v4().simple().to_string()[..6];
     let user_slug = sanitize_k8s_name(&principal.username);
@@ -498,7 +543,6 @@ pub async fn create_workspace(
     let t_part = truncate_slug(&tpl_slug, 22);
     let ws_name = sanitize_k8s_name(&format!("ws-{u_part}-{t_part}-{short_id}"));
 
-    let ephemeral = tpl.spec.persistence.mode == PersistenceMode::Ephemeral;
     let pvc_name = if ephemeral {
         None
     } else if tpl.spec.allows_multiple_instances() && !existing_for_tpl.is_empty() {
@@ -542,6 +586,7 @@ pub async fn create_workspace(
             shares: Vec::new(),
             extend_nonce: None,
             choice: req.choice,
+            guest: guest.map(|(pass, _)| pass),
         },
         status: Some(WorkspaceStatus {
             phase: WorkspacePhase::Pending,
@@ -612,13 +657,13 @@ pub async fn start_workspace(
     req: Option<Json<StartWorkspaceRequest>>,
 ) -> Result<Json<WorkspaceDto>, ApiError> {
     require_user_or_grant(&state, &principal, &["workspaces.launch"]).await?;
-    let Json(req) = req.unwrap_or_default();
-    let user_lock = state
-        .user_launch_locks
-        .entry(principal.subject.clone())
-        .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
-        .clone();
+    let Json(mut req) = req.unwrap_or_default();
+    let user_lock = state.launch_lock(invite_of(&principal.subject).unwrap_or(&principal.subject));
     let _launch_guard = user_lock.lock().await;
+    let invite = invite_for(&state, &principal).await?.map(|(i, _)| i.spec);
+    if let Some(choice) = invite.as_ref().and_then(|i| i.choice.clone()) {
+        req.choice = Some(choice);
+    }
 
     let ws = require_owned_workspace(&state, &principal, &id).await?;
     let phase = ws.status.as_ref().map(|s| s.phase);
@@ -644,6 +689,9 @@ pub async fn start_workspace(
         )
     {
         let all_workspaces = state.store.list_workspaces().await?;
+        if let Some(invite) = &invite {
+            require_place(&all_workspaces, invite.max_guests, &principal)?;
+        }
         let all_templates: BTreeMap<String, WorkspaceTemplate> = state
             .store
             .list_templates()
@@ -986,7 +1034,9 @@ fn authorize_view(
     }
 
     let now = Utc::now();
+    // A guest was invited to one app, not to the sessions of others.
     if let Some(tok) = share_token
+        && invite_of(&principal.subject).is_none()
         && let Some(grant) = ws.spec.shares.iter().find(|s| s.id == tok)
     {
         if grant.expires_at <= now {

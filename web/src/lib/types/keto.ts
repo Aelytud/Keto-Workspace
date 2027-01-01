@@ -96,6 +96,7 @@ export interface WorkspaceTemplateSpec {
     allowMultipleInstances: boolean;
   };
   networkPolicyRef?: string;
+  access?: { guestInvites?: boolean };
 }
 
 export type TemplateAvailabilityStatus = 'Available' | 'Busy' | 'NodeOffline';
@@ -204,6 +205,30 @@ export interface ShareDto {
   grant: ShareGrant;
   portalUrl: string;
   streamUrl: string;
+}
+
+/** A link that lets people without an account play. */
+export interface InviteDto {
+  id: string;
+  url: string;
+  templateRef: string;
+  choice: string | null;
+  maxGuests: number;
+  createdAt: string;
+  expiresAt: string;
+  /** Who of them has it open now. */
+  guests: string[];
+}
+
+/** What somebody who opens an invitation link gets to know. */
+export interface InvitationDto {
+  host: string;
+  templateRef: string;
+  app: string;
+  icon: string | null;
+  category: string;
+  version: string | null;
+  expiresAt: string;
 }
 
 export interface GpuSummary {

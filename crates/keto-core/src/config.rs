@@ -247,6 +247,21 @@ impl Config {
     }
 }
 
+impl Config {
+    /// Portal URL that lets a guest in.
+    #[must_use]
+    pub fn portal_invite_url(&self, invite: &str) -> String {
+        format!(
+            "{}/invite/{invite}",
+            self.server
+                .public_url
+                .as_ref()
+                .map_or("", |u| u.as_str())
+                .trim_end_matches('/'),
+        )
+    }
+}
+
 impl kronos_config::AppConfig for Config {
     const APP: &'static str = "keto";
 

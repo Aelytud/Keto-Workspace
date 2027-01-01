@@ -146,6 +146,24 @@ fn meta_auth_token_paths() -> Value {
     })
 }
 
+fn invite_paths() -> Value {
+    let id =
+        json!([{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }]);
+    json!({
+        "/api/v1/invites": {
+            "get": { "tags": ["Invites"], "operationId": "listInvites", "summary": "List your open guest invitations", "responses": { "200": { "description": "Invitations" } } },
+            "post": { "tags": ["Invites"], "operationId": "createInvite", "summary": "Create an invitation link for guests without an account", "responses": { "201": { "description": "Created invitation" } } }
+        },
+        "/api/v1/invites/{id}": {
+            "get": { "tags": ["Invites"], "operationId": "getInvitation", "summary": "What an invitation link is for", "security": [], "parameters": id, "responses": { "200": { "description": "Invitation" }, "404": { "description": "It has ended" } } },
+            "delete": { "tags": ["Invites"], "operationId": "deleteInvite", "summary": "End an invitation and close the sessions of its guests", "parameters": id, "responses": { "204": { "description": "Ended" } } }
+        },
+        "/api/v1/invites/{id}/join": {
+            "post": { "tags": ["Invites"], "operationId": "joinInvite", "summary": "Sign in as a guest", "security": [], "parameters": id, "responses": { "204": { "description": "Signed in" } } }
+        }
+    })
+}
+
 fn user_workspace_paths() -> Value {
     json!({
         "/api/v1/preferences": {
@@ -383,6 +401,7 @@ pub fn document(public_url: Option<&str>) -> Value {
 
     let mut paths = Map::new();
     extend_object(&mut paths, meta_auth_token_paths());
+    extend_object(&mut paths, invite_paths());
     extend_object(&mut paths, user_workspace_paths());
     extend_object(&mut paths, admin_and_rbac_paths());
 

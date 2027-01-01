@@ -5,6 +5,8 @@ use kube::CustomResource;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::guest::GuestPass;
+
 /// Concrete workspace instance owned by a user (`Workspace` CRD).
 // kube_derive emits spans for repeated `printcolumn(type_ = "string")` attributes.
 #[allow(clippy::duplicated_attributes)]
@@ -72,6 +74,17 @@ pub struct WorkspaceSpec {
     /// What the person picked from the template's `choices` for this start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choice: Option<String>,
+    /// Set when the owner is a guest without an account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest: Option<GuestPass>,
+}
+
+impl WorkspaceSpec {
+    /// Whether the invitation of its guest is over.
+    #[must_use]
+    pub fn guest_expired(&self, now: DateTime<Utc>) -> bool {
+        self.guest.as_ref().is_some_and(|g| g.expires_at <= now)
+    }
 }
 
 /// Owner identity for a workspace instance.

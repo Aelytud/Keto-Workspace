@@ -19,6 +19,7 @@
     type MenuItem
   } from '@aelytud/kronos-ui';
   import ChoiceList from '$lib/components/ChoiceList.svelte';
+  import InviteModal from '$lib/components/InviteModal.svelte';
   import ShareModal from '$lib/components/ShareModal.svelte';
   import TemplateLogo, { kindIcon } from '$lib/components/TemplateLogo.svelte';
   import { ketoApi } from '$lib/api/keto.js';
@@ -29,6 +30,7 @@
     canOpenAdmin as canOpenAdminSession,
     canReadTemplates,
     getQuota,
+    isGuest,
     refreshQuota,
     session
   } from '$lib/state/session.svelte.js';
@@ -377,6 +379,15 @@
   const showAdmin = $derived(canOpenAdmin || session.canViewAccess);
   let shareFor = $state<WorkspaceDto | null>(null);
   let shareOpen = $state(false);
+  let inviteFor = $state<CatalogTemplateDto | null>(null);
+  let inviteChoice = $state<string | undefined>();
+  let inviteOpen = $state(false);
+  const invitable = (name: string) => templates.find((t) => t.name === name && t.spec.access?.guestInvites);
+  function invite(t: CatalogTemplateDto, choice: string | undefined): void {
+    inviteFor = t;
+    inviteChoice = choice;
+    inviteOpen = true;
+  }
   const adminHref = $derived(defaultAdminHref());
   const accountMenu = $derived<MenuItem[]>([
     ...(session.canViewAccess ? [{ label: 'Access & groups', onSelect: () => void goto('/access') }] : []),
@@ -455,7 +466,7 @@
           {:else if !loaded}
             <div class="kx-wait" aria-busy="true">{#each Array(6) as _, i (i)}<Skeleton shape="block" height={44} />{/each}</div>
           {:else if noPermissions}
-            <EmptyState title="Nothing to open yet" description="Ask an administrator to allow you or your group some apps or desktops." />
+            <EmptyState title={isGuest() ? 'This invitation has ended' : 'Nothing to open yet'} description={isGuest() ? 'Ask whoever sent it for a new link.' : 'Ask an administrator to allow you or your group some apps or desktops.'} />
           {:else}
             <ul class="kx-list" data-nav-main id="kx-results" aria-label="Results" onfocusin={(event) => {
               const row = (event.target as HTMLElement).closest<HTMLElement>('[data-index]');
@@ -577,8 +588,11 @@
               ]}
             />
             <div class="kx-links">
-              {#if !ws.shareRole && canLaunch && st === 'running'}
+              {#if !ws.shareRole && canLaunch && st === 'running' && !isGuest()}
                 <button type="button" class="kx-more" onclick={() => { shareFor = ws; shareOpen = true; }}>Share…</button>
+              {/if}
+              {#if !ws.shareRole && invitable(ws.spec.templateRef)}
+                <button type="button" class="kx-more" onclick={() => invite(invitable(ws.spec.templateRef)!, ws.spec.choice)}>Invite friends…</button>
               {/if}
               <a class="kx-more" href="/workspaces?ws={encodeURIComponent(ws.name)}">Files and details</a>
             </div>
@@ -593,6 +607,7 @@
             {/if}
             <div class="kx-actions">
               <Button variant="primary" size="sm" loading={busy === t.name} disabled={!canLaunch || atLimit || t.availability.status === 'NodeOffline'} onclick={() => void start(t)}>Start</Button>
+              {#if t.spec.access?.guestInvites}<Button size="sm" variant="ghost" icon="link" onclick={() => invite(t, choiceOf(t))}>Invite friends</Button>{/if}
             </div>
             {#if atLimit}<p class="kx-hint">{limitText} Stop one first.</p>{/if}
             {#if t.spec.choices?.length}
@@ -616,6 +631,8 @@
       </div>
     </div>
 </LauncherFrame>
+
+{#if inviteFor}<InviteModal bind:open={inviteOpen} template={inviteFor} choice={inviteChoice} />{/if}
 
 <ConfirmDialog
   open={stopAsk !== null}

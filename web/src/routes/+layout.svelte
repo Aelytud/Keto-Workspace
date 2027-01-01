@@ -14,6 +14,7 @@
   import '../app.css';
   import { untrack, type Snippet } from 'svelte';
   import { beforeNavigate, goto, onNavigate } from '$app/navigation';
+  import { isPublicPage } from '$lib/api/client.js';
   import { buildNavGroups, canAccessSettings } from '$lib/state/admin.js';
   import { page, updated } from '$app/state';
   import { notifications, refreshWorkspaces } from '$lib/state/notifications.svelte.js';
@@ -33,7 +34,7 @@
   let { children }: Props = $props();
 
   const currentPath = $derived(page.url.pathname);
-  const onLogin = $derived(currentPath.startsWith('/login'));
+  const onLogin = $derived(isPublicPage(currentPath));
 
   $effect(() => {
     initKronosTheme();

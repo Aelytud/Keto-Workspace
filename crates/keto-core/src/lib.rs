@@ -3,6 +3,7 @@ pub mod api_token;
 pub mod config;
 pub mod constants;
 pub mod export;
+pub mod guest;
 pub mod network_policy;
 pub mod quantity;
 pub mod quota;
@@ -25,6 +26,9 @@ pub use constants::{
     PREPULL_DAEMONSET_NAME, detect_gitops_manager,
 };
 pub use export::{ExportError, all_crds, render_crd_files, render_crds_yaml};
+pub use guest::{
+    GUEST_SUFFIX, GuestInvite, GuestInviteSpec, GuestPass, guest_subject, invite_of, plain_name,
+};
 pub use network_policy::{
     CustomEgressRule, NetworkPolicyMode, PortSpec, WorkspaceNetworkPolicy,
     WorkspaceNetworkPolicySpec, default_blocked_cidrs,
@@ -234,9 +238,10 @@ status:
         assert!(yaml.contains("workspacenetworkpolicies.keto.io"));
         assert!(yaml.contains("accessgroups.keto.io"));
         assert!(yaml.contains("apitokens.keto.io"));
+        assert!(yaml.contains("guestinvites.keto.io"));
 
         let files = render_crd_files().unwrap();
-        assert_eq!(files.len(), 6);
+        assert_eq!(files.len(), 7);
         std::thread::sleep(std::time::Duration::from_millis(5));
         let files_second = render_crd_files().unwrap();
         assert_eq!(files, files_second);
@@ -292,5 +297,14 @@ status:
             let ws: Workspace = serde_yaml_ng::from_str(&raw).unwrap();
             assert!(!ws.spec.template_ref.is_empty(), "{file}");
         }
+    }
+
+    #[test]
+    fn a_guest_is_known_by_subject_and_name() {
+        assert_eq!(invite_of(&guest_subject("inv-1", "abc")), Some("inv-1"));
+        assert_eq!(invite_of("uid-anna"), None);
+        assert_eq!(invite_of("guest"), None);
+        assert_eq!(plain_name("Anna (guest)"), "Anna");
+        assert_eq!(plain_name("anna"), "anna");
     }
 }

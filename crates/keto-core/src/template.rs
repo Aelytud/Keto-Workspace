@@ -427,4 +427,7 @@ pub struct AccessSpec {
     pub allowed_groups: Vec<String>,
     #[serde(default)]
     pub allowed_users: Vec<String>,
+    /// Everyone who may use the template may also invite guests without an account.
+    #[serde(default)]
+    pub guest_invites: bool,
 }

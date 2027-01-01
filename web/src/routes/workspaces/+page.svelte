@@ -35,7 +35,7 @@
   import { ketoApi } from '$lib/api/keto.js';
   import { canAccessLiveSessions } from '$lib/state/admin.js';
   import { setWorkspaces } from '$lib/state/notifications.svelte.js';
-  import { canLaunchWorkspaces, canReadWorkspaces, session } from '$lib/state/session.svelte.js';
+  import { canLaunchWorkspaces, canReadWorkspaces, isGuest, session } from '$lib/state/session.svelte.js';
   import type { WorkspaceDto } from '$lib/types/keto.js';
   import { failDetail, failText, idleLeft, sessionState, shareText, since, workspaceHref } from '$lib/workspace.js';
 
@@ -211,7 +211,7 @@
         {#if open(w)}<Button size="sm" variant="primary" href={workspaceHref(w)}>Open</Button>{/if}
         {#if controls(w) && ['stopped', 'error'].includes(stateOf(w))}<Button size="sm" variant="primary" loading={busy === w.name} onclick={() => void start(w)}>{stateOf(w) === 'error' ? 'Try again' : 'Start'}</Button>{/if}
         {#if controls(w) && stateOf(w) === 'running'}
-          <Button size="sm" onclick={() => { shareFor = w; shareOpen = true; }}>Share</Button>
+          {#if !isGuest()}<Button size="sm" onclick={() => { shareFor = w; shareOpen = true; }}>Share</Button>{/if}
           <Button size="sm" loading={busy === w.name} title="Starts the idle timer again" onclick={() => void act(w, () => ketoApi.extendWorkspace(w.name), 'The idle timer starts again')}>Extend</Button>
         {/if}
         {#if stoppable(w)}<Button size="sm" variant="ghost" loading={busy === w.name} onclick={() => stop(w)}>Stop</Button>{/if}

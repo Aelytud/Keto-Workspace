@@ -3,7 +3,8 @@ use kube::CustomResourceExt;
 use thiserror::Error;
 
 use crate::{
-    AccessGroup, ApiToken, Workspace, WorkspaceNetworkPolicy, WorkspaceQuota, WorkspaceTemplate,
+    AccessGroup, ApiToken, GuestInvite, Workspace, WorkspaceNetworkPolicy, WorkspaceQuota,
+    WorkspaceTemplate,
 };
 
 #[derive(Debug, Error)]
@@ -22,6 +23,7 @@ pub fn all_crds() -> Vec<CustomResourceDefinition> {
         WorkspaceNetworkPolicy::crd(),
         AccessGroup::crd(),
         ApiToken::crd(),
+        GuestInvite::crd(),
     ]
 }
 
@@ -49,6 +51,7 @@ pub fn render_crd_files() -> Result<Vec<(String, String)>, ExportError> {
         ),
         ("accessgroups.yaml", AccessGroup::crd()),
         ("apitokens.yaml", ApiToken::crd()),
+        ("guestinvites.yaml", GuestInvite::crd()),
     ];
 
     let mut files = Vec::with_capacity(entries.len());
