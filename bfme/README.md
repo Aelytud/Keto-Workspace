@@ -69,8 +69,10 @@ kernel every step of them goes through the Wine server, and busy moments stood s
 `d3dx9_27.dll` comes from Microsoft's DirectX package, fetched while the image is built. With the copy Wine brings,
 troops and heroes of BFME 2 and RotWK are invisible. DXVK holds the games at 60 pictures a second.
 
-While the player aims an ability the games only follow a mouse that is locked to the picture; Keto does that for
-templates of the category `Gaming` with the first click.
+Keto locks the mouse to the picture for templates of the category `Gaming` with the first click. While the player aims
+an ability the games hide the pointer; Wine would then hold the real one in place and let it jump back at the edge of the
+picture, so the camera ran the wrong way. `d3d9.c` gives them a pointer nobody can see instead, and aiming and scrolling
+work with a locked and with a free mouse.
 
 ## Statistics
 

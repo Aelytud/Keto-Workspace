@@ -11,6 +11,10 @@
  * every step of that where the kernel has no ntsync (Talos), and the picture stands still for a second or more. A mutex
  * without a name is only used inside the game, so critical sections do the same without asking anybody.
  *
+ * While the player aims an ability the games hide the pointer. Wine then locks the real one where it is, and when the
+ * game shows its arrow at the edge of the picture it jumps back there, so the camera stops or runs the wrong way. So it
+ * gets a pointer nobody can see instead of none, and the real one stays where the player moved it.
+ *
  * It also counts the pictures the game shows, once a second into FRAMES, for the statistics (metrics.py).
  */
 #define COBJMACROS
@@ -312,6 +316,36 @@ static void hook_mutexes(void)
                 replace(slots[f][i], hooks[i].mine, &before);
 }
 
+static HCURSOR unseen;
+
+static HCURSOR WINAPI visible_cursor(HCURSOR cursor)
+{
+    HCURSOR before = SetCursor(cursor ? cursor : unseen);
+
+    return before == unseen ? NULL : before;
+}
+
+static void hook_cursor(void)
+{
+    BYTE *base = (BYTE *)GetModuleHandleA(NULL), mask[32 * 4] = {0};
+    DWORD points[32 * 32] = {0x01000000};         /* one of 255 parts of black: Wine counts a fully clear one as none */
+    const IMAGE_NT_HEADERS *nt = (void *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    const IMAGE_DATA_DIRECTORY *table = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    const IMAGE_IMPORT_DESCRIPTOR *module = (void *)(base + table->VirtualAddress);
+    void *set = (void *)GetProcAddress(GetModuleHandleA("user32.dll"), "SetCursor"), *before;
+
+    if (!table->VirtualAddress || !(unseen = CreateIcon(NULL, 32, 32, 1, 32, mask, (BYTE *)points)))
+        return;
+    for (; module->Name; module++) {
+        void **slot = (void **)(base + module->FirstThunk);
+
+        if (!lstrcmpiA((char *)base + module->Name, "user32.dll"))
+            for (; *slot; slot++)
+                if (*slot == set)
+                    replace(slot, (void *)visible_cursor, &before);
+    }
+}
+
 BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, void *reserved)
 {
     (void)reserved;
@@ -319,6 +353,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, void *reserved)
         DisableThreadLibraryCalls(self);
         AddVectoredExceptionHandler(1, fill_hole);
         hook_mutexes();
+        hook_cursor();
     }
     return TRUE;
 }
